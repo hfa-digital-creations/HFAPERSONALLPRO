@@ -25,4 +25,23 @@
   .scrollbar-thin::-webkit-scrollbar-thumb {
     @apply bg-surface-border rounded-full;
   }
+
+  .prose-chat :is(p, ul, ol) {
+    @apply mb-2 last:mb-0;
+  }
+  .prose-chat :is(ul, ol) {
+    @apply pl-5;
+  }
+  .prose-chat ul {
+    @apply list-disc;
+  }
+  .prose-chat ol {
+    @apply list-decimal;
+  }
+  .prose-chat strong {
+    @apply font-semibold text-slate-100;
+  }
+  .prose-chat code {
+    @apply rounded bg-surface px-1 py-0.5 text-xs;
+  }
 }

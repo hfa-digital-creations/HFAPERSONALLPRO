@@ -1,5 +1,6 @@
 import { type FormEvent, useRef, useState } from 'react';
 import { Mic, Send, Bot, User } from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -14,7 +15,7 @@ export function AiAssistantPage() {
     {
       role: 'assistant',
       content:
-        "I'm the HFA OS CEO Agent. Ask me about clients, projects, or say things like \"Show pending quotations.\" (Currently running on the stub AI engine — see README to switch to a local Ollama model.)",
+        "I'm the HFA OS CEO Agent. Ask me about clients, projects, or say things like \"Show pending quotations.\"",
     },
   ]);
   const [input, setInput] = useState('');
@@ -69,7 +70,13 @@ export function AiAssistantPage() {
                   m.role === 'user' ? 'bg-accent text-white' : 'bg-surface-border text-slate-200'
                 }`}
               >
-                {m.content}
+                {m.role === 'assistant' ? (
+                  <div className="prose-chat">
+                    <ReactMarkdown>{m.content}</ReactMarkdown>
+                  </div>
+                ) : (
+                  m.content
+                )}
               </div>
             </div>
           ))}

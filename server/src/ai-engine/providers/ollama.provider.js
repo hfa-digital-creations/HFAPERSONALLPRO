@@ -20,6 +20,10 @@ export const ollamaProvider = {
       model: env.aiEngine.ollamaChatModel,
       messages,
       stream: false,
+      // qwen3's reasoning ("thinking") mode roughly 10x's latency for
+      // little benefit on short CEO-assistant-style replies — a snappy
+      // response matters more here than visible chain-of-thought.
+      think: false,
     });
     return { role: 'assistant', content: data.message?.content ?? '' };
   },

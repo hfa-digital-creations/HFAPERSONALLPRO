@@ -14,6 +14,7 @@ coverage/
 .vscode/*
 !.vscode/extensions.json
 .claude/settings.local.json
+.claude/scheduled_tasks.lock
 *.tsbuildinfo
 /client/vite.config.js
 /client/vite.config.d.ts

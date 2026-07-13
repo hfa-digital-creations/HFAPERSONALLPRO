@@ -27,9 +27,9 @@ unmaintainable monolith.
 - AI engine behind a provider interface (`server/src/ai-engine`): `stub`
   provider returns canned replies and deterministic embeddings so the whole
   chat → memory → pgvector pipeline is exercised end-to-end without a model
-  running; swap to `ollama` provider via `AI_ENGINE_PROVIDER=ollama` once
-  Ollama + Qwen3/DeepSeek are installed locally.
-  Real embeddings then require re-embedding anything written by the stub.
+  running; `ollama` provider (live as of Phase 2, see below) talks to a real
+  local qwen3 + nomic-embed-text. Embeddings written by the stub are not
+  comparable to real ones if you switch mid-project — re-index if it matters.
 - Socket.IO wired with JWT auth on the handshake (per-user rooms), ready for
   live dashboard/notification pushes — not yet emitting real events.
 - React dashboard: sidebar matching the proposal's left menu, CEO dashboard
@@ -61,7 +61,14 @@ unmaintainable monolith.
   Ollama) is a later upgrade.
 - **Client**: the Documents and Knowledge sidebar pages are now real
   (dynamic line-item editor, status updates, blob-based authenticated
-  downloads) instead of placeholders.
+  downloads) instead of placeholders. Chat replies render as markdown
+  (`react-markdown`) — qwen3 naturally formats with bold/lists.
+- **Real Ollama wired up**: `qwen3` (chat) + `nomic-embed-text` (embeddings,
+  768-dim, matches the `vector(768)` columns) pulled and verified end-to-end
+  in the browser. `think: false` is set on chat requests — qwen3's
+  reasoning mode took response time from ~2s to ~99s for one sentence on
+  this machine's hardware (RTX 3050, 8GB, shared with other GPU load) for
+  no real benefit on short assistant replies.
 
 ### Bug fixed during Phase 2: pgvector `ivfflat` returning wrong results
 
