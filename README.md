@@ -9,8 +9,8 @@ what's built vs. planned.
 HFA-OS/
 ├── client/        React + Vite + Tailwind dashboard
 ├── server/        Node + Express API (auth, CRM, projects, AI chat, sockets)
-├── agents/        Future specialized agents (Phase 2+)
-├── workflows/      Future n8n automation definitions (Phase 3+)
+├── agents/        Future specialized agents (Phase 4+)
+├── workflows/      n8n runs via docker-compose; workflows are built in its UI
 ├── vector-db/       Notes on the pgvector setup (lives inside postgres)
 ├── docker/         Production Dockerfiles (Phase 5)
 ├── nginx/          Reverse proxy config (Phase 5)
@@ -24,7 +24,7 @@ HFA-OS/
 ## Prerequisites
 
 - Node.js 20+
-- Docker Desktop (for Postgres/pgvector, Redis, MinIO)
+- Docker Desktop (for Postgres/pgvector, Redis, MinIO, n8n)
 
 ## Setup
 
@@ -36,7 +36,7 @@ npm install
 cp .env.example .env
 cp client/.env.example client/.env
 
-# 3. Start Postgres, Redis, MinIO
+# 3. Start Postgres, Redis, MinIO, n8n
 npm run db:up
 
 # 4. Run migrations, then seed an owner account
@@ -76,6 +76,23 @@ Notes from getting this running:
   embeddings (useful for working on the app without a GPU/Ollama running —
   the whole chat → memory → pgvector pipeline still works, just not with
   real model output).
+
+## Research Agent
+
+Off by default — without a search API key, it would just be the LLM making
+up "competitor research," which is worse than useless for business
+decisions. To enable real web search + cited summaries:
+
+```
+TAVILY_API_KEY=your_key_here   # free tier at https://tavily.com
+```
+
+## Automation (n8n)
+
+Runs at http://localhost:5678 (basic auth from `N8N_USER`/`N8N_PASSWORD` in
+`.env`) once `npm run db:up` is running. HFA OS doesn't push workflows into
+it automatically — build them in the n8n editor, e.g. a Postgres node
+against this app's database or an HTTP node against `/api/*`.
 
 ## Resetting the database
 

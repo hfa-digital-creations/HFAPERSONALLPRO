@@ -1,21 +1,26 @@
 # Agents
 
-Phase 1 ships a single agent — the **CEO Agent** — implemented in
-`server/src/ai-engine`. It runs inline in the API process behind a provider
-interface (`stub` today, `ollama` once a local model is running).
+Three agents exist today, all implemented as plain service modules under
+`server/src/services/` (not a separate agent framework/process — that's
+deliberately deferred until there's a real need for one):
 
-As later phases land, specialized agents (Sales, Marketing, Developer,
-Finance, HR, Research, Social, Meeting, Automation…) will be added here as
-independent modules that share the same PostgreSQL + pgvector memory the CEO
-Agent already writes to, following the plan in the project proposal
-(`docs/PROPOSAL.md`).
+- **CEO Agent** (`server/src/ai-engine`): the general chat agent behind
+  `/api/ai/chat`, plus a regex-based action router
+  (`server/src/ai-engine/actions.js`) that intercepts specific phrasings
+  ("Create quotation for X.", "Generate an Instagram post about X.") and
+  executes them directly instead of just talking about them.
+- **Marketing Agent** (`server/src/services/marketing.service.js`):
+  generates structured social content (hook/caption/hashtags/posting time)
+  via the same AI provider interface.
+- **Research Agent** (`server/src/services/research.service.js`): live web
+  search + cited summary, gated behind an optional `TAVILY_API_KEY` so it
+  never fabricates results when no key is set.
 
-Each agent should expose the same shape so the orchestrator can route to it:
+All three run inline in the API process behind the shared provider
+interface in `server/src/ai-engine/index.js` (`stub` or `ollama`).
 
-```js
-{
-  name: string,
-  systemPrompt: string,
-  async handle({ userId, conversationId, message, history }) -> { content }
-}
-```
+As later phases land, more specialized agents (Sales, Developer, Finance,
+HR, Social, Meeting, Automation…) will be added the same way, sharing the
+same PostgreSQL + pgvector memory. See `docs/ROADMAP.md` for what's built
+vs. planned — there's no separate proposal doc in this repo, the original
+spec lives in the conversation history that produced it.

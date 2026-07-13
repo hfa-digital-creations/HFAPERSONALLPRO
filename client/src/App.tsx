@@ -9,6 +9,9 @@ import { ClientsPage } from '@/pages/ClientsPage';
 import { ProjectsPage } from '@/pages/ProjectsPage';
 import { DocumentsPage } from '@/pages/DocumentsPage';
 import { KnowledgePage } from '@/pages/KnowledgePage';
+import { MarketingPage } from '@/pages/MarketingPage';
+import { ResearchPage } from '@/pages/ResearchPage';
+import { AutomationPage } from '@/pages/AutomationPage';
 import { PlaceholderPage } from '@/pages/PlaceholderPage';
 
 export default function App() {
@@ -24,12 +27,13 @@ export default function App() {
           <Route path="/crm" element={<ClientsPage />} />
           <Route path="/projects" element={<ProjectsPage />} />
           <Route path="/finance" element={<PlaceholderPage title="Finance" phase="Phase 4" />} />
-          <Route path="/marketing" element={<PlaceholderPage title="Marketing" phase="Phase 3" />} />
-          <Route path="/website" element={<PlaceholderPage title="Website Manager" phase="Phase 3" />} />
+          <Route path="/marketing" element={<MarketingPage />} />
+          <Route path="/research" element={<ResearchPage />} />
+          <Route path="/website" element={<PlaceholderPage title="Website Manager" phase="Phase 4" />} />
           <Route path="/analytics" element={<PlaceholderPage title="Analytics" phase="Phase 4" />} />
           <Route path="/knowledge" element={<KnowledgePage />} />
           <Route path="/documents" element={<DocumentsPage />} />
-          <Route path="/automation" element={<PlaceholderPage title="Automation" phase="Phase 3" />} />
+          <Route path="/automation" element={<AutomationPage />} />
           <Route path="/settings" element={<PlaceholderPage title="Settings" phase="Phase 1" />} />
         </Route>
       </Route>

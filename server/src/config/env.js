@@ -45,4 +45,11 @@ export const env = {
     ollamaChatModel: process.env.OLLAMA_CHAT_MODEL || 'qwen3',
     ollamaEmbedModel: process.env.OLLAMA_EMBED_MODEL || 'nomic-embed-text',
   },
+
+  // Optional — the Research Agent only performs live web search when this is
+  // set (free tier: https://tavily.com). Without it, research requests
+  // return an explanatory message instead of an LLM hallucinating results.
+  search: {
+    tavilyApiKey: process.env.TAVILY_API_KEY || null,
+  },
 };

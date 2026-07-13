@@ -1,6 +1,7 @@
 import { query } from '../config/db.js';
 import { generateProposalFiles, computeTotals } from '../services/documents.service.js';
 import { indexDocument } from '../services/knowledge.service.js';
+import { generateContent } from '../services/marketing.service.js';
 
 /**
  * Lightweight intent router for the CEO Agent's example flows from the
@@ -13,6 +14,8 @@ import { indexDocument } from '../services/knowledge.service.js';
 const CREATE_QUOTATION_RE = /create\s+(?:a\s+)?(?:quotation|proposal)\s+for\s+(.+?)[.!?]*$/i;
 const PENDING_QUOTATIONS_RE = /(?:show|list).*pending.*(?:quotation|proposal)/i;
 const PENDING_INVOICES_RE = /(?:show|list).*pending.*invoice/i;
+const GENERATE_CONTENT_RE =
+  /generate\s+(?:an?\s+)?(instagram|facebook|linkedin)?\s*(reel|post|caption|carousel)\s*(?:for|about)?\s*(.+?)?[.!?]*$/i;
 
 async function findOrCreateClient(name, userId) {
   const existing = await query('SELECT * FROM clients WHERE name ILIKE $1 LIMIT 1', [name]);
@@ -86,6 +89,22 @@ async function listPendingInvoices() {
   return { content: `There are ${count} pending invoice(s) worth Rs. ${Number(total).toLocaleString('en-IN')}. Would you like a reminder sent?` };
 }
 
+async function generateSocialContent(platform, topic, userId) {
+  const resolvedPlatform = (platform || 'instagram').toLowerCase();
+  const resolvedTopic = topic?.trim() || 'HFA Digital Creations';
+
+  const item = await generateContent({
+    topic: resolvedTopic,
+    platform: resolvedPlatform,
+    createdBy: userId,
+  });
+
+  return {
+    content: `Generated. **${item.hook}**\n\n${item.caption}\n\n${item.hashtags}\n\nSuggested time: ${item.suggested_posting_time}\n\nOpen Marketing to review and schedule it.`,
+    meta: { contentItemId: item.id },
+  };
+}
+
 export async function tryHandleAction(message, userId) {
   const createMatch = CREATE_QUOTATION_RE.exec(message);
   if (createMatch) {
@@ -96,6 +115,10 @@ export async function tryHandleAction(message, userId) {
   }
   if (PENDING_INVOICES_RE.test(message)) {
     return listPendingInvoices();
+  }
+  const contentMatch = GENERATE_CONTENT_RE.exec(message);
+  if (contentMatch) {
+    return generateSocialContent(contentMatch[1], contentMatch[3], userId);
   }
   return null;
 }

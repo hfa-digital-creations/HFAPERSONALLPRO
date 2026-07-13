@@ -7,8 +7,8 @@ unmaintainable monolith.
 | Phase | Scope | Status |
 |---|---|---|
 | **Phase 1** | Core architecture, auth, dashboard, AI chat, memory, PostgreSQL | ✅ Built |
-| **Phase 2** | CRM, project management, quotations, invoices, knowledge base | ✅ Built (this commit) |
-| Phase 3 | Marketing agents, social media, research, automation workflows (n8n) | 🔲 Not started |
+| **Phase 2** | CRM, project management, quotations, invoices, knowledge base | ✅ Built |
+| **Phase 3** | Marketing agents, social media, research, automation workflows (n8n) | ✅ Built (this commit) |
 | Phase 4 | Finance, HR, analytics, reporting, server monitoring | 🔲 Not started |
 | Phase 5 | Multi-agent orchestration, proactive recommendations, full voice control, production deploy | 🔲 Not started |
 
@@ -81,11 +81,37 @@ exact brute-force scan, correct and fast enough until these tables reach
 roughly 10k+ rows. Re-add `ivfflat`/HNSW with `lists ≈ rows/1000` once real
 volume exists.
 
+## What "Phase 3 built" means concretely
+
+- **Migration 008**: `campaigns`, `content_items` (social posts: hook,
+  caption, hashtags, suggested posting time), `research_reports`.
+- **Marketing Agent** (`server/src/services/marketing.service.js`): prompts
+  qwen3 for structured JSON (hook/caption/hashtags/posting time) per
+  platform, parses it, saves it, and indexes it into the knowledge base.
+  New sidebar page (Marketing) to generate and browse it, plus the AI
+  Assistant can trigger it directly ("Generate an Instagram post about X.").
+- **Research Agent** (`server/src/services/research.service.js`): gated
+  behind an optional `TAVILY_API_KEY`. Without one, it returns an honest
+  "I need a search key for this" message instead of having the LLM
+  hallucinate a competitor report — a business owner could genuinely act on
+  bad fabricated "research," so this was worth being strict about. With a
+  key, it does a real Tavily search and has qwen3 summarize with numbered
+  citations back to the source URLs.
+- **Automation**: `n8n` added to `docker-compose.yml` (port 5678, basic
+  auth from `.env`). The Automation sidebar page links to it and documents
+  the example "client pays → invoice → receipt → email → CRM → dashboard"
+  flow from the proposal, but HFA OS doesn't push workflows into n8n
+  automatically — that's built visually in the n8n editor for now.
+- **AI action router extended**: `server/src/ai-engine/actions.js` now also
+  matches "Generate a/an [platform] reel/post/caption/carousel [for/about] X"
+  and routes it straight to the Marketing Agent.
+
 ## Explicitly not built yet
 
 Voice (Whisper.cpp/Piper/wake word), the other ~20 specialized agents,
-n8n automation workflows, MinIO file storage wiring (documents still save to
-local disk), HR/Finance/Marketing modules, WhatsApp/Gmail/Calendar
-integrations, production Docker/Nginx deploy. These are Phase 3+ per the
-roadmap above — see `agents/README.md`, `workflows/README.md`,
-`docker/README.md` for where each will land.
+MinIO file storage wiring (documents still save to local disk),
+HR/Finance/Analytics/Website modules, WhatsApp/Gmail/Calendar integrations,
+actual n8n workflow definitions (infrastructure is up, workflows aren't
+built), production Docker/Nginx deploy. These are Phase 4+ per the roadmap
+above — see `agents/README.md`, `workflows/README.md`, `docker/README.md`
+for where each will land.

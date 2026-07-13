@@ -13,6 +13,7 @@ import {
   FileText,
   Workflow,
   Settings,
+  Search,
 } from 'lucide-react';
 
 const NAV_ITEMS = [
@@ -22,6 +23,7 @@ const NAV_ITEMS = [
   { to: '/projects', label: 'Projects', icon: KanbanSquare },
   { to: '/finance', label: 'Finance', icon: Wallet },
   { to: '/marketing', label: 'Marketing', icon: Megaphone },
+  { to: '/research', label: 'Research', icon: Search },
   { to: '/website', label: 'Website', icon: Globe },
   { to: '/analytics', label: 'Analytics', icon: BarChart3 },
   { to: '/knowledge', label: 'Knowledge', icon: BookOpen },
