@@ -1,0 +1,34 @@
+import { env } from '../../config/env.js';
+
+async function ollamaFetch(path, body) {
+  const res = await fetch(`${env.aiEngine.ollamaBaseUrl}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    throw new Error(`Ollama request to ${path} failed: ${res.status} ${await res.text()}`);
+  }
+  return res.json();
+}
+
+export const ollamaProvider = {
+  name: 'ollama',
+
+  async chat({ messages }) {
+    const data = await ollamaFetch('/api/chat', {
+      model: env.aiEngine.ollamaChatModel,
+      messages,
+      stream: false,
+    });
+    return { role: 'assistant', content: data.message?.content ?? '' };
+  },
+
+  async embed(text) {
+    const data = await ollamaFetch('/api/embeddings', {
+      model: env.aiEngine.ollamaEmbedModel,
+      prompt: text,
+    });
+    return data.embedding;
+  },
+};

@@ -1,0 +1,38 @@
+import { Routes, Route, Navigate } from 'react-router-dom';
+import { AppShell } from '@/components/layout/AppShell';
+import { ProtectedRoute } from '@/routes/ProtectedRoute';
+import { LoginPage } from '@/pages/LoginPage';
+import { RegisterPage } from '@/pages/RegisterPage';
+import { DashboardPage } from '@/pages/DashboardPage';
+import { AiAssistantPage } from '@/pages/AiAssistantPage';
+import { ClientsPage } from '@/pages/ClientsPage';
+import { ProjectsPage } from '@/pages/ProjectsPage';
+import { PlaceholderPage } from '@/pages/PlaceholderPage';
+
+export default function App() {
+  return (
+    <Routes>
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/register" element={<RegisterPage />} />
+
+      <Route element={<ProtectedRoute />}>
+        <Route element={<AppShell />}>
+          <Route path="/" element={<DashboardPage />} />
+          <Route path="/ai-assistant" element={<AiAssistantPage />} />
+          <Route path="/crm" element={<ClientsPage />} />
+          <Route path="/projects" element={<ProjectsPage />} />
+          <Route path="/finance" element={<PlaceholderPage title="Finance" phase="Phase 4" />} />
+          <Route path="/marketing" element={<PlaceholderPage title="Marketing" phase="Phase 3" />} />
+          <Route path="/website" element={<PlaceholderPage title="Website Manager" phase="Phase 3" />} />
+          <Route path="/analytics" element={<PlaceholderPage title="Analytics" phase="Phase 4" />} />
+          <Route path="/knowledge" element={<PlaceholderPage title="Knowledge Base" phase="Phase 2" />} />
+          <Route path="/documents" element={<PlaceholderPage title="Documents" phase="Phase 2" />} />
+          <Route path="/automation" element={<PlaceholderPage title="Automation" phase="Phase 3" />} />
+          <Route path="/settings" element={<PlaceholderPage title="Settings" phase="Phase 1" />} />
+        </Route>
+      </Route>
+
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}

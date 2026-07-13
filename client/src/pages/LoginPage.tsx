@@ -1,0 +1,83 @@
+import { type FormEvent, useState } from 'react';
+import { useNavigate, Link } from 'react-router-dom';
+import { api } from '@/lib/api';
+import { useAuthStore } from '@/store/auth.store';
+import { connectSocket } from '@/lib/socket';
+import { Button } from '@/components/ui/Button';
+import { Input } from '@/components/ui/Input';
+import { Card } from '@/components/ui/Card';
+
+export function LoginPage() {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const navigate = useNavigate();
+  const setSession = useAuthStore((s) => s.setSession);
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
+    try {
+      const { data } = await api.post('/auth/login', { email, password });
+      setSession(data.user, data.accessToken);
+      connectSocket(data.accessToken);
+      navigate('/');
+    } catch (err: any) {
+      setError(err.response?.data?.error ?? 'Login failed');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-surface px-4">
+      <Card className="w-full max-w-sm">
+        <div className="mb-6 text-center">
+          <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-accent font-bold text-white">
+            H
+          </div>
+          <h1 className="text-lg font-semibold text-slate-100">Sign in to HFA OS</h1>
+          <p className="text-sm text-slate-500">AI Operating System for HFA Digital Creations</p>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label className="mb-1 block text-xs text-slate-400">Email</label>
+            <Input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@hfadigital.in"
+              required
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs text-slate-400">Password</label>
+            <Input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
+              required
+            />
+          </div>
+
+          {error && <p className="text-sm text-red-400">{error}</p>}
+
+          <Button type="submit" className="w-full" disabled={loading}>
+            {loading ? 'Signing in…' : 'Sign In'}
+          </Button>
+        </form>
+
+        <p className="mt-4 text-center text-sm text-slate-500">
+          No account?{' '}
+          <Link to="/register" className="text-accent-hover hover:underline">
+            Create one
+          </Link>
+        </p>
+      </Card>
+    </div>
+  );
+}
