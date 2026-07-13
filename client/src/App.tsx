@@ -7,6 +7,8 @@ import { DashboardPage } from '@/pages/DashboardPage';
 import { AiAssistantPage } from '@/pages/AiAssistantPage';
 import { ClientsPage } from '@/pages/ClientsPage';
 import { ProjectsPage } from '@/pages/ProjectsPage';
+import { DocumentsPage } from '@/pages/DocumentsPage';
+import { KnowledgePage } from '@/pages/KnowledgePage';
 import { PlaceholderPage } from '@/pages/PlaceholderPage';
 
 export default function App() {
@@ -25,8 +27,8 @@ export default function App() {
           <Route path="/marketing" element={<PlaceholderPage title="Marketing" phase="Phase 3" />} />
           <Route path="/website" element={<PlaceholderPage title="Website Manager" phase="Phase 3" />} />
           <Route path="/analytics" element={<PlaceholderPage title="Analytics" phase="Phase 4" />} />
-          <Route path="/knowledge" element={<PlaceholderPage title="Knowledge Base" phase="Phase 2" />} />
-          <Route path="/documents" element={<PlaceholderPage title="Documents" phase="Phase 2" />} />
+          <Route path="/knowledge" element={<KnowledgePage />} />
+          <Route path="/documents" element={<DocumentsPage />} />
           <Route path="/automation" element={<PlaceholderPage title="Automation" phase="Phase 3" />} />
           <Route path="/settings" element={<PlaceholderPage title="Settings" phase="Phase 1" />} />
         </Route>

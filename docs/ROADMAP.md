@@ -6,8 +6,8 @@ unmaintainable monolith.
 
 | Phase | Scope | Status |
 |---|---|---|
-| **Phase 1** | Core architecture, auth, dashboard, AI chat, memory, PostgreSQL | ✅ Built (this commit) |
-| Phase 2 | CRM, project management, quotations, invoices, knowledge base | 🔲 Not started |
+| **Phase 1** | Core architecture, auth, dashboard, AI chat, memory, PostgreSQL | ✅ Built |
+| **Phase 2** | CRM, project management, quotations, invoices, knowledge base | ✅ Built (this commit) |
 | Phase 3 | Marketing agents, social media, research, automation workflows (n8n) | 🔲 Not started |
 | Phase 4 | Finance, HR, analytics, reporting, server monitoring | 🔲 Not started |
 | Phase 5 | Multi-agent orchestration, proactive recommendations, full voice control, production deploy | 🔲 Not started |
@@ -38,10 +38,47 @@ unmaintainable monolith.
   Knowledge/Documents/Automation/Settings are placeholder pages that state
   which phase will build them — not stubbed-out fake functionality.
 
+## What "Phase 2 built" means concretely
+
+- **Migrations 005–007**: `proposals`, `invoices` (auto-numbered
+  `INV-{year}-{serial}`, linked back to `payments`), `documents` (generic
+  file registry) and `knowledge_chunks` (org-wide semantic search, distinct
+  from the per-user `ai_memory` chat memory). Migration 007 drops the
+  `ivfflat` indexes added in Phase 1 — see the bug note below.
+- **Document generation** (`server/src/services/documents.service.js`):
+  real PDF (`pdf-lib`) and DOCX (`docx`) files rendered from proposal/invoice
+  line items, written to `uploads/proposals` and `uploads/invoices`, served
+  through authenticated download routes (no MinIO yet — still local disk).
+- **Knowledge base**: every generated proposal/invoice is embedded and
+  indexed automatically; `GET /api/knowledge/search?q=` does cosine-similarity
+  search across all of it.
+- **AI Assistant can now act**, not just chat: `server/src/ai-engine/actions.js`
+  intercepts the exact example phrasings from the product spec
+  ("Create quotation for X.", "Show pending quotations.") before the LLM
+  call, so they work deterministically even on the `stub` provider. This is
+  a regex-based router, not real NL understanding — arbitrary phrasing still
+  falls through to the LLM. Real intent parsing (function-calling via
+  Ollama) is a later upgrade.
+- **Client**: the Documents and Knowledge sidebar pages are now real
+  (dynamic line-item editor, status updates, blob-based authenticated
+  downloads) instead of placeholders.
+
+### Bug fixed during Phase 2: pgvector `ivfflat` returning wrong results
+
+The Phase 1 `ai_memory`/`knowledge_chunks` indexes were created with
+`lists = 100`, tuned for a large table. On a table with only 1–2 rows, that
+setting made the *approximate* nearest-neighbor search skip real matches
+outright (confirmed: search returned 1 of 2 obviously-relevant rows with no
+error). Fixed by dropping both indexes for now — pgvector falls back to an
+exact brute-force scan, correct and fast enough until these tables reach
+roughly 10k+ rows. Re-add `ivfflat`/HNSW with `lists ≈ rows/1000` once real
+volume exists.
+
 ## Explicitly not built yet
 
 Voice (Whisper.cpp/Piper/wake word), the other ~20 specialized agents,
-n8n automation workflows, MinIO file storage wiring, HR/Finance/Marketing
-modules, WhatsApp/Gmail/Calendar integrations, production Docker/Nginx
-deploy. These are Phase 2+ per the roadmap above — see `agents/README.md`,
-`workflows/README.md`, `docker/README.md` for where each will land.
+n8n automation workflows, MinIO file storage wiring (documents still save to
+local disk), HR/Finance/Marketing modules, WhatsApp/Gmail/Calendar
+integrations, production Docker/Nginx deploy. These are Phase 3+ per the
+roadmap above — see `agents/README.md`, `workflows/README.md`,
+`docker/README.md` for where each will land.

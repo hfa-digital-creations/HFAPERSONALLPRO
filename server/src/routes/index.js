@@ -4,6 +4,9 @@ import { clientsRouter } from './clients.routes.js';
 import { projectsRouter } from './projects.routes.js';
 import { dashboardRouter } from './dashboard.routes.js';
 import { aiRouter } from './ai.routes.js';
+import { proposalsRouter } from './proposals.routes.js';
+import { invoicesRouter } from './invoices.routes.js';
+import { knowledgeRouter } from './knowledge.routes.js';
 
 export const apiRouter = Router();
 
@@ -14,3 +17,6 @@ apiRouter.use('/clients', clientsRouter);
 apiRouter.use('/projects', projectsRouter);
 apiRouter.use('/dashboard', dashboardRouter);
 apiRouter.use('/ai', aiRouter);
+apiRouter.use('/proposals', proposalsRouter);
+apiRouter.use('/invoices', invoicesRouter);
+apiRouter.use('/knowledge', knowledgeRouter);

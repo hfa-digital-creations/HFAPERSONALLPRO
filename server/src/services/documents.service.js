@@ -1,0 +1,197 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { Document, Packer, Paragraph, Table, TableRow, TableCell, TextRun, HeadingLevel, WidthType } from 'docx';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const UPLOADS_DIR = path.resolve(__dirname, '../../../uploads');
+
+const COMPANY_NAME = 'HFA Digital Creations';
+
+function formatCurrency(value) {
+  return `Rs. ${Number(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+async function ensureUploadsSubdir(subdir) {
+  const dir = path.join(UPLOADS_DIR, subdir);
+  await fs.mkdir(dir, { recursive: true });
+  return dir;
+}
+
+/**
+ * Renders a proposal/invoice as a single-page PDF using pdf-lib (no headless
+ * browser dependency — keeps the server lightweight to deploy).
+ */
+async function renderPdf({ docTitle, docNumber, clientName, items, subtotal, taxRate, taxAmount, total, notes }) {
+  const pdfDoc = await PDFDocument.create();
+  const page = pdfDoc.addPage([595.28, 841.89]); // A4
+  const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const boldFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+
+  const margin = 50;
+  let y = 792;
+
+  const draw = (text, { size = 11, bold = false, color = rgb(0.1, 0.1, 0.12), x = margin } = {}) => {
+    page.drawText(text, { x, y, size, font: bold ? boldFont : font, color });
+    y -= size + 8;
+  };
+
+  draw(COMPANY_NAME, { size: 20, bold: true });
+  draw('AI Operating System for HFA Digital Creations', { size: 10, color: rgb(0.4, 0.4, 0.45) });
+  y -= 10;
+
+  draw(docTitle, { size: 16, bold: true });
+  draw(`${docNumber ? `No: ${docNumber}` : ''}  Date: ${new Date().toLocaleDateString('en-IN')}`, {
+    size: 10,
+    color: rgb(0.4, 0.4, 0.45),
+  });
+  y -= 6;
+
+  draw(`Client: ${clientName || 'N/A'}`, { size: 12, bold: true });
+  y -= 10;
+
+  // Table header
+  const cols = { desc: margin, qty: 340, price: 410, total: 490 };
+  draw('', {});
+  y += 8;
+  page.drawText('Description', { x: cols.desc, y, size: 10, font: boldFont });
+  page.drawText('Qty', { x: cols.qty, y, size: 10, font: boldFont });
+  page.drawText('Price', { x: cols.price, y, size: 10, font: boldFont });
+  page.drawText('Total', { x: cols.total, y, size: 10, font: boldFont });
+  y -= 8;
+  page.drawLine({ start: { x: margin, y }, end: { x: 545, y }, thickness: 0.5, color: rgb(0.7, 0.7, 0.75) });
+  y -= 16;
+
+  for (const item of items) {
+    const lineTotal = Number(item.quantity) * Number(item.unitPrice);
+    page.drawText(String(item.description).slice(0, 55), { x: cols.desc, y, size: 10, font });
+    page.drawText(String(item.quantity), { x: cols.qty, y, size: 10, font });
+    page.drawText(formatCurrency(item.unitPrice), { x: cols.price, y, size: 10, font });
+    page.drawText(formatCurrency(lineTotal), { x: cols.total, y, size: 10, font });
+    y -= 20;
+  }
+
+  y -= 6;
+  page.drawLine({ start: { x: 350, y }, end: { x: 545, y }, thickness: 0.5, color: rgb(0.7, 0.7, 0.75) });
+  y -= 18;
+
+  const totalsX = 410;
+  page.drawText('Subtotal', { x: totalsX, y, size: 10, font });
+  page.drawText(formatCurrency(subtotal), { x: 490, y, size: 10, font });
+  y -= 16;
+
+  page.drawText(`Tax (${taxRate}%)`, { x: totalsX, y, size: 10, font });
+  page.drawText(formatCurrency(taxAmount), { x: 490, y, size: 10, font });
+  y -= 16;
+
+  page.drawText('Total', { x: totalsX, y, size: 12, font: boldFont });
+  page.drawText(formatCurrency(total), { x: 490, y, size: 12, font: boldFont });
+  y -= 30;
+
+  if (notes) {
+    page.drawText('Notes:', { x: margin, y, size: 10, font: boldFont });
+    y -= 16;
+    page.drawText(String(notes).slice(0, 500), { x: margin, y, size: 9, font, color: rgb(0.3, 0.3, 0.35) });
+  }
+
+  return Buffer.from(await pdfDoc.save());
+}
+
+async function renderDocx({ docTitle, docNumber, clientName, items, subtotal, taxRate, taxAmount, total, notes }) {
+  const rows = [
+    new TableRow({
+      children: ['Description', 'Qty', 'Price', 'Total'].map(
+        (h) => new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: h, bold: true })] })] })
+      ),
+    }),
+    ...items.map(
+      (item) =>
+        new TableRow({
+          children: [
+            new Paragraph(String(item.description)),
+            new Paragraph(String(item.quantity)),
+            new Paragraph(formatCurrency(item.unitPrice)),
+            new Paragraph(formatCurrency(Number(item.quantity) * Number(item.unitPrice))),
+          ].map((p) => new TableCell({ children: [p] })),
+        })
+    ),
+  ];
+
+  const doc = new Document({
+    sections: [
+      {
+        children: [
+          new Paragraph({ text: COMPANY_NAME, heading: HeadingLevel.TITLE }),
+          new Paragraph({ text: docTitle, heading: HeadingLevel.HEADING_1 }),
+          new Paragraph(`${docNumber ? `No: ${docNumber} | ` : ''}Date: ${new Date().toLocaleDateString('en-IN')}`),
+          new Paragraph({ text: `Client: ${clientName || 'N/A'}`, spacing: { after: 200 } }),
+          new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows }),
+          new Paragraph({ text: '', spacing: { after: 200 } }),
+          new Paragraph(`Subtotal: ${formatCurrency(subtotal)}`),
+          new Paragraph(`Tax (${taxRate}%): ${formatCurrency(taxAmount)}`),
+          new Paragraph({ children: [new TextRun({ text: `Total: ${formatCurrency(total)}`, bold: true })] }),
+          ...(notes ? [new Paragraph({ text: '', spacing: { before: 200 } }), new Paragraph(`Notes: ${notes}`)] : []),
+        ],
+      },
+    ],
+  });
+
+  return Packer.toBuffer(doc);
+}
+
+function computeTotals(items, taxRate = 0) {
+  const subtotal = items.reduce((sum, i) => sum + Number(i.quantity) * Number(i.unitPrice), 0);
+  const taxAmount = Math.round(subtotal * (Number(taxRate) / 100) * 100) / 100;
+  const total = Math.round((subtotal + taxAmount) * 100) / 100;
+  return { subtotal, taxAmount, total };
+}
+
+export async function generateProposalFiles(proposal, clientName) {
+  const dir = await ensureUploadsSubdir('proposals');
+  const params = {
+    docTitle: proposal.title,
+    docNumber: null,
+    clientName,
+    items: proposal.items,
+    subtotal: proposal.subtotal,
+    taxRate: proposal.tax_rate,
+    taxAmount: proposal.tax_amount,
+    total: proposal.total_amount,
+    notes: proposal.notes,
+  };
+
+  const [pdfBuffer, docxBuffer] = await Promise.all([renderPdf(params), renderDocx(params)]);
+
+  const pdfPath = path.join(dir, `${proposal.id}.pdf`);
+  const docxPath = path.join(dir, `${proposal.id}.docx`);
+  await Promise.all([fs.writeFile(pdfPath, pdfBuffer), fs.writeFile(docxPath, docxBuffer)]);
+
+  return {
+    pdfPath: path.relative(UPLOADS_DIR, pdfPath),
+    docxPath: path.relative(UPLOADS_DIR, docxPath),
+  };
+}
+
+export async function generateInvoiceFiles(invoice, clientName) {
+  const dir = await ensureUploadsSubdir('invoices');
+  const params = {
+    docTitle: 'Invoice',
+    docNumber: invoice.invoice_number,
+    clientName,
+    items: invoice.items,
+    subtotal: invoice.subtotal,
+    taxRate: invoice.tax_rate,
+    taxAmount: invoice.tax_amount,
+    total: invoice.total_amount,
+    notes: null,
+  };
+
+  const pdfBuffer = await renderPdf(params);
+  const pdfPath = path.join(dir, `${invoice.id}.pdf`);
+  await fs.writeFile(pdfPath, pdfBuffer);
+
+  return { pdfPath: path.relative(UPLOADS_DIR, pdfPath) };
+}
+
+export { computeTotals, UPLOADS_DIR };

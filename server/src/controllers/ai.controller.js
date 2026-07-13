@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { getAiProvider, CEO_AGENT_SYSTEM_PROMPT } from '../ai-engine/index.js';
+import { tryHandleAction } from '../ai-engine/actions.js';
 import {
   createConversation,
   getConversation,
@@ -46,19 +47,23 @@ export const chat = asyncHandler(async (req, res, next) => {
 
   await appendMessage(conversation.id, 'user', body.message);
 
-  const history = await getRecentMessages(conversation.id, 20);
-  const provider = getAiProvider();
-
   let reply;
   try {
-    reply = await provider.chat({
-      messages: [
-        { role: 'system', content: CEO_AGENT_SYSTEM_PROMPT },
-        ...history.map((m) => ({ role: m.role, content: m.content })),
-      ],
-    });
+    const actionResult = await tryHandleAction(body.message, req.user.id);
+    if (actionResult) {
+      reply = { role: 'assistant', content: actionResult.content };
+    } else {
+      const history = await getRecentMessages(conversation.id, 20);
+      const provider = getAiProvider();
+      reply = await provider.chat({
+        messages: [
+          { role: 'system', content: CEO_AGENT_SYSTEM_PROMPT },
+          ...history.map((m) => ({ role: m.role, content: m.content })),
+        ],
+      });
+    }
   } catch (err) {
-    return next(new ApiError(502, `AI provider (${provider.name}) failed: ${err.message}`));
+    return next(new ApiError(502, `AI engine failed: ${err.message}`));
   }
 
   await appendMessage(conversation.id, 'assistant', reply.content);

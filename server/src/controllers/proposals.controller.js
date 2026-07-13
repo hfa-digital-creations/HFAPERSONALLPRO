@@ -1,0 +1,107 @@
+import path from 'node:path';
+import { z } from 'zod';
+import { query } from '../config/db.js';
+import { generateProposalFiles, computeTotals, UPLOADS_DIR } from '../services/documents.service.js';
+import { indexDocument } from '../services/knowledge.service.js';
+import { asyncHandler } from '../utils/asyncHandler.js';
+import { ApiError } from '../utils/apiError.js';
+
+const itemSchema = z.object({
+  description: z.string().min(1),
+  quantity: z.number().positive(),
+  unitPrice: z.number().nonnegative(),
+});
+
+const proposalSchema = z.object({
+  clientId: z.string().uuid().optional().nullable(),
+  projectId: z.string().uuid().optional().nullable(),
+  title: z.string().min(1).max(200),
+  items: z.array(itemSchema).min(1),
+  taxRate: z.number().min(0).max(100).optional().default(0),
+  notes: z.string().optional(),
+});
+
+export const listProposals = asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    `SELECT p.*, c.name AS client_name
+     FROM proposals p
+     LEFT JOIN clients c ON c.id = p.client_id
+     ORDER BY p.created_at DESC`
+  );
+  res.json({ proposals: rows });
+});
+
+export const createProposal = asyncHandler(async (req, res) => {
+  const body = proposalSchema.parse(req.body);
+  const { subtotal, taxAmount, total } = computeTotals(body.items, body.taxRate);
+
+  let clientName = null;
+  if (body.clientId) {
+    const { rows } = await query('SELECT name FROM clients WHERE id = $1', [body.clientId]);
+    clientName = rows[0]?.name ?? null;
+  }
+
+  const { rows } = await query(
+    `INSERT INTO proposals (client_id, project_id, title, items, subtotal, tax_rate, tax_amount, total_amount, notes, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+     RETURNING *`,
+    [
+      body.clientId || null,
+      body.projectId || null,
+      body.title,
+      JSON.stringify(body.items),
+      subtotal,
+      body.taxRate,
+      taxAmount,
+      total,
+      body.notes || null,
+      req.user.id,
+    ]
+  );
+  let proposal = rows[0];
+
+  const { pdfPath, docxPath } = await generateProposalFiles(proposal, clientName);
+
+  const updated = await query(
+    `UPDATE proposals SET pdf_path = $2, docx_path = $3, updated_at = now() WHERE id = $1 RETURNING *`,
+    [proposal.id, pdfPath, docxPath]
+  );
+  proposal = updated.rows[0];
+
+  indexDocument({
+    title: `Proposal: ${proposal.title}${clientName ? ` for ${clientName}` : ''}`,
+    kind: 'proposal',
+    proposalId: proposal.id,
+    clientId: body.clientId,
+    filePath: pdfPath,
+    mimeType: 'application/pdf',
+    createdBy: req.user.id,
+    content: `Proposal "${proposal.title}" for ${clientName || 'unspecified client'}. Items: ${body.items
+      .map((i) => `${i.description} x${i.quantity} @ ${i.unitPrice}`)
+      .join(', ')}. Total: ${total}. ${body.notes || ''}`,
+  }).catch((err) => console.error('[knowledge] failed to index proposal:', err.message));
+
+  res.status(201).json({ proposal });
+});
+
+export const updateProposalStatus = asyncHandler(async (req, res) => {
+  const { status } = z.object({ status: z.enum(['draft', 'sent', 'accepted', 'rejected']) }).parse(req.body);
+  const { rows } = await query(
+    `UPDATE proposals SET status = $2, updated_at = now() WHERE id = $1 RETURNING *`,
+    [req.params.id, status]
+  );
+  if (!rows[0]) throw new ApiError(404, 'Proposal not found');
+  res.json({ proposal: rows[0] });
+});
+
+export const downloadProposal = asyncHandler(async (req, res) => {
+  const format = z.enum(['pdf', 'docx']).parse(req.params.format);
+  const { rows } = await query('SELECT * FROM proposals WHERE id = $1', [req.params.id]);
+  const proposal = rows[0];
+  if (!proposal) throw new ApiError(404, 'Proposal not found');
+
+  const relativePath = format === 'pdf' ? proposal.pdf_path : proposal.docx_path;
+  if (!relativePath) throw new ApiError(404, `No ${format} generated for this proposal`);
+
+  res.download(path.join(UPLOADS_DIR, relativePath));
+});

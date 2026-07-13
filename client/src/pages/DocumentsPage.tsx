@@ -1,0 +1,410 @@
+import { type FormEvent, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Plus, Download, FileText } from 'lucide-react';
+import { api } from '@/lib/api';
+import { downloadFile } from '@/lib/download';
+import { Card } from '@/components/ui/Card';
+import { Button } from '@/components/ui/Button';
+import { Input } from '@/components/ui/Input';
+import { LineItemsEditor, type LineItem } from '@/components/documents/LineItemsEditor';
+
+interface Client {
+  id: string;
+  name: string;
+}
+
+interface Proposal {
+  id: string;
+  title: string;
+  client_name: string | null;
+  total_amount: string;
+  status: 'draft' | 'sent' | 'accepted' | 'rejected';
+  pdf_path: string | null;
+  docx_path: string | null;
+  created_at: string;
+}
+
+interface Invoice {
+  id: string;
+  invoice_number: string;
+  client_name: string | null;
+  total_amount: string;
+  status: 'unpaid' | 'paid' | 'overdue' | 'cancelled';
+  pdf_path: string | null;
+  due_date: string | null;
+  created_at: string;
+}
+
+const PROPOSAL_STATUS_STYLES: Record<Proposal['status'], string> = {
+  draft: 'bg-slate-500/15 text-slate-400',
+  sent: 'bg-amber-500/15 text-amber-400',
+  accepted: 'bg-emerald-500/15 text-emerald-400',
+  rejected: 'bg-red-500/15 text-red-400',
+};
+
+const INVOICE_STATUS_STYLES: Record<Invoice['status'], string> = {
+  unpaid: 'bg-amber-500/15 text-amber-400',
+  paid: 'bg-emerald-500/15 text-emerald-400',
+  overdue: 'bg-red-500/15 text-red-400',
+  cancelled: 'bg-slate-500/15 text-slate-400',
+};
+
+function money(value: string | number) {
+  return `₹${Number(value).toLocaleString('en-IN')}`;
+}
+
+function useClients() {
+  return useQuery<{ clients: Client[] }>({
+    queryKey: ['clients'],
+    queryFn: async () => (await api.get('/clients')).data,
+  });
+}
+
+function ProposalsTab() {
+  const queryClient = useQueryClient();
+  const { data: clientsData } = useClients();
+  const [showForm, setShowForm] = useState(false);
+  const [title, setTitle] = useState('');
+  const [clientId, setClientId] = useState('');
+  const [taxRate, setTaxRate] = useState(18);
+  const [items, setItems] = useState<LineItem[]>([{ description: '', quantity: 1, unitPrice: 0 }]);
+
+  const { data, isLoading } = useQuery<{ proposals: Proposal[] }>({
+    queryKey: ['proposals'],
+    queryFn: async () => (await api.get('/proposals')).data,
+  });
+
+  const createProposal = useMutation({
+    mutationFn: async () =>
+      (
+        await api.post('/proposals', {
+          title,
+          clientId: clientId || undefined,
+          taxRate,
+          items: items.filter((i) => i.description.trim()),
+        })
+      ).data,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['proposals'] });
+      setTitle('');
+      setClientId('');
+      setItems([{ description: '', quantity: 1, unitPrice: 0 }]);
+      setShowForm(false);
+    },
+  });
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!title.trim() || items.every((i) => !i.description.trim())) return;
+    createProposal.mutate();
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <p className="text-sm text-slate-500">Quotations generated as PDF + DOCX, ready to send.</p>
+        <Button onClick={() => setShowForm((v) => !v)}>
+          <Plus size={16} /> New Proposal
+        </Button>
+      </div>
+
+      {showForm && (
+        <Card>
+          <form onSubmit={handleSubmit} className="space-y-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <Input
+                placeholder="Title (e.g. Ecommerce Website)"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                className="sm:col-span-2"
+                required
+              />
+              <select
+                value={clientId}
+                onChange={(e) => setClientId(e.target.value)}
+                className="rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-accent"
+              >
+                <option value="">No client linked</option>
+                {clientsData?.clients.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <LineItemsEditor items={items} onChange={setItems} />
+
+            <div className="flex items-center gap-2">
+              <label className="text-xs text-slate-400">Tax rate %</label>
+              <Input
+                type="number"
+                min={0}
+                max={100}
+                value={taxRate}
+                onChange={(e) => setTaxRate(Number(e.target.value))}
+                className="w-24"
+              />
+            </div>
+
+            <Button type="submit" disabled={createProposal.isPending}>
+              {createProposal.isPending ? 'Generating…' : 'Generate Proposal'}
+            </Button>
+          </form>
+        </Card>
+      )}
+
+      <Card className="p-0">
+        <table className="w-full text-left text-sm">
+          <thead className="border-b border-surface-border text-xs uppercase text-slate-500">
+            <tr>
+              <th className="px-4 py-3">Title</th>
+              <th className="px-4 py-3">Client</th>
+              <th className="px-4 py-3">Total</th>
+              <th className="px-4 py-3">Status</th>
+              <th className="px-4 py-3">Files</th>
+            </tr>
+          </thead>
+          <tbody>
+            {isLoading && (
+              <tr>
+                <td className="px-4 py-4 text-slate-500" colSpan={5}>
+                  Loading…
+                </td>
+              </tr>
+            )}
+            {!isLoading && data?.proposals.length === 0 && (
+              <tr>
+                <td className="px-4 py-4 text-slate-500" colSpan={5}>
+                  No proposals yet.
+                </td>
+              </tr>
+            )}
+            {data?.proposals.map((p) => (
+              <tr key={p.id} className="border-b border-surface-border last:border-0">
+                <td className="px-4 py-3 text-slate-200">{p.title}</td>
+                <td className="px-4 py-3 text-slate-400">{p.client_name || '—'}</td>
+                <td className="px-4 py-3 text-slate-300">{money(p.total_amount)}</td>
+                <td className="px-4 py-3">
+                  <span className={`rounded-full px-2 py-1 text-xs ${PROPOSAL_STATUS_STYLES[p.status]}`}>
+                    {p.status}
+                  </span>
+                </td>
+                <td className="px-4 py-3">
+                  <div className="flex gap-3">
+                    {p.pdf_path && (
+                      <button
+                        onClick={() => downloadFile(`/proposals/${p.id}/download/pdf`, `${p.title}.pdf`)}
+                        className="flex items-center gap-1 text-xs text-accent-hover hover:underline"
+                      >
+                        <Download size={12} /> PDF
+                      </button>
+                    )}
+                    {p.docx_path && (
+                      <button
+                        onClick={() => downloadFile(`/proposals/${p.id}/download/docx`, `${p.title}.docx`)}
+                        className="flex items-center gap-1 text-xs text-accent-hover hover:underline"
+                      >
+                        <Download size={12} /> DOCX
+                      </button>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Card>
+    </div>
+  );
+}
+
+function InvoicesTab() {
+  const queryClient = useQueryClient();
+  const { data: clientsData } = useClients();
+  const [showForm, setShowForm] = useState(false);
+  const [clientId, setClientId] = useState('');
+  const [dueDate, setDueDate] = useState('');
+  const [taxRate, setTaxRate] = useState(18);
+  const [items, setItems] = useState<LineItem[]>([{ description: '', quantity: 1, unitPrice: 0 }]);
+
+  const { data, isLoading } = useQuery<{ invoices: Invoice[] }>({
+    queryKey: ['invoices'],
+    queryFn: async () => (await api.get('/invoices')).data,
+  });
+
+  const createInvoice = useMutation({
+    mutationFn: async () =>
+      (
+        await api.post('/invoices', {
+          clientId: clientId || undefined,
+          taxRate,
+          dueDate: dueDate || undefined,
+          items: items.filter((i) => i.description.trim()),
+        })
+      ).data,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['invoices'] });
+      setClientId('');
+      setDueDate('');
+      setItems([{ description: '', quantity: 1, unitPrice: 0 }]);
+      setShowForm(false);
+    },
+  });
+
+  const updateStatus = useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: Invoice['status'] }) =>
+      (await api.patch(`/invoices/${id}/status`, { status })).data,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['invoices'] }),
+  });
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (items.every((i) => !i.description.trim())) return;
+    createInvoice.mutate();
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <p className="text-sm text-slate-500">Invoices are numbered automatically and tracked in Finance.</p>
+        <Button onClick={() => setShowForm((v) => !v)}>
+          <Plus size={16} /> New Invoice
+        </Button>
+      </div>
+
+      {showForm && (
+        <Card>
+          <form onSubmit={handleSubmit} className="space-y-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <select
+                value={clientId}
+                onChange={(e) => setClientId(e.target.value)}
+                className="rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-accent"
+              >
+                <option value="">No client linked</option>
+                {clientsData?.clients.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+              <div className="flex items-center gap-2">
+                <label className="text-xs text-slate-400">Tax %</label>
+                <Input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={taxRate}
+                  onChange={(e) => setTaxRate(Number(e.target.value))}
+                  className="w-24"
+                />
+              </div>
+            </div>
+
+            <LineItemsEditor items={items} onChange={setItems} />
+
+            <Button type="submit" disabled={createInvoice.isPending}>
+              {createInvoice.isPending ? 'Generating…' : 'Generate Invoice'}
+            </Button>
+          </form>
+        </Card>
+      )}
+
+      <Card className="p-0">
+        <table className="w-full text-left text-sm">
+          <thead className="border-b border-surface-border text-xs uppercase text-slate-500">
+            <tr>
+              <th className="px-4 py-3">Invoice #</th>
+              <th className="px-4 py-3">Client</th>
+              <th className="px-4 py-3">Total</th>
+              <th className="px-4 py-3">Due</th>
+              <th className="px-4 py-3">Status</th>
+              <th className="px-4 py-3">File</th>
+            </tr>
+          </thead>
+          <tbody>
+            {isLoading && (
+              <tr>
+                <td className="px-4 py-4 text-slate-500" colSpan={6}>
+                  Loading…
+                </td>
+              </tr>
+            )}
+            {!isLoading && data?.invoices.length === 0 && (
+              <tr>
+                <td className="px-4 py-4 text-slate-500" colSpan={6}>
+                  No invoices yet.
+                </td>
+              </tr>
+            )}
+            {data?.invoices.map((inv) => (
+              <tr key={inv.id} className="border-b border-surface-border last:border-0">
+                <td className="px-4 py-3 text-slate-200">{inv.invoice_number}</td>
+                <td className="px-4 py-3 text-slate-400">{inv.client_name || '—'}</td>
+                <td className="px-4 py-3 text-slate-300">{money(inv.total_amount)}</td>
+                <td className="px-4 py-3 text-slate-400">
+                  {inv.due_date ? new Date(inv.due_date).toLocaleDateString('en-IN') : '—'}
+                </td>
+                <td className="px-4 py-3">
+                  <select
+                    value={inv.status}
+                    onChange={(e) => updateStatus.mutate({ id: inv.id, status: e.target.value as Invoice['status'] })}
+                    className={`rounded-full border-0 px-2 py-1 text-xs ${INVOICE_STATUS_STYLES[inv.status]}`}
+                  >
+                    {(['unpaid', 'paid', 'overdue', 'cancelled'] as const).map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </td>
+                <td className="px-4 py-3">
+                  {inv.pdf_path && (
+                    <button
+                      onClick={() => downloadFile(`/invoices/${inv.id}/download`, `${inv.invoice_number}.pdf`)}
+                      className="flex items-center gap-1 text-xs text-accent-hover hover:underline"
+                    >
+                      <Download size={12} /> PDF
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Card>
+    </div>
+  );
+}
+
+export function DocumentsPage() {
+  const [tab, setTab] = useState<'proposals' | 'invoices'>('proposals');
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-xl font-semibold text-slate-100">Documents</h1>
+        <p className="text-sm text-slate-500">Proposals and invoices, generated as real DOCX/PDF files.</p>
+      </div>
+
+      <div className="flex gap-2 border-b border-surface-border">
+        {(['proposals', 'invoices'] as const).map((t) => (
+          <button
+            key={t}
+            onClick={() => setTab(t)}
+            className={`flex items-center gap-2 border-b-2 px-4 py-2 text-sm capitalize ${
+              tab === t ? 'border-accent text-slate-100' : 'border-transparent text-slate-500 hover:text-slate-300'
+            }`}
+          >
+            <FileText size={14} />
+            {t}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'proposals' ? <ProposalsTab /> : <InvoicesTab />}
+    </div>
+  );
+}

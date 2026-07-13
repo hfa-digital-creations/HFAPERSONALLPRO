@@ -1,0 +1,102 @@
+import { type FormEvent, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { Search, FileText, Receipt } from 'lucide-react';
+import { api } from '@/lib/api';
+import { Card } from '@/components/ui/Card';
+import { Input } from '@/components/ui/Input';
+import { Button } from '@/components/ui/Button';
+
+interface KnowledgeResult {
+  id: string;
+  title: string;
+  kind: 'proposal' | 'invoice' | 'note' | 'other';
+  content: string;
+  similarity: number;
+  created_at: string;
+}
+
+const KIND_ICON = {
+  proposal: FileText,
+  invoice: Receipt,
+  note: FileText,
+  other: FileText,
+};
+
+export function KnowledgePage() {
+  const [q, setQ] = useState('');
+
+  const search = useMutation({
+    mutationFn: async (query: string) => (await api.get('/knowledge/search', { params: { q: query } })).data as {
+      results: KnowledgeResult[];
+    },
+  });
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!q.trim()) return;
+    search.mutate(q);
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-xl font-semibold text-slate-100">Knowledge Base</h1>
+        <p className="text-sm text-slate-500">
+          Every proposal and invoice ever generated, searchable in one place.
+        </p>
+      </div>
+
+      <form onSubmit={handleSubmit} className="flex gap-2">
+        <div className="relative flex-1">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" size={16} />
+          <Input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Search proposals, invoices, clients…"
+            className="pl-9"
+          />
+        </div>
+        <Button type="submit" disabled={search.isPending || !q.trim()}>
+          {search.isPending ? 'Searching…' : 'Search'}
+        </Button>
+      </form>
+
+      {search.isSuccess && (
+        <div className="space-y-3">
+          {search.data.results.length === 0 && (
+            <Card className="text-sm text-slate-500">No results. Try a different search term.</Card>
+          )}
+          {search.data.results.map((r) => {
+            const Icon = KIND_ICON[r.kind];
+            return (
+              <Card key={r.id}>
+                <div className="flex items-start gap-3">
+                  <div className="rounded-lg bg-accent/15 p-2 text-accent-hover">
+                    <Icon size={16} />
+                  </div>
+                  <div className="flex-1">
+                    <div className="flex items-center justify-between">
+                      <p className="text-sm font-medium text-slate-200">{r.title}</p>
+                      <span className="text-xs uppercase text-slate-500">{r.kind}</span>
+                    </div>
+                    <p className="mt-1 text-xs text-slate-400">{r.content}</p>
+                    <p className="mt-2 text-xs text-slate-600">
+                      {new Date(r.created_at).toLocaleDateString('en-IN')}
+                    </p>
+                  </div>
+                </div>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+
+      {!search.isSuccess && (
+        <Card className="flex flex-col items-center justify-center gap-2 py-16 text-center text-sm text-slate-500">
+          <Search size={24} className="text-slate-600" />
+          Search across everything HFA Digital Creations has ever generated.
+        </Card>
+      )}
+    </div>
+  );
+}
