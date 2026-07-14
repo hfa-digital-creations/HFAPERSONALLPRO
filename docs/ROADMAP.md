@@ -9,8 +9,8 @@ unmaintainable monolith.
 | **Phase 1** | Core architecture, auth, dashboard, AI chat, memory, PostgreSQL | ✅ Built |
 | **Phase 2** | CRM, project management, quotations, invoices, knowledge base | ✅ Built |
 | **Phase 3** | Marketing agents, social media, research, automation workflows (n8n) | ✅ Built |
-| **Phase 4** | Finance, HR, analytics, reporting, server monitoring | ✅ Built (this commit) |
-| Phase 5 | Multi-agent orchestration, proactive recommendations, full voice control, production deploy | 🔲 Not started |
+| **Phase 4** | Finance, HR, analytics, reporting, server monitoring | ✅ Built |
+| **Phase 5** | Proactive recommendations, full voice control, production deploy | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -141,13 +141,52 @@ splitting the letter into two separate paragraph entries. Also added a
 defensive `paragraph.split('\n')` inside the renderer itself so the same
 mistake in a future letter body can't crash the request again.
 
+## What "Phase 5 built" means concretely
+
+- **Voice — fully local, no cloud STT/TTS**: whisper.cpp (`ggml-base.en`)
+  for speech-to-text and Piper (`en_US-lessac-medium`) for text-to-speech,
+  vendored as Windows binaries under `server/vendor/` (gitignored;
+  `scripts/setup-voice.sh` reproduces them, ~250MB). Deliberately *not* the
+  browser's Web Speech API — in Chrome/Edge that sends audio to Google's
+  servers for transcription, which would contradict this project's whole
+  "local, private, no cloud dependency" premise. This was an explicit
+  trade-off decision, not a default: it took real setup work (downloading
+  prebuilt binaries, wiring `ffmpeg-static` to convert the browser's
+  webm/opus recording to the 16kHz mono WAV whisper.cpp expects, spawning
+  `whisper-server.exe` as a long-lived child process from
+  `server/src/index.js` so each transcription doesn't pay a model-reload
+  cost) instead of the ~10-minute Web Speech API alternative.
+  `GET /api/voice/status` reports availability; `/api/voice/transcribe` and
+  `/api/voice/speak` degrade to a clear 503 rather than crashing if the
+  binaries aren't present. Verified end-to-end in a real browser with
+  Chromium's fake-audio-capture flag feeding real recorded speech through
+  the actual `MediaRecorder` → upload → whisper.cpp → chat → Piper → audio
+  playback pipeline — this is the JFK sample audio being transcribed live,
+  not a mocked response.
+- **CEO Mode** (`server/src/services/ceoMode.service.js`): asking "How is
+  my company doing?" (in chat or voice) pulls real numbers — this vs. last
+  month's revenue, pending quotations/invoices, overdue projects, stale
+  leads — and has the model write a briefing *grounded in that data*
+  (the prompt explicitly says not to invent anything not listed), not a
+  free-form guess. Same data also available as `GET /api/ai/ceo-digest`,
+  with a "Get Briefing" card on the Dashboard.
+- **Production deploy scaffolding**: `docker/server.Dockerfile`,
+  `docker/client.Dockerfile` (multi-stage, final stage is nginx serving the
+  built SPA + reverse-proxying `/api` and `/socket.io`), `nginx/nginx.conf`,
+  and `deployment/docker-compose.prod.yml` (full stack, only nginx exposed
+  to the host). Validated with `docker compose config`, not deployed to a
+  real VPS — see `deployment/README.md` for the gaps (no TLS, no backup
+  cron, no zero-downtime rollout) and `docker/README.md` for why voice
+  doesn't carry over to the Linux container.
+
 ## Explicitly not built yet
 
-Voice (Whisper.cpp/Piper/wake word), the other ~15+ specialized agents
-(Sales, Legal, Support, Recruitment, etc.), MinIO file storage wiring
-(documents still save to local disk), payroll processing, resume
-screening/interview scheduling, WhatsApp/Gmail/Calendar integrations,
-actual n8n workflow definitions (infrastructure is up, workflows aren't
-built), production Docker/Nginx deploy, multi-agent orchestration. These
-are Phase 5 per the roadmap above — see `agents/README.md`,
-`workflows/README.md`, `docker/README.md` for where each will land.
+The other ~15+ specialized agents (Sales, Legal, Support, Recruitment,
+etc.), MinIO file storage wiring (documents still save to local disk),
+payroll processing, resume screening/interview scheduling, WhatsApp/Gmail/
+Calendar integrations, actual n8n workflow definitions (infrastructure is
+up, workflows aren't built), wake-word always-listening voice activation,
+multi-agent orchestration beyond the single-turn action router, real TLS/
+backup/zero-downtime production ops. These are Phase 6+ — see
+`agents/README.md`, `workflows/README.md`, `deployment/README.md` for
+where each will land.

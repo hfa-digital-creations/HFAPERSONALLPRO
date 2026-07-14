@@ -52,4 +52,15 @@ export const env = {
   search: {
     tavilyApiKey: process.env.TAVILY_API_KEY || null,
   },
+
+  // Voice: fully local (whisper.cpp for STT, Piper for TTS), vendored under
+  // server/vendor/ rather than a system install — see scripts/setup-voice.sh.
+  // Voice endpoints degrade gracefully (503 with a clear message) if these
+  // binaries/models aren't present rather than crashing the server.
+  voice: {
+    whisperServerHost: process.env.WHISPER_SERVER_HOST || '127.0.0.1',
+    whisperServerPort: Number(process.env.WHISPER_SERVER_PORT || 8090),
+    whisperModel: process.env.WHISPER_MODEL || 'ggml-base.en.bin',
+    piperVoice: process.env.PIPER_VOICE || 'en_US-lessac-medium',
+  },
 };

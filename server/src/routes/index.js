@@ -12,6 +12,7 @@ import { researchRouter } from './research.routes.js';
 import { financeRouter } from './finance.routes.js';
 import { hrRouter } from './hr.routes.js';
 import { systemRouter } from './system.routes.js';
+import { voiceRouter } from './voice.routes.js';
 
 export const apiRouter = Router();
 
@@ -30,3 +31,4 @@ apiRouter.use('/research', researchRouter);
 apiRouter.use('/finance', financeRouter);
 apiRouter.use('/hr', hrRouter);
 apiRouter.use('/system', systemRouter);
+apiRouter.use('/voice', voiceRouter);

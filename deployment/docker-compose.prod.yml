@@ -1,0 +1,108 @@
+# Production stack: everything from the root docker-compose.yml, plus the
+# built server and client-nginx containers. Postgres/Redis/MinIO/n8n are not
+# exposed to the host here — only nginx (client) is, since it's the single
+# public edge and proxies /api + /socket.io internally.
+#
+# Usage (from repo root):
+#   docker compose -f deployment/docker-compose.prod.yml --env-file .env up -d --build
+#   docker compose -f deployment/docker-compose.prod.yml exec server node src/db/migrate.js
+#   docker compose -f deployment/docker-compose.prod.yml exec server node src/db/seed.js
+name: hfa-os-prod
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-hfa_admin}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set a real DB_PASSWORD in .env}
+      POSTGRES_DB: ${DB_NAME:-hfa_os}
+    volumes:
+      - hfa_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-hfa_admin} -d ${DB_NAME:-hfa_os}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - hfa_redis_data:/data
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-hfa_admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set a real MINIO_ROOT_PASSWORD in .env}
+    volumes:
+      - hfa_minio_data:/data
+
+  n8n:
+    image: n8nio/n8n:latest
+    restart: unless-stopped
+    environment:
+      N8N_BASIC_AUTH_ACTIVE: "true"
+      N8N_BASIC_AUTH_USER: ${N8N_USER:-hfa_admin}
+      N8N_BASIC_AUTH_PASSWORD: ${N8N_PASSWORD:?set a real N8N_PASSWORD in .env}
+    volumes:
+      - hfa_n8n_data:/home/node/.n8n
+
+  server:
+    build:
+      context: ..
+      dockerfile: docker/server.Dockerfile
+    restart: unless-stopped
+    # Lets OLLAMA_BASE_URL=http://host.docker.internal:11434 reach Ollama
+    # running on the host (not containerized — GPU passthrough is simpler
+    # that way). Docker Desktop provides this automatically; on a Linux VPS
+    # this extra_hosts entry is what makes it resolve.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    environment:
+      NODE_ENV: production
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-hfa_admin}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_NAME: ${DB_NAME:-hfa_os}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CLIENT_URL: ${PUBLIC_URL:-http://localhost}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?set a real secret in .env}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?set a real secret in .env}
+      AI_ENGINE_PROVIDER: ${AI_ENGINE_PROVIDER:-stub}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_CHAT_MODEL: ${OLLAMA_CHAT_MODEL:-qwen3}
+      OLLAMA_EMBED_MODEL: ${OLLAMA_EMBED_MODEL:-nomic-embed-text}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+    volumes:
+      - hfa_uploads:/app/uploads
+
+  client:
+    build:
+      context: ..
+      dockerfile: docker/client.Dockerfile
+      args:
+        VITE_API_URL: ${PUBLIC_URL:-http://localhost}/api
+        VITE_SOCKET_URL: ${PUBLIC_URL:-http://localhost}
+    restart: unless-stopped
+    depends_on:
+      - server
+    ports:
+      - "${HTTP_PORT:-80}:80"
+
+volumes:
+  hfa_pg_data:
+  hfa_redis_data:
+  hfa_minio_data:
+  hfa_n8n_data:
+  hfa_uploads:

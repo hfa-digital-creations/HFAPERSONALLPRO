@@ -2,6 +2,7 @@ import { query } from '../config/db.js';
 import { generateProposalFiles, computeTotals } from '../services/documents.service.js';
 import { indexDocument } from '../services/knowledge.service.js';
 import { generateContent } from '../services/marketing.service.js';
+import { generateCeoDigest } from '../services/ceoMode.service.js';
 
 /**
  * Lightweight intent router for the CEO Agent's example flows from the
@@ -16,6 +17,7 @@ const PENDING_QUOTATIONS_RE = /(?:show|list).*pending.*(?:quotation|proposal)/i;
 const PENDING_INVOICES_RE = /(?:show|list).*pending.*invoice/i;
 const GENERATE_CONTENT_RE =
   /generate\s+(?:an?\s+)?(instagram|facebook|linkedin)?\s*(reel|post|caption|carousel)\s*(?:for|about)?\s*(.+?)?[.!?]*$/i;
+const CEO_MODE_RE = /how('?s| is)\s+(my|the|our)\s+(company|business)\s+doing|business\s+overview|company\s+overview/i;
 
 async function findOrCreateClient(name, userId) {
   const existing = await query('SELECT * FROM clients WHERE name ILIKE $1 LIMIT 1', [name]);
@@ -119,6 +121,10 @@ export async function tryHandleAction(message, userId) {
   const contentMatch = GENERATE_CONTENT_RE.exec(message);
   if (contentMatch) {
     return generateSocialContent(contentMatch[1], contentMatch[3], userId);
+  }
+  if (CEO_MODE_RE.test(message)) {
+    const { digest } = await generateCeoDigest();
+    return { content: digest };
   }
   return null;
 }

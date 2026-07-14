@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { getAiProvider, CEO_AGENT_SYSTEM_PROMPT } from '../ai-engine/index.js';
 import { tryHandleAction } from '../ai-engine/actions.js';
+import { generateCeoDigest } from '../services/ceoMode.service.js';
 import {
   createConversation,
   getConversation,
@@ -80,4 +81,13 @@ export const searchMemory = asyncHandler(async (req, res) => {
   const q = z.string().min(1).parse(req.query.q);
   const results = await recall(req.user.id, q);
   res.json({ results });
+});
+
+export const ceoDigest = asyncHandler(async (req, res, next) => {
+  try {
+    const result = await generateCeoDigest();
+    res.json(result);
+  } catch (err) {
+    next(new ApiError(502, `Failed to generate CEO digest: ${err.message}`));
+  }
 });

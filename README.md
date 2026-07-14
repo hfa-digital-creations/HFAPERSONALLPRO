@@ -9,12 +9,12 @@ what's built vs. planned.
 HFA-OS/
 ├── client/        React + Vite + Tailwind dashboard
 ├── server/        Node + Express API (auth, CRM, projects, AI chat, sockets)
-├── agents/        Future specialized agents (Phase 4+)
+├── agents/        Future specialized agents (Phase 6+)
 ├── workflows/      n8n runs via docker-compose; workflows are built in its UI
 ├── vector-db/       Notes on the pgvector setup (lives inside postgres)
-├── docker/         Production Dockerfiles (Phase 5)
-├── nginx/          Reverse proxy config (Phase 5)
-├── deployment/      VPS deploy scripts (Phase 5)
+├── docker/         Production Dockerfiles (client + server)
+├── nginx/          Reverse proxy config, baked into the client image
+├── deployment/      Production docker-compose stack + deploy notes
 ├── docs/           Roadmap and architecture notes
 ├── scripts/        Dev helper scripts
 ├── uploads/        Local file storage (gitignored contents)
@@ -93,6 +93,48 @@ Runs at http://localhost:5678 (basic auth from `N8N_USER`/`N8N_PASSWORD` in
 `.env`) once `npm run db:up` is running. HFA OS doesn't push workflows into
 it automatically — build them in the n8n editor, e.g. a Postgres node
 against this app's database or an HTTP node against `/api/*`.
+
+## Voice
+
+Fully local — whisper.cpp for speech-to-text, Piper for text-to-speech, no
+audio ever leaves your machine (deliberately not the browser's Web Speech
+API, which routes through Google/Apple's cloud in most browsers). One-time
+setup:
+
+```bash
+bash scripts/setup-voice.sh
+```
+
+Downloads prebuilt Windows binaries + models into `server/vendor/` (gitignored,
+~250MB total — a `base.en` Whisper model and a medium-quality Piper voice).
+`npm run dev:server` then spawns `whisper-server.exe` automatically and
+keeps it warm; the mic button and voice toggle in the AI Assistant page
+just work once that's done. If the binaries aren't present, voice endpoints
+return a clear 503 instead of breaking anything else — check with:
+
+```bash
+curl http://localhost:4000/api/voice/status
+```
+
+Other platforms/architectures need different release assets — see the
+download URLs in `scripts/setup-voice.sh` and swap in the right ones from
+the [whisper.cpp](https://github.com/ggml-org/whisper.cpp/releases) and
+[Piper](https://github.com/rhasspy/piper/releases) release pages.
+
+## Production deploy
+
+See `deployment/README.md` for the full `docker-compose.prod.yml` stack
+(builds `docker/server.Dockerfile` + `docker/client.Dockerfile`, serves
+through the nginx config in `nginx/nginx.conf`). Short version:
+
+```bash
+cp .env.example .env   # fill in real secrets first
+docker compose -f deployment/docker-compose.prod.yml --env-file .env up -d --build
+docker compose -f deployment/docker-compose.prod.yml exec server node src/db/migrate.js
+```
+
+Voice doesn't carry over to this image (Windows-only vendored binaries) —
+see `docker/README.md`.
 
 ## Resetting the database
 
