@@ -8,8 +8,8 @@ unmaintainable monolith.
 |---|---|---|
 | **Phase 1** | Core architecture, auth, dashboard, AI chat, memory, PostgreSQL | ✅ Built |
 | **Phase 2** | CRM, project management, quotations, invoices, knowledge base | ✅ Built |
-| **Phase 3** | Marketing agents, social media, research, automation workflows (n8n) | ✅ Built (this commit) |
-| Phase 4 | Finance, HR, analytics, reporting, server monitoring | 🔲 Not started |
+| **Phase 3** | Marketing agents, social media, research, automation workflows (n8n) | ✅ Built |
+| **Phase 4** | Finance, HR, analytics, reporting, server monitoring | ✅ Built (this commit) |
 | Phase 5 | Multi-agent orchestration, proactive recommendations, full voice control, production deploy | 🔲 Not started |
 
 ## What "Phase 1 built" means concretely
@@ -106,12 +106,48 @@ volume exists.
   matches "Generate a/an [platform] reel/post/caption/carousel [for/about] X"
   and routes it straight to the Marketing Agent.
 
+## What "Phase 4 built" means concretely
+
+- **Migration 009**: `expenses`, `employees`, `attendance` (one row per
+  employee per day, `UNIQUE (employee_id, work_date)`), `leaves`.
+- **Finance**: expense CRUD + a summary endpoint (revenue from paid
+  `payments`, total expenses, profit, last-6-months trend, breakdown by
+  category). Finance page has a live P&L and a category bar chart.
+- **HR**: employee roster, daily check-in/check-out, leave requests with
+  approve/reject. Offer letters render as real PDFs reusing the same
+  `pdf-lib` renderer as proposals/invoices — new sidebar tab (not in the
+  original spec's fixed left menu, added because HR is substantial enough
+  functionality to deserve its own page rather than hiding it under
+  Settings).
+- **Analytics**: revenue trend line chart + project/invoice status pie
+  charts (Recharts), all computed from the same live data as everywhere
+  else — nothing is mocked or seeded for these charts.
+- **Website page → real system monitoring, not simulated stats**: the
+  original spec's "Website Manager" watches VPS-level CPU/RAM/SSL/Nginx,
+  which doesn't exist yet (this app isn't deployed anywhere). Rather than
+  fake those numbers, `GET /api/system/health` reports what's real right
+  now: live Postgres/Redis/Ollama connectivity checks with latency, plus
+  this Node process's own uptime and memory. Genuine VPS monitoring is a
+  Phase 5 item once there's an actual server to monitor.
+
+### Bug fixed during Phase 4: offer letter PDF generation crashed
+
+`generateOfferLetterFiles` built a closing paragraph as a single string
+containing a literal `\n` ("Sincerely,\n{company}"). pdf-lib's WinAnsi
+font encoder throws on raw `0x000a` inside a string passed to
+`widthOfTextAtSize` — it has no concept of an embedded line break, unlike
+`drawText`, which is normally called once per already-split line. Fixed by
+splitting the letter into two separate paragraph entries. Also added a
+defensive `paragraph.split('\n')` inside the renderer itself so the same
+mistake in a future letter body can't crash the request again.
+
 ## Explicitly not built yet
 
-Voice (Whisper.cpp/Piper/wake word), the other ~20 specialized agents,
-MinIO file storage wiring (documents still save to local disk),
-HR/Finance/Analytics/Website modules, WhatsApp/Gmail/Calendar integrations,
+Voice (Whisper.cpp/Piper/wake word), the other ~15+ specialized agents
+(Sales, Legal, Support, Recruitment, etc.), MinIO file storage wiring
+(documents still save to local disk), payroll processing, resume
+screening/interview scheduling, WhatsApp/Gmail/Calendar integrations,
 actual n8n workflow definitions (infrastructure is up, workflows aren't
-built), production Docker/Nginx deploy. These are Phase 4+ per the roadmap
-above — see `agents/README.md`, `workflows/README.md`, `docker/README.md`
-for where each will land.
+built), production Docker/Nginx deploy, multi-agent orchestration. These
+are Phase 5 per the roadmap above — see `agents/README.md`,
+`workflows/README.md`, `docker/README.md` for where each will land.

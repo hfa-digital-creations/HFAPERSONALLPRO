@@ -14,6 +14,7 @@ import {
   Workflow,
   Settings,
   Search,
+  UserSquare2,
 } from 'lucide-react';
 
 const NAV_ITEMS = [
@@ -22,6 +23,7 @@ const NAV_ITEMS = [
   { to: '/crm', label: 'CRM', icon: Users },
   { to: '/projects', label: 'Projects', icon: KanbanSquare },
   { to: '/finance', label: 'Finance', icon: Wallet },
+  { to: '/hr', label: 'HR', icon: UserSquare2 },
   { to: '/marketing', label: 'Marketing', icon: Megaphone },
   { to: '/research', label: 'Research', icon: Search },
   { to: '/website', label: 'Website', icon: Globe },

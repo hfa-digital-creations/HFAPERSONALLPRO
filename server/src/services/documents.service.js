@@ -194,4 +194,74 @@ export async function generateInvoiceFiles(invoice, clientName) {
   return { pdfPath: path.relative(UPLOADS_DIR, pdfPath) };
 }
 
+function wrapText(text, font, size, maxWidth) {
+  const words = text.split(' ');
+  const lines = [];
+  let current = '';
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (font.widthOfTextAtSize(candidate, size) > maxWidth && current) {
+      lines.push(current);
+      current = word;
+    } else {
+      current = candidate;
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
+}
+
+async function renderLetterPdf({ title, bodyParagraphs }) {
+  const pdfDoc = await PDFDocument.create();
+  const page = pdfDoc.addPage([595.28, 841.89]); // A4
+  const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const boldFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+
+  const margin = 50;
+  const maxWidth = 495;
+  let y = 792;
+
+  page.drawText(COMPANY_NAME, { x: margin, y, size: 18, font: boldFont });
+  y -= 30;
+  page.drawText(title, { x: margin, y, size: 13, font: boldFont, color: rgb(0.3, 0.3, 0.35) });
+  y -= 20;
+  page.drawText(new Date().toLocaleDateString('en-IN'), { x: margin, y, size: 10, font, color: rgb(0.5, 0.5, 0.55) });
+  y -= 30;
+
+  for (const paragraph of bodyParagraphs) {
+    // pdf-lib's WinAnsi encoder throws on raw "\n" — split into hard lines
+    // first so a paragraph with an embedded newline can't crash rendering.
+    for (const hardLine of paragraph.split('\n')) {
+      const lines = wrapText(hardLine, font, 11, maxWidth);
+      for (const line of lines) {
+        page.drawText(line, { x: margin, y, size: 11, font });
+        y -= 16;
+      }
+    }
+    y -= 10;
+  }
+
+  return Buffer.from(await pdfDoc.save());
+}
+
+export async function generateOfferLetterFiles(employee) {
+  const dir = await ensureUploadsSubdir('hr');
+  const bodyParagraphs = [
+    `Dear ${employee.name},`,
+    `We are pleased to offer you the position of ${employee.role_title || 'Team Member'} at ${COMPANY_NAME}, in the ${employee.department || 'General'} department, starting ${new Date(employee.joined_on).toLocaleDateString('en-IN')}.`,
+    employee.monthly_salary
+      ? `Your monthly compensation will be ${formatCurrency(employee.monthly_salary)}, subject to applicable deductions.`
+      : 'Compensation details will be shared separately.',
+    `We are excited to have you join the team and look forward to your contributions.`,
+    'Sincerely,',
+    COMPANY_NAME,
+  ];
+
+  const pdfBuffer = await renderLetterPdf({ title: 'Offer Letter', bodyParagraphs });
+  const pdfPath = path.join(dir, `offer-${employee.id}.pdf`);
+  await fs.writeFile(pdfPath, pdfBuffer);
+
+  return { pdfPath: path.relative(UPLOADS_DIR, pdfPath) };
+}
+
 export { computeTotals, UPLOADS_DIR };

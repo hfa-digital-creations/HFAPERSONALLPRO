@@ -12,6 +12,10 @@ import { KnowledgePage } from '@/pages/KnowledgePage';
 import { MarketingPage } from '@/pages/MarketingPage';
 import { ResearchPage } from '@/pages/ResearchPage';
 import { AutomationPage } from '@/pages/AutomationPage';
+import { FinancePage } from '@/pages/FinancePage';
+import { HrPage } from '@/pages/HrPage';
+import { AnalyticsPage } from '@/pages/AnalyticsPage';
+import { WebsitePage } from '@/pages/WebsitePage';
 import { PlaceholderPage } from '@/pages/PlaceholderPage';
 
 export default function App() {
@@ -26,11 +30,12 @@ export default function App() {
           <Route path="/ai-assistant" element={<AiAssistantPage />} />
           <Route path="/crm" element={<ClientsPage />} />
           <Route path="/projects" element={<ProjectsPage />} />
-          <Route path="/finance" element={<PlaceholderPage title="Finance" phase="Phase 4" />} />
+          <Route path="/finance" element={<FinancePage />} />
+          <Route path="/hr" element={<HrPage />} />
           <Route path="/marketing" element={<MarketingPage />} />
           <Route path="/research" element={<ResearchPage />} />
-          <Route path="/website" element={<PlaceholderPage title="Website Manager" phase="Phase 4" />} />
-          <Route path="/analytics" element={<PlaceholderPage title="Analytics" phase="Phase 4" />} />
+          <Route path="/website" element={<WebsitePage />} />
+          <Route path="/analytics" element={<AnalyticsPage />} />
           <Route path="/knowledge" element={<KnowledgePage />} />
           <Route path="/documents" element={<DocumentsPage />} />
           <Route path="/automation" element={<AutomationPage />} />
