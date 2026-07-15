@@ -94,6 +94,9 @@ const taskSchema = z.object({
   startDate: z.string().optional().nullable(),
   dueDate: z.string().optional().nullable(),
   timeEstimateMinutes: z.number().int().positive().optional().nullable(),
+  epicId: z.string().uuid().optional().nullable(),
+  sprintId: z.string().uuid().optional().nullable(),
+  storyPoints: z.number().int().nonnegative().optional().nullable(),
 });
 
 export const listTasks = asyncHandler(async (req, res) => {
@@ -113,8 +116,8 @@ export const listTasks = asyncHandler(async (req, res) => {
 export const createTask = asyncHandler(async (req, res) => {
   const body = taskSchema.parse(req.body);
   const { rows } = await query(
-    `INSERT INTO tasks (project_id, title, description, status, priority, assignee_id, parent_task_id, start_date, due_date, time_estimate_minutes)
-     VALUES ($1, $2, $3, COALESCE($4, 'todo'), COALESCE($5, 'medium'), $6, $7, $8, $9, $10)
+    `INSERT INTO tasks (project_id, title, description, status, priority, assignee_id, parent_task_id, start_date, due_date, time_estimate_minutes, epic_id, sprint_id, story_points)
+     VALUES ($1, $2, $3, COALESCE($4, 'todo'), COALESCE($5, 'medium'), $6, $7, $8, $9, $10, $11, $12, $13)
      RETURNING *`,
     [
       req.params.projectId,
@@ -127,6 +130,9 @@ export const createTask = asyncHandler(async (req, res) => {
       body.startDate || null,
       body.dueDate || null,
       body.timeEstimateMinutes || null,
+      body.epicId || null,
+      body.sprintId || null,
+      body.storyPoints ?? null,
     ]
   );
   const task = rows[0];
@@ -148,6 +154,9 @@ export const updateTask = asyncHandler(async (req, res) => {
     startDate: 'start_date',
     dueDate: 'due_date',
     timeEstimateMinutes: 'time_estimate_minutes',
+    epicId: 'epic_id',
+    sprintId: 'sprint_id',
+    storyPoints: 'story_points',
   };
   const fields = Object.keys(body);
   if (fields.length === 0) throw new ApiError(400, 'No fields to update');

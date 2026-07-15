@@ -24,7 +24,8 @@ unmaintainable monolith.
 | **Phase 16** | AI Assistant project/task actions (create project/task, overdue tasks, progress summary) | ✅ Built |
 | **Phase 17** | Automation rules engine (trigger → action) + real Dashboard notifications | ✅ Built |
 | **Phase 18** | Project Docs/Wiki (nested pages, markdown, version history, knowledge search integration) | ✅ Built |
-| **Phase 19** | Time Tracking (timer, manual entries, per-task log, project timesheet) | ✅ Built (this commit) |
+| **Phase 19** | Time Tracking (timer, manual entries, per-task log, project timesheet) | ✅ Built |
+| **Phase 20** | Sprints/Epics (backlog, sprint board, story points) | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -622,6 +623,35 @@ mistake in a future letter body can't crash the request again.
   process question, not just a data-plumbing one) and CSV/PDF timesheet
   export (the spec's "Reports > Export PDF/Excel/CSV" — a real feature,
   just not in this slice).
+
+## What "Phase 20 built" means concretely
+
+- **Sprints/Epics** (migration 020: `epics`, `sprints`, plus
+  `tasks.epic_id`/`sprint_id`/`story_points`): the Agile layer from the
+  Work OS spec. Epics group related tasks under a larger body of work;
+  sprints time-box a slice of the backlog with a start/end date and a
+  planning → active → completed lifecycle. No hard one-active-sprint
+  constraint — some teams genuinely run overlapping sprints across
+  sub-teams, so it's a UI convention, not a DB rule. New "Sprints" tab (7th
+  view) in `ProjectDetailPage`: epic list, sprint switcher with a story-
+  points progress bar and a 4-column status board for the selected
+  sprint's tasks, and a backlog panel (unassigned, non-done tasks) with an
+  "Add to Sprint" action. Verified end-to-end: created an epic and sprint,
+  assigned a backlog task to it, started the sprint, confirmed the task
+  appeared in the sprint board's To Do column and the sprint's status
+  badge updated — through the actual UI, not just the API.
+- **Deliberately not built: a burndown chart.** This was a real trade-off
+  decision, not an oversight — an accurate burndown needs a per-day
+  history of when tasks were completed, and this app doesn't have a task-
+  activity log to derive that from. `tasks.updated_at` changes on *any*
+  field edit, not just a status→done transition, so a chart built from it
+  would silently misrepresent history whenever a done task gets a later
+  edit (a comment, a re-assignment). Shipping a chart that looks
+  authoritative but is quietly wrong would be worse than not having one —
+  the same reasoning that kept the Research Agent (Phase 3) from
+  hallucinating competitor data without a real search key. A real
+  burndown is a legitimate future phase once task status changes are
+  logged with timestamps.
 
 ## Explicitly not built yet
 

@@ -41,6 +41,18 @@ import {
   deleteTimeEntry,
   getProjectTimesheet,
 } from '../controllers/timeTracking.controller.js';
+import {
+  listEpics,
+  createEpic,
+  updateEpic,
+  deleteEpic,
+  listSprints,
+  createSprint,
+  updateSprintStatus,
+  deleteSprint,
+  getSprintBoard,
+  getBacklog,
+} from '../controllers/sprints.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
@@ -87,3 +99,15 @@ projectsRouter.post('/tasks/:id/time/manual', addManualEntry);
 projectsRouter.get('/tasks/:id/time', listTaskTimeEntries);
 projectsRouter.delete('/time/:entryId', deleteTimeEntry);
 projectsRouter.get('/:projectId/timesheet', getProjectTimesheet);
+
+projectsRouter.get('/:projectId/epics', listEpics);
+projectsRouter.post('/:projectId/epics', createEpic);
+projectsRouter.patch('/epics/:epicId', updateEpic);
+projectsRouter.delete('/epics/:epicId', deleteEpic);
+
+projectsRouter.get('/:projectId/sprints', listSprints);
+projectsRouter.post('/:projectId/sprints', createSprint);
+projectsRouter.patch('/sprints/:sprintId', updateSprintStatus);
+projectsRouter.delete('/sprints/:sprintId', deleteSprint);
+projectsRouter.get('/sprints/:sprintId/board', getSprintBoard);
+projectsRouter.get('/:projectId/backlog', getBacklog);

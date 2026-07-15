@@ -1,0 +1,310 @@
+import { type FormEvent, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Plus, Play, CheckCircle2, Trash2, Layers } from 'lucide-react';
+import { api } from '@/lib/api';
+import { Card } from '@/components/ui/Card';
+import { Button } from '@/components/ui/Button';
+import { Input } from '@/components/ui/Input';
+
+interface Epic {
+  id: string;
+  title: string;
+  description: string | null;
+  status: 'active' | 'completed' | 'archived';
+  task_count: number;
+  done_task_count: number;
+}
+
+interface Sprint {
+  id: string;
+  name: string;
+  start_date: string;
+  end_date: string;
+  status: 'planning' | 'active' | 'completed';
+  task_count: number;
+  done_task_count: number;
+  total_points: number;
+  done_points: number;
+}
+
+interface SprintTask {
+  id: string;
+  title: string;
+  status: 'todo' | 'in_progress' | 'review' | 'done';
+  story_points: number | null;
+  assignee_name: string | null;
+}
+
+interface BacklogTask {
+  id: string;
+  title: string;
+  story_points: number | null;
+  assignee_name: string | null;
+}
+
+const STATUS_LABELS: Record<SprintTask['status'], string> = {
+  todo: 'To Do',
+  in_progress: 'In Progress',
+  review: 'Review',
+  done: 'Done',
+};
+
+interface SprintsViewProps {
+  projectId: string;
+}
+
+export function SprintsView({ projectId }: SprintsViewProps) {
+  const queryClient = useQueryClient();
+  const [showEpicForm, setShowEpicForm] = useState(false);
+  const [epicTitle, setEpicTitle] = useState('');
+  const [showSprintForm, setShowSprintForm] = useState(false);
+  const [sprintName, setSprintName] = useState('');
+  const [sprintStart, setSprintStart] = useState('');
+  const [sprintEnd, setSprintEnd] = useState('');
+  const [selectedSprintId, setSelectedSprintId] = useState<string | null>(null);
+
+  const { data: epicsData } = useQuery<{ epics: Epic[] }>({
+    queryKey: ['epics', projectId],
+    queryFn: async () => (await api.get(`/projects/${projectId}/epics`)).data,
+  });
+
+  const { data: sprintsData } = useQuery<{ sprints: Sprint[] }>({
+    queryKey: ['sprints', projectId],
+    queryFn: async () => (await api.get(`/projects/${projectId}/sprints`)).data,
+  });
+
+  const activeSprintId = selectedSprintId || sprintsData?.sprints.find((s) => s.status === 'active')?.id || sprintsData?.sprints[0]?.id || null;
+  const selectedSprint = sprintsData?.sprints.find((s) => s.id === activeSprintId);
+
+  const { data: boardData } = useQuery<{ tasks: SprintTask[] }>({
+    queryKey: ['sprint-board', activeSprintId],
+    queryFn: async () => (await api.get(`/projects/sprints/${activeSprintId}/board`)).data,
+    enabled: !!activeSprintId,
+  });
+
+  const { data: backlogData } = useQuery<{ tasks: BacklogTask[] }>({
+    queryKey: ['backlog', projectId],
+    queryFn: async () => (await api.get(`/projects/${projectId}/backlog`)).data,
+  });
+
+  const createEpic = useMutation({
+    mutationFn: async () => (await api.post(`/projects/${projectId}/epics`, { title: epicTitle })).data,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['epics', projectId] });
+      setEpicTitle('');
+      setShowEpicForm(false);
+    },
+  });
+
+  const createSprint = useMutation({
+    mutationFn: async () =>
+      (await api.post(`/projects/${projectId}/sprints`, { name: sprintName, startDate: sprintStart, endDate: sprintEnd })).data,
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ['sprints', projectId] });
+      setSprintName('');
+      setSprintStart('');
+      setSprintEnd('');
+      setShowSprintForm(false);
+      setSelectedSprintId(result.sprint.id);
+    },
+  });
+
+  const updateSprintStatus = useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: Sprint['status'] }) =>
+      (await api.patch(`/projects/sprints/${id}`, { status })).data,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['sprints', projectId] });
+    },
+  });
+
+  const assignToSprint = useMutation({
+    mutationFn: async (taskId: string) => (await api.patch(`/projects/tasks/${taskId}`, { sprintId: activeSprintId })).data,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['backlog', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['sprint-board', activeSprintId] });
+      queryClient.invalidateQueries({ queryKey: ['sprints', projectId] });
+    },
+  });
+
+  function handleEpicSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!epicTitle.trim()) return;
+    createEpic.mutate();
+  }
+
+  function handleSprintSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!sprintName.trim() || !sprintStart || !sprintEnd) return;
+    createSprint.mutate();
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Epics */}
+      <div>
+        <div className="mb-2 flex items-center justify-between">
+          <p className="flex items-center gap-1 text-xs font-semibold uppercase text-slate-500">
+            <Layers size={12} /> Epics
+          </p>
+          <Button variant="outline" onClick={() => setShowEpicForm((v) => !v)}>
+            <Plus size={12} /> New Epic
+          </Button>
+        </div>
+        {showEpicForm && (
+          <form onSubmit={handleEpicSubmit} className="mb-2 flex gap-2">
+            <Input placeholder="Epic title" value={epicTitle} onChange={(e) => setEpicTitle(e.target.value)} className="flex-1" />
+            <Button type="submit" disabled={createEpic.isPending}>
+              Save
+            </Button>
+          </form>
+        )}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          {epicsData?.epics.map((epic) => (
+            <Card key={epic.id}>
+              <p className="text-sm text-slate-200">{epic.title}</p>
+              <p className="mt-1 text-xs text-slate-500">
+                {epic.done_task_count}/{epic.task_count} tasks done
+              </p>
+            </Card>
+          ))}
+          {epicsData?.epics.length === 0 && <p className="text-xs text-slate-600">No epics yet.</p>}
+        </div>
+      </div>
+
+      {/* Sprints */}
+      <div>
+        <div className="mb-2 flex items-center justify-between">
+          <p className="text-xs font-semibold uppercase text-slate-500">Sprints</p>
+          <Button variant="outline" onClick={() => setShowSprintForm((v) => !v)}>
+            <Plus size={12} /> New Sprint
+          </Button>
+        </div>
+        {showSprintForm && (
+          <Card className="mb-2">
+            <form onSubmit={handleSprintSubmit} className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+              <Input placeholder="Sprint name" value={sprintName} onChange={(e) => setSprintName(e.target.value)} />
+              <Input type="date" value={sprintStart} onChange={(e) => setSprintStart(e.target.value)} />
+              <Input type="date" value={sprintEnd} onChange={(e) => setSprintEnd(e.target.value)} />
+              <Button type="submit" disabled={createSprint.isPending}>
+                Create
+              </Button>
+            </form>
+            {createSprint.isError && (
+              <p className="mt-2 text-xs text-red-400">
+                {(createSprint.error as any)?.response?.data?.error || 'Failed to create sprint.'}
+              </p>
+            )}
+          </Card>
+        )}
+
+        <div className="mb-3 flex flex-wrap gap-2">
+          {sprintsData?.sprints.map((s) => (
+            <button
+              key={s.id}
+              onClick={() => setSelectedSprintId(s.id)}
+              className={`rounded-lg border px-3 py-1.5 text-xs ${
+                activeSprintId === s.id ? 'border-accent bg-accent/10 text-accent-hover' : 'border-surface-border text-slate-400 hover:border-accent/40'
+              }`}
+            >
+              {s.name} <span className="text-slate-600">({s.status})</span>
+            </button>
+          ))}
+          {sprintsData?.sprints.length === 0 && <p className="text-xs text-slate-600">No sprints yet.</p>}
+        </div>
+
+        {selectedSprint && (
+          <Card>
+            <div className="mb-3 flex items-center justify-between">
+              <div>
+                <p className="text-sm font-medium text-slate-200">{selectedSprint.name}</p>
+                <p className="text-xs text-slate-500">
+                  {new Date(selectedSprint.start_date).toLocaleDateString('en-IN')} –{' '}
+                  {new Date(selectedSprint.end_date).toLocaleDateString('en-IN')}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {selectedSprint.status === 'planning' && (
+                  <Button variant="outline" onClick={() => updateSprintStatus.mutate({ id: selectedSprint.id, status: 'active' })}>
+                    <Play size={12} /> Start Sprint
+                  </Button>
+                )}
+                {selectedSprint.status === 'active' && (
+                  <Button variant="outline" onClick={() => updateSprintStatus.mutate({ id: selectedSprint.id, status: 'completed' })}>
+                    <CheckCircle2 size={12} /> Complete Sprint
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            <div className="mb-3">
+              <div className="mb-1 flex items-center justify-between text-xs text-slate-500">
+                <span>Story Points</span>
+                <span>
+                  {selectedSprint.done_points}/{selectedSprint.total_points}
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-border">
+                <div
+                  className="h-full bg-accent"
+                  style={{
+                    width: `${selectedSprint.total_points > 0 ? (selectedSprint.done_points / selectedSprint.total_points) * 100 : 0}%`,
+                  }}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+              {(['todo', 'in_progress', 'review', 'done'] as const).map((status) => {
+                const items = boardData?.tasks.filter((t) => t.status === status) ?? [];
+                return (
+                  <div key={status}>
+                    <p className="mb-2 text-xs font-semibold uppercase text-slate-500">
+                      {STATUS_LABELS[status]} ({items.length})
+                    </p>
+                    <div className="space-y-2">
+                      {items.map((t) => (
+                        <div key={t.id} className="rounded-lg border border-surface-border bg-surface-raised px-3 py-2">
+                          <p className="text-xs text-slate-200">{t.title}</p>
+                          <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500">
+                            <span>{t.assignee_name || 'Unassigned'}</span>
+                            {t.story_points != null && <span>{t.story_points} pts</span>}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+        )}
+      </div>
+
+      {/* Backlog */}
+      <div>
+        <p className="mb-2 text-xs font-semibold uppercase text-slate-500">Backlog</p>
+        <Card className="p-0">
+          {backlogData?.tasks.length === 0 && <p className="px-4 py-4 text-sm text-slate-500">Backlog is empty.</p>}
+          {backlogData?.tasks.map((t) => (
+            <div key={t.id} className="flex items-center justify-between border-b border-surface-border px-4 py-2.5 last:border-0">
+              <div>
+                <p className="text-sm text-slate-200">{t.title}</p>
+                <p className="text-xs text-slate-500">
+                  {t.assignee_name || 'Unassigned'}
+                  {t.story_points != null && ` — ${t.story_points} pts`}
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                onClick={() => assignToSprint.mutate(t.id)}
+                disabled={!activeSprintId || assignToSprint.isPending}
+              >
+                Add to Sprint
+              </Button>
+            </div>
+          ))}
+        </Card>
+      </div>
+    </div>
+  );
+}
