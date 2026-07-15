@@ -21,7 +21,8 @@ unmaintainable monolith.
 | **Phase 13** | Support Tickets (new sidebar module) | ✅ Built |
 | **Phase 14** | Rich task model: subtasks, checklists, priority, comments, attachments, dependencies, Task Detail Drawer | ✅ Built |
 | **Phase 15** | Task List (sortable/filterable) and Calendar views | ✅ Built |
-| **Phase 16** | AI Assistant project/task actions (create project/task, overdue tasks, progress summary) | ✅ Built (this commit) |
+| **Phase 16** | AI Assistant project/task actions (create project/task, overdue tasks, progress summary) | ✅ Built |
+| **Phase 17** | Automation rules engine (trigger → action) + real Dashboard notifications | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -518,6 +519,45 @@ mistake in a future letter body can't crash the request again.
   pending invoices, CEO mode) to confirm no regression from the new
   additions sharing the same router; confirmed live in the AI Assistant
   chat UI, not just via curl.
+
+## What "Phase 17 built" means concretely
+
+- **Automation rules engine** (migration 017: `automation_rules`,
+  `automation_runs`), the Work OS spec's "when X happens, do Y" flow —
+  scoped to a flat one-trigger/one-action rule per row rather than the
+  spec's React Flow visual chain builder, because a rule needs something
+  real behind it to execute. Three triggers (task created, status changed
+  to X, priority changed to X) × four actions (notify assignee, set
+  priority, set status, add a checklist item) — every action is real
+  backend behavior already built in this app (Phase 14's checklists,
+  Phase 1's notifications table), not a placeholder. Rules can be scoped to
+  one project or apply globally (`project_id IS NULL`). Runs synchronously
+  right after a task write commits (`server/src/services/automation.service.js`,
+  called from `createTask`/`updateTask`), not on a BullMQ/Redis queue —
+  this app's actual load (single tenant, one team) doesn't need one, and
+  synchronous execution means a broken rule fails loudly in the request
+  instead of vanishing into a worker. Deliberately no recursive
+  re-triggering — an automation's own writes never re-enter the engine, so
+  a chain of rules can't loop.
+- **The `notifications` table finally has a writer.** It's existed since
+  Phase 1 and the Dashboard's "Recent Notifications" card has always read
+  from it — but nothing ever inserted a row, so it permanently showed "No
+  notifications yet." Automation's `notify_assignee` action is the first
+  real writer. Verified by watching an actual notification appear on the
+  Dashboard after a task moved to "done" through the UI, not just a
+  database check.
+- **New "Automations" view** in `ProjectDetailPage` (4th tab alongside
+  Board/List/Calendar): a rule builder (When [trigger] → Then [action]),
+  active/inactive toggle, delete, and a live "Recent Activity" log of
+  every rule firing with its result — so a user can see *why* a task's
+  priority or status changed, not just that it did.
+- **Verified end-to-end**: all four action types tested via direct API
+  calls (notify creates a real notification; set_priority/set_status skip
+  a no-op when already at the target value instead of writing a pointless
+  update; add_checklist_item creates or reuses an "Automation" checklist),
+  then the full flow once more through the actual browser UI — create
+  rule, create task, assign it, drag it to Done, watch the run log and the
+  Dashboard notification appear.
 
 ## Explicitly not built yet
 

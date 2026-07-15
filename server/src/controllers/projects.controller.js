@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { query } from '../config/db.js';
 import { uploadBuffer, streamObjectToResponse } from '../services/storage.service.js';
+import {
+  runTaskCreatedAutomations,
+  runStatusChangedAutomations,
+  runPriorityChangedAutomations,
+} from '../services/automation.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 
@@ -124,7 +129,11 @@ export const createTask = asyncHandler(async (req, res) => {
       body.timeEstimateMinutes || null,
     ]
   );
-  res.status(201).json({ task: rows[0] });
+  const task = rows[0];
+
+  runTaskCreatedAutomations(task).catch((err) => console.error('[automation] task_created failed:', err.message));
+
+  res.status(201).json({ task });
 });
 
 export const updateTask = asyncHandler(async (req, res) => {
@@ -143,6 +152,10 @@ export const updateTask = asyncHandler(async (req, res) => {
   const fields = Object.keys(body);
   if (fields.length === 0) throw new ApiError(400, 'No fields to update');
 
+  const { rows: beforeRows } = await query('SELECT status, priority FROM tasks WHERE id = $1', [req.params.id]);
+  if (!beforeRows[0]) throw new ApiError(404, 'Task not found');
+  const before = beforeRows[0];
+
   const setClause = fields.map((f, i) => `${columnMap[f]} = $${i + 2}`).join(', ');
   const values = fields.map((f) => body[f]);
 
@@ -150,8 +163,16 @@ export const updateTask = asyncHandler(async (req, res) => {
     `UPDATE tasks SET ${setClause}, updated_at = now() WHERE id = $1 RETURNING *`,
     [req.params.id, ...values]
   );
-  if (!rows[0]) throw new ApiError(404, 'Task not found');
-  res.json({ task: rows[0] });
+  const task = rows[0];
+
+  if ('status' in body) {
+    runStatusChangedAutomations(task, before.status).catch((err) => console.error('[automation] status_changed failed:', err.message));
+  }
+  if ('priority' in body) {
+    runPriorityChangedAutomations(task, before.priority).catch((err) => console.error('[automation] priority_changed failed:', err.message));
+  }
+
+  res.json({ task });
 });
 
 export const getTaskDetail = asyncHandler(async (req, res) => {
@@ -296,4 +317,70 @@ export const removeTaskDependency = asyncHandler(async (req, res) => {
   const { rowCount } = await query('DELETE FROM task_dependencies WHERE id = $1', [req.params.dependencyId]);
   if (!rowCount) throw new ApiError(404, 'Dependency not found');
   res.status(204).send();
+});
+
+export const listAutomationRules = asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    `SELECT * FROM automation_rules WHERE project_id = $1 OR project_id IS NULL ORDER BY created_at DESC`,
+    [req.params.projectId]
+  );
+  res.json({ rules: rows });
+});
+
+const automationRuleSchema = z.object({
+  name: z.string().min(1).max(200),
+  triggerType: z.enum(['task_created', 'status_changed', 'priority_changed']),
+  triggerValue: z.string().optional().nullable(),
+  actionType: z.enum(['notify_assignee', 'set_priority', 'set_status', 'add_checklist_item']),
+  actionValue: z.string().optional().nullable(),
+});
+
+export const createAutomationRule = asyncHandler(async (req, res) => {
+  const body = automationRuleSchema.parse(req.body);
+  const { rows } = await query(
+    `INSERT INTO automation_rules (project_id, name, trigger_type, trigger_value, action_type, action_value, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+    [
+      req.params.projectId,
+      body.name,
+      body.triggerType,
+      body.triggerValue || null,
+      body.actionType,
+      body.actionValue || null,
+      req.user.id,
+    ]
+  );
+  res.status(201).json({ rule: rows[0] });
+});
+
+export const toggleAutomationRule = asyncHandler(async (req, res) => {
+  const { isActive } = z.object({ isActive: z.boolean() }).parse(req.body);
+  const { rows } = await query('UPDATE automation_rules SET is_active = $2 WHERE id = $1 RETURNING *', [
+    req.params.ruleId,
+    isActive,
+  ]);
+  if (!rows[0]) throw new ApiError(404, 'Rule not found');
+  res.json({ rule: rows[0] });
+});
+
+export const deleteAutomationRule = asyncHandler(async (req, res) => {
+  const { rowCount } = await query('DELETE FROM automation_rules WHERE id = $1', [req.params.ruleId]);
+  if (!rowCount) throw new ApiError(404, 'Rule not found');
+  res.status(204).send();
+});
+
+export const listAutomationRuns = asyncHandler(async (req, res) => {
+  // Scoped by the triggering task's actual project, not the rule's
+  // project_id — a global (project_id IS NULL) rule that fired for a task
+  // in a different project shouldn't show up in this project's run log.
+  const { rows } = await query(
+    `SELECT ar.*, r.name AS rule_name, t.title AS task_title
+     FROM automation_runs ar
+     JOIN automation_rules r ON r.id = ar.rule_id
+     JOIN tasks t ON t.id = ar.task_id
+     WHERE t.project_id = $1
+     ORDER BY ar.ran_at DESC LIMIT 30`,
+    [req.params.projectId]
+  );
+  res.json({ runs: rows });
 });

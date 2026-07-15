@@ -18,6 +18,11 @@ import {
   downloadTaskAttachment,
   addTaskDependency,
   removeTaskDependency,
+  listAutomationRules,
+  createAutomationRule,
+  toggleAutomationRule,
+  deleteAutomationRule,
+  listAutomationRuns,
 } from '../controllers/projects.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 
@@ -44,3 +49,9 @@ projectsRouter.post('/tasks/:id/attachments', upload.single('file'), uploadTaskA
 projectsRouter.get('/tasks/attachments/:attachmentId/download', downloadTaskAttachment);
 projectsRouter.post('/tasks/:id/dependencies', addTaskDependency);
 projectsRouter.delete('/tasks/dependencies/:dependencyId', removeTaskDependency);
+
+projectsRouter.get('/:projectId/automation-rules', listAutomationRules);
+projectsRouter.post('/:projectId/automation-rules', createAutomationRule);
+projectsRouter.patch('/automation-rules/:ruleId', toggleAutomationRule);
+projectsRouter.delete('/automation-rules/:ruleId', deleteAutomationRule);
+projectsRouter.get('/:projectId/automation-runs', listAutomationRuns);

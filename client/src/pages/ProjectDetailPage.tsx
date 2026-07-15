@@ -1,7 +1,7 @@
 import { type FormEvent, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Plus, CalendarClock, Wallet, KanbanSquare, List, Calendar as CalendarIcon } from 'lucide-react';
+import { ArrowLeft, Plus, CalendarClock, Wallet, KanbanSquare, List, Calendar as CalendarIcon, Zap } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -10,6 +10,7 @@ import { TaskDrawer } from '@/components/projects/TaskDrawer';
 import { TaskBoardView } from '@/components/projects/TaskBoardView';
 import { TaskListView } from '@/components/projects/TaskListView';
 import { TaskCalendarView } from '@/components/projects/TaskCalendarView';
+import { AutomationRulesView } from '@/components/projects/AutomationRulesView';
 import type { Task } from '@/components/projects/taskTypes';
 
 interface Project {
@@ -28,6 +29,7 @@ const VIEWS = [
   { key: 'board' as const, label: 'Board', icon: KanbanSquare },
   { key: 'list' as const, label: 'List', icon: List },
   { key: 'calendar' as const, label: 'Calendar', icon: CalendarIcon },
+  { key: 'automations' as const, label: 'Automations', icon: Zap },
 ];
 
 function money(value: string | null) {
@@ -40,7 +42,7 @@ export function ProjectDetailPage() {
   const queryClient = useQueryClient();
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
-  const [view, setView] = useState<'board' | 'list' | 'calendar'>('board');
+  const [view, setView] = useState<'board' | 'list' | 'calendar' | 'automations'>('board');
 
   const { data: project } = useQuery<{ project: Project }>({
     queryKey: ['project', id],
@@ -163,6 +165,7 @@ export function ProjectDetailPage() {
       )}
       {view === 'list' && <TaskListView tasks={tasks} onTaskClick={setSelectedTaskId} />}
       {view === 'calendar' && <TaskCalendarView tasks={tasks} onTaskClick={setSelectedTaskId} />}
+      {view === 'automations' && id && <AutomationRulesView projectId={id} />}
 
       {selectedTaskId && <TaskDrawer taskId={selectedTaskId} onClose={() => setSelectedTaskId(null)} />}
     </div>
