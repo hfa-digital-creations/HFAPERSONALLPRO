@@ -1,9 +1,14 @@
 import { z } from 'zod';
-import { query } from '../config/db.js';
-import { generateOfferLetterFiles } from '../services/documents.service.js';
+import { query, withTransaction } from '../config/db.js';
+import { generateOfferLetterFiles, generatePayslipFiles } from '../services/documents.service.js';
 import { streamObjectToResponse } from '../services/storage.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
+
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
 
 const employeeSchema = z.object({
   name: z.string().min(1).max(150),
@@ -104,4 +109,114 @@ export const updateLeaveStatus = asyncHandler(async (req, res) => {
   const { rows } = await query('UPDATE leaves SET status = $2 WHERE id = $1 RETURNING *', [req.params.id, status]);
   if (!rows[0]) throw new ApiError(404, 'Leave request not found');
   res.json({ leave: rows[0] });
+});
+
+export const listPayrollRuns = asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    `SELECT r.*, COUNT(p.id)::int AS employee_count, COALESCE(SUM(p.net_pay), 0) AS total_net_pay
+     FROM payroll_runs r
+     LEFT JOIN payslips p ON p.payroll_run_id = r.id
+     GROUP BY r.id
+     ORDER BY r.period_year DESC, r.period_month DESC`
+  );
+  res.json({ runs: rows });
+});
+
+export const getPayrollRun = asyncHandler(async (req, res) => {
+  const { rows: runRows } = await query('SELECT * FROM payroll_runs WHERE id = $1', [req.params.id]);
+  const run = runRows[0];
+  if (!run) throw new ApiError(404, 'Payroll run not found');
+
+  const { rows: payslips } = await query(
+    `SELECT p.*, e.name AS employee_name, e.role_title
+     FROM payslips p JOIN employees e ON e.id = p.employee_id
+     WHERE p.payroll_run_id = $1 ORDER BY e.name ASC`,
+    [req.params.id]
+  );
+  res.json({ run, payslips });
+});
+
+const payrollRunSchema = z.object({
+  month: z.number().int().min(1).max(12),
+  year: z.number().int().min(2000).max(2100),
+});
+
+export const createPayrollRun = asyncHandler(async (req, res) => {
+  const { month, year } = payrollRunSchema.parse(req.body);
+
+  const { rows: existing } = await query(
+    'SELECT id FROM payroll_runs WHERE period_month = $1 AND period_year = $2',
+    [month, year]
+  );
+  if (existing[0]) throw new ApiError(409, `Payroll for ${MONTH_NAMES[month - 1]} ${year} has already been run.`);
+
+  const { rows: employees } = await query(
+    `SELECT * FROM employees WHERE status = 'active' AND monthly_salary IS NOT NULL AND monthly_salary > 0`
+  );
+  if (employees.length === 0) {
+    throw new ApiError(400, 'No active employees with a monthly salary set — nothing to pay.');
+  }
+
+  const periodLabel = `${MONTH_NAMES[month - 1]} ${year}`;
+
+  const run = await withTransaction(async (client) => {
+    const { rows: runRows } = await client.query(
+      `INSERT INTO payroll_runs (period_month, period_year, created_by) VALUES ($1, $2, $3) RETURNING *`,
+      [month, year, req.user.id]
+    );
+    const run = runRows[0];
+
+    const totalGross = employees.reduce((sum, e) => sum + Number(e.monthly_salary), 0);
+    const { rows: expenseRows } = await client.query(
+      `INSERT INTO expenses (category, description, amount, spent_on, created_by)
+       VALUES ('salary', $1, $2, CURRENT_DATE, $3) RETURNING id`,
+      [`Payroll — ${periodLabel} (${employees.length} employee${employees.length === 1 ? '' : 's'})`, totalGross, req.user.id]
+    );
+    const { rows: updatedRunRows } = await client.query(
+      'UPDATE payroll_runs SET expense_id = $2 WHERE id = $1 RETURNING *',
+      [run.id, expenseRows[0].id]
+    );
+
+    for (const employee of employees) {
+      const gross = Number(employee.monthly_salary);
+      await client.query(
+        `INSERT INTO payslips (payroll_run_id, employee_id, gross_pay, deductions, net_pay)
+         VALUES ($1, $2, $3, 0, $3)`,
+        [run.id, employee.id, gross]
+      );
+    }
+
+    return updatedRunRows[0];
+  });
+
+  // Generate PDFs after the transaction commits — file generation shouldn't
+  // hold a DB transaction open, and a slow render shouldn't roll back
+  // otherwise-successful payslip records.
+  const { rows: payslips } = await query('SELECT * FROM payslips WHERE payroll_run_id = $1', [run.id]);
+  for (const payslip of payslips) {
+    const employee = employees.find((e) => e.id === payslip.employee_id);
+    const { pdfPath } = await generatePayslipFiles(payslip, employee, periodLabel);
+    await query('UPDATE payslips SET pdf_path = $2 WHERE id = $1', [payslip.id, pdfPath]);
+  }
+
+  const { rows: finalPayslips } = await query(
+    `SELECT p.*, e.name AS employee_name FROM payslips p JOIN employees e ON e.id = p.employee_id WHERE p.payroll_run_id = $1`,
+    [run.id]
+  );
+  res.status(201).json({ run, payslips: finalPayslips });
+});
+
+export const downloadPayslip = asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    `SELECT p.*, e.name AS employee_name FROM payslips p JOIN employees e ON e.id = p.employee_id WHERE p.id = $1`,
+    [req.params.id]
+  );
+  const payslip = rows[0];
+  if (!payslip) throw new ApiError(404, 'Payslip not found');
+  if (!payslip.pdf_path) throw new ApiError(404, 'No PDF generated for this payslip');
+
+  await streamObjectToResponse(payslip.pdf_path, res, {
+    filename: `payslip-${payslip.employee_name}-${payslip.id.slice(0, 8)}.pdf`,
+    contentType: 'application/pdf',
+  });
 });

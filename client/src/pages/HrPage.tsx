@@ -1,6 +1,6 @@
-import { type FormEvent, useState } from 'react';
+import { Fragment, type FormEvent, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, FileText, LogIn, LogOut, Users, Calendar } from 'lucide-react';
+import { Plus, FileText, LogIn, LogOut, Users, Calendar, Wallet, Download } from 'lucide-react';
 import { api } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { Card } from '@/components/ui/Card';
@@ -32,6 +32,33 @@ interface LeaveRow {
   end_date: string;
   reason: string | null;
   status: 'pending' | 'approved' | 'rejected';
+}
+
+interface PayrollRun {
+  id: string;
+  period_month: number;
+  period_year: number;
+  run_date: string;
+  employee_count: number;
+  total_net_pay: string;
+}
+
+interface Payslip {
+  id: string;
+  employee_name: string;
+  gross_pay: string;
+  deductions: string;
+  net_pay: string;
+  pdf_path: string | null;
+}
+
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+function money(value: string | number) {
+  return `₹${Number(value).toLocaleString('en-IN')}`;
 }
 
 function useEmployees() {
@@ -375,12 +402,158 @@ function LeavesTab() {
   );
 }
 
+function PayrollTab() {
+  const queryClient = useQueryClient();
+  const now = new Date();
+  const [month, setMonth] = useState(now.getMonth() + 1);
+  const [year, setYear] = useState(now.getFullYear());
+  const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
+
+  const { data, isLoading } = useQuery<{ runs: PayrollRun[] }>({
+    queryKey: ['payroll-runs'],
+    queryFn: async () => (await api.get('/hr/payroll/runs')).data,
+  });
+
+  const { data: runDetail } = useQuery<{ payslips: Payslip[] }>({
+    queryKey: ['payroll-run', expandedRunId],
+    queryFn: async () => (await api.get(`/hr/payroll/runs/${expandedRunId}`)).data,
+    enabled: !!expandedRunId,
+  });
+
+  const runPayroll = useMutation({
+    mutationFn: async () => (await api.post('/hr/payroll/runs', { month, year })).data,
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ['payroll-runs'] });
+      setExpandedRunId(result.run.id);
+    },
+  });
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-slate-500">
+          Pays each active employee's full monthly salary and logs it to Finance as an expense. No tax/PF
+          deductions are computed — this isn't a compliance engine.
+        </p>
+        <div className="flex items-center gap-2">
+          <select
+            value={month}
+            onChange={(e) => setMonth(Number(e.target.value))}
+            className="rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-accent"
+          >
+            {MONTH_NAMES.map((m, i) => (
+              <option key={m} value={i + 1}>
+                {m}
+              </option>
+            ))}
+          </select>
+          <Input
+            type="number"
+            value={year}
+            onChange={(e) => setYear(Number(e.target.value))}
+            className="w-24"
+          />
+          <Button onClick={() => runPayroll.mutate()} disabled={runPayroll.isPending}>
+            <Wallet size={16} /> {runPayroll.isPending ? 'Running…' : 'Run Payroll'}
+          </Button>
+        </div>
+      </div>
+
+      {runPayroll.isError && (
+        <p className="text-sm text-red-400">
+          {(runPayroll.error as any)?.response?.data?.error || 'Failed to run payroll.'}
+        </p>
+      )}
+
+      <Card className="p-0">
+        <table className="w-full text-left text-sm">
+          <thead className="border-b border-surface-border text-xs uppercase text-slate-500">
+            <tr>
+              <th className="px-4 py-3">Period</th>
+              <th className="px-4 py-3">Employees</th>
+              <th className="px-4 py-3">Total Net Pay</th>
+              <th className="px-4 py-3">Run Date</th>
+              <th className="px-4 py-3"></th>
+            </tr>
+          </thead>
+          <tbody>
+            {isLoading && (
+              <tr>
+                <td className="px-4 py-4 text-slate-500" colSpan={5}>
+                  Loading…
+                </td>
+              </tr>
+            )}
+            {!isLoading && data?.runs.length === 0 && (
+              <tr>
+                <td className="px-4 py-4 text-slate-500" colSpan={5}>
+                  No payroll runs yet.
+                </td>
+              </tr>
+            )}
+            {data?.runs.map((run) => (
+              <Fragment key={run.id}>
+                <tr className="border-b border-surface-border last:border-0">
+                  <td className="px-4 py-3 text-slate-200">
+                    {MONTH_NAMES[run.period_month - 1]} {run.period_year}
+                  </td>
+                  <td className="px-4 py-3 text-slate-400">{run.employee_count}</td>
+                  <td className="px-4 py-3 text-slate-300">{money(run.total_net_pay)}</td>
+                  <td className="px-4 py-3 text-slate-400">{new Date(run.run_date).toLocaleDateString('en-IN')}</td>
+                  <td className="px-4 py-3">
+                    <button
+                      onClick={() => setExpandedRunId(expandedRunId === run.id ? null : run.id)}
+                      className="text-xs text-accent-hover hover:underline"
+                    >
+                      {expandedRunId === run.id ? 'Hide payslips' : 'View payslips'}
+                    </button>
+                  </td>
+                </tr>
+                {expandedRunId === run.id && (
+                  <tr className="border-b border-surface-border last:border-0">
+                    <td colSpan={5} className="bg-surface px-4 py-3">
+                      <div className="space-y-2">
+                        {runDetail?.payslips.map((p) => (
+                          <div key={p.id} className="flex items-center justify-between text-xs">
+                            <span className="text-slate-300">{p.employee_name}</span>
+                            <span className="text-slate-500">
+                              Gross {money(p.gross_pay)} — Net {money(p.net_pay)}
+                            </span>
+                            {p.pdf_path && (
+                              <button
+                                onClick={() =>
+                                  downloadFile(
+                                    `/hr/payroll/payslips/${p.id}/download`,
+                                    `payslip-${p.employee_name}.pdf`
+                                  )
+                                }
+                                className="flex items-center gap-1 text-accent-hover hover:underline"
+                              >
+                                <Download size={12} /> Payslip
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            ))}
+          </tbody>
+        </table>
+      </Card>
+    </div>
+  );
+}
+
 export function HrPage() {
-  const [tab, setTab] = useState<'employees' | 'attendance' | 'leaves'>('employees');
+  const [tab, setTab] = useState<'employees' | 'attendance' | 'leaves' | 'payroll'>('employees');
   const TABS = [
     { key: 'employees' as const, label: 'Employees', icon: Users },
     { key: 'attendance' as const, label: 'Attendance', icon: LogIn },
     { key: 'leaves' as const, label: 'Leaves', icon: Calendar },
+    { key: 'payroll' as const, label: 'Payroll', icon: Wallet },
   ];
 
   return (
@@ -408,6 +581,7 @@ export function HrPage() {
       {tab === 'employees' && <EmployeesTab />}
       {tab === 'attendance' && <AttendanceTab />}
       {tab === 'leaves' && <LeavesTab />}
+      {tab === 'payroll' && <PayrollTab />}
     </div>
   );
 }

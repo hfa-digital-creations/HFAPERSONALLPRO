@@ -16,7 +16,8 @@ unmaintainable monolith.
 | **Phase 8** | Currency/wake-word/UX fixes, Projects creation+task kanban, Deals/Sales Pipeline | ✅ Built |
 | **Phase 9** | Quotation → Invoice conversion | ✅ Built |
 | **Phase 10** | Deal → Proposal generation | ✅ Built |
-| **Phase 11** | AI Assistant voice/chat actions for Deals + Phase 9/10 conversions | ✅ Built (this commit) |
+| **Phase 11** | AI Assistant voice/chat actions for Deals + Phase 9/10 conversions | ✅ Built |
+| **Phase 12** | Payroll (payroll runs, payslip PDFs, Finance integration) | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -384,6 +385,34 @@ mistake in a future letter body can't crash the request again.
   (`/ai-assistant`), which redirects to the Dashboard without erroring, so
   the AI Assistant page was never actually being checked. Fixed for this
   and future verification passes.
+
+## What "Phase 12 built" means concretely
+
+- **Payroll** (migration 014: `payroll_runs`, `payslips`): a payroll run
+  pays every active employee with a `monthly_salary` set their full salary
+  for the month — deliberately no tax/PF/ESI slab computation or
+  leave-based proration. That's real compliance law with real regulatory
+  risk if gotten wrong, not something to fabricate the way the honest
+  research-agent trade-off in Phase 3 avoided hallucinated competitor data.
+  This is an honest "pay the roster, log it to Finance" tool. Each run is
+  unique per `(month, year)` (a DB constraint, returns 409 on a repeat
+  attempt) and generates a real payslip PDF per employee
+  (`generatePayslipFiles`, reusing the same pdf-lib pattern as
+  proposals/invoices/offer letters), plus **one aggregate `expenses` row**
+  (category `salary`) linked back via `payroll_runs.expense_id` — so a
+  payroll run is immediately visible in Finance's existing P&L, not a
+  disconnected HR-only number. New "Payroll" tab in the HR page: month/year
+  picker, run history with employee count and total net pay, and
+  per-employee payslip download.
+- **Bug caught before it shipped**: the transaction that creates a payroll
+  run originally returned the pre-update `payroll_runs` row, so the API
+  response's `expense_id` was stale `null` even though the database had it
+  set correctly — caught via a curl test against the raw response before
+  any UI was built on top of it, fixed by re-querying inside the
+  transaction after the `UPDATE`.
+- **Regression-script fix carried over**: the sidebar smoke-check now hits
+  `/ai-assistant` (fixed in Phase 11) and was extended to actually exercise
+  new tabs added this phase rather than just checking the page loads.
 
 ## Explicitly not built yet
 

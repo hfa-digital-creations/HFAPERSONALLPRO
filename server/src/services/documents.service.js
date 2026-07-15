@@ -254,4 +254,70 @@ export async function generateOfferLetterFiles(employee) {
   return { pdfPath };
 }
 
+async function renderPayslipPdf({ employee, periodLabel, grossPay, deductions, netPay }) {
+  const pdfDoc = await PDFDocument.create();
+  const page = pdfDoc.addPage([595.28, 841.89]); // A4
+  const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const boldFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+
+  const margin = 50;
+  let y = 792;
+
+  const draw = (text, { size = 11, bold = false, color = rgb(0.1, 0.1, 0.12), x = margin } = {}) => {
+    page.drawText(text, { x, y, size, font: bold ? boldFont : font, color });
+    y -= size + 8;
+  };
+
+  draw(COMPANY_NAME, { size: 20, bold: true });
+  draw('AI Operating System for HFA Digital Creations', { size: 10, color: rgb(0.4, 0.4, 0.45) });
+  y -= 10;
+
+  draw('Payslip', { size: 16, bold: true });
+  draw(`Period: ${periodLabel}  Date: ${new Date().toLocaleDateString('en-IN')}`, {
+    size: 10,
+    color: rgb(0.4, 0.4, 0.45),
+  });
+  y -= 6;
+
+  draw(`Employee: ${employee.name}`, { size: 12, bold: true });
+  draw(`${employee.role_title || 'Team Member'}${employee.department ? ` — ${employee.department}` : ''}`, {
+    size: 10,
+    color: rgb(0.4, 0.4, 0.45),
+  });
+  y -= 10;
+
+  const rowsX = { label: margin, value: 490 };
+  page.drawLine({ start: { x: margin, y }, end: { x: 545, y }, thickness: 0.5, color: rgb(0.7, 0.7, 0.75) });
+  y -= 20;
+
+  page.drawText('Gross Pay', { x: rowsX.label, y, size: 11, font });
+  page.drawText(formatCurrency(grossPay), { x: rowsX.value, y, size: 11, font });
+  y -= 20;
+
+  page.drawText('Deductions', { x: rowsX.label, y, size: 11, font });
+  page.drawText(formatCurrency(deductions), { x: rowsX.value, y, size: 11, font });
+  y -= 20;
+
+  page.drawLine({ start: { x: 350, y }, end: { x: 545, y }, thickness: 0.5, color: rgb(0.7, 0.7, 0.75) });
+  y -= 18;
+
+  page.drawText('Net Pay', { x: rowsX.label, y, size: 13, font: boldFont });
+  page.drawText(formatCurrency(netPay), { x: rowsX.value, y, size: 13, font: boldFont });
+
+  return Buffer.from(await pdfDoc.save());
+}
+
+export async function generatePayslipFiles(payslip, employee, periodLabel) {
+  const pdfBuffer = await renderPayslipPdf({
+    employee,
+    periodLabel,
+    grossPay: payslip.gross_pay,
+    deductions: payslip.deductions,
+    netPay: payslip.net_pay,
+  });
+  const pdfPath = `payroll/${payslip.id}.pdf`;
+  await uploadBuffer(pdfPath, pdfBuffer, 'application/pdf');
+  return { pdfPath };
+}
+
 export { computeTotals };

@@ -10,6 +10,10 @@ import {
   requestLeave,
   listLeaves,
   updateLeaveStatus,
+  listPayrollRuns,
+  getPayrollRun,
+  createPayrollRun,
+  downloadPayslip,
 } from '../controllers/hr.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 
@@ -26,3 +30,7 @@ hrRouter.get('/attendance', listAttendance);
 hrRouter.get('/leaves', listLeaves);
 hrRouter.post('/leaves', requestLeave);
 hrRouter.patch('/leaves/:id/status', updateLeaveStatus);
+hrRouter.get('/payroll/runs', listPayrollRuns);
+hrRouter.post('/payroll/runs', createPayrollRun);
+hrRouter.get('/payroll/runs/:id', getPayrollRun);
+hrRouter.get('/payroll/payslips/:id/download', downloadPayslip);
