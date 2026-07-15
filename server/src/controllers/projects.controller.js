@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { query } from '../config/db.js';
+import { uploadBuffer, streamObjectToResponse } from '../services/storage.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 
@@ -82,16 +83,22 @@ const taskSchema = z.object({
   title: z.string().min(1).max(200),
   description: z.string().optional(),
   status: z.enum(['todo', 'in_progress', 'review', 'done']).optional(),
+  priority: z.enum(['low', 'medium', 'high', 'urgent']).optional(),
   assigneeId: z.string().uuid().optional().nullable(),
+  parentTaskId: z.string().uuid().optional().nullable(),
+  startDate: z.string().optional().nullable(),
   dueDate: z.string().optional().nullable(),
+  timeEstimateMinutes: z.number().int().positive().optional().nullable(),
 });
 
 export const listTasks = asyncHandler(async (req, res) => {
   const { rows } = await query(
-    `SELECT t.*, u.name AS assignee_name
+    `SELECT t.*, u.name AS assignee_name,
+       (SELECT COUNT(*)::int FROM tasks st WHERE st.parent_task_id = t.id) AS subtask_count,
+       (SELECT COUNT(*)::int FROM tasks st WHERE st.parent_task_id = t.id AND st.status = 'done') AS subtask_done_count
      FROM tasks t
      LEFT JOIN users u ON u.id = t.assignee_id
-     WHERE t.project_id = $1
+     WHERE t.project_id = $1 AND t.parent_task_id IS NULL
      ORDER BY t.created_at DESC`,
     [req.params.projectId]
   );
@@ -101,10 +108,21 @@ export const listTasks = asyncHandler(async (req, res) => {
 export const createTask = asyncHandler(async (req, res) => {
   const body = taskSchema.parse(req.body);
   const { rows } = await query(
-    `INSERT INTO tasks (project_id, title, description, status, assignee_id, due_date)
-     VALUES ($1, $2, $3, COALESCE($4, 'todo'), $5, $6)
+    `INSERT INTO tasks (project_id, title, description, status, priority, assignee_id, parent_task_id, start_date, due_date, time_estimate_minutes)
+     VALUES ($1, $2, $3, COALESCE($4, 'todo'), COALESCE($5, 'medium'), $6, $7, $8, $9, $10)
      RETURNING *`,
-    [req.params.projectId, body.title, body.description || null, body.status || null, body.assigneeId || null, body.dueDate || null]
+    [
+      req.params.projectId,
+      body.title,
+      body.description || null,
+      body.status || null,
+      body.priority || null,
+      body.assigneeId || null,
+      body.parentTaskId || null,
+      body.startDate || null,
+      body.dueDate || null,
+      body.timeEstimateMinutes || null,
+    ]
   );
   res.status(201).json({ task: rows[0] });
 });
@@ -115,8 +133,12 @@ export const updateTask = asyncHandler(async (req, res) => {
     title: 'title',
     description: 'description',
     status: 'status',
+    priority: 'priority',
     assigneeId: 'assignee_id',
+    parentTaskId: 'parent_task_id',
+    startDate: 'start_date',
     dueDate: 'due_date',
+    timeEstimateMinutes: 'time_estimate_minutes',
   };
   const fields = Object.keys(body);
   if (fields.length === 0) throw new ApiError(400, 'No fields to update');
@@ -130,4 +152,148 @@ export const updateTask = asyncHandler(async (req, res) => {
   );
   if (!rows[0]) throw new ApiError(404, 'Task not found');
   res.json({ task: rows[0] });
+});
+
+export const getTaskDetail = asyncHandler(async (req, res) => {
+  const { rows: taskRows } = await query(
+    `SELECT t.*, u.name AS assignee_name, p.name AS project_name
+     FROM tasks t
+     LEFT JOIN users u ON u.id = t.assignee_id
+     LEFT JOIN projects p ON p.id = t.project_id
+     WHERE t.id = $1`,
+    [req.params.id]
+  );
+  const task = taskRows[0];
+  if (!task) throw new ApiError(404, 'Task not found');
+
+  const [subtasks, checklists, checklistItems, comments, attachments, blockedBy, blocking] = await Promise.all([
+    query(
+      `SELECT t.*, u.name AS assignee_name FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id
+       WHERE t.parent_task_id = $1 ORDER BY t.created_at ASC`,
+      [req.params.id]
+    ),
+    query('SELECT * FROM checklists WHERE task_id = $1 ORDER BY sort_order ASC, created_at ASC', [req.params.id]),
+    query(
+      `SELECT ci.* FROM checklist_items ci
+       JOIN checklists c ON c.id = ci.checklist_id
+       WHERE c.task_id = $1 ORDER BY ci.sort_order ASC, ci.created_at ASC`,
+      [req.params.id]
+    ),
+    query(
+      `SELECT tc.*, u.name AS author_name FROM task_comments tc
+       LEFT JOIN users u ON u.id = tc.author_id
+       WHERE tc.task_id = $1 ORDER BY tc.created_at ASC`,
+      [req.params.id]
+    ),
+    query('SELECT * FROM task_attachments WHERE task_id = $1 ORDER BY created_at DESC', [req.params.id]),
+    query(
+      `SELECT td.id, t.id AS task_id, t.title, t.status FROM task_dependencies td
+       JOIN tasks t ON t.id = td.depends_on_task_id
+       WHERE td.task_id = $1`,
+      [req.params.id]
+    ),
+    query(
+      `SELECT td.id, t.id AS task_id, t.title, t.status FROM task_dependencies td
+       JOIN tasks t ON t.id = td.task_id
+       WHERE td.depends_on_task_id = $1`,
+      [req.params.id]
+    ),
+  ]);
+
+  res.json({
+    task,
+    subtasks: subtasks.rows,
+    checklists: checklists.rows.map((c) => ({
+      ...c,
+      items: checklistItems.rows.filter((i) => i.checklist_id === c.id),
+    })),
+    comments: comments.rows,
+    attachments: attachments.rows,
+    blockedBy: blockedBy.rows,
+    blocking: blocking.rows,
+  });
+});
+
+export const createChecklist = asyncHandler(async (req, res) => {
+  const { title } = z.object({ title: z.string().min(1).max(200) }).parse(req.body);
+  const { rows } = await query(
+    `INSERT INTO checklists (task_id, title) VALUES ($1, $2) RETURNING *`,
+    [req.params.id, title]
+  );
+  res.status(201).json({ checklist: { ...rows[0], items: [] } });
+});
+
+export const addChecklistItem = asyncHandler(async (req, res) => {
+  const { text } = z.object({ text: z.string().min(1).max(500) }).parse(req.body);
+  const { rows } = await query(
+    `INSERT INTO checklist_items (checklist_id, text) VALUES ($1, $2) RETURNING *`,
+    [req.params.checklistId, text]
+  );
+  res.status(201).json({ item: rows[0] });
+});
+
+export const toggleChecklistItem = asyncHandler(async (req, res) => {
+  const { isDone } = z.object({ isDone: z.boolean() }).parse(req.body);
+  const { rows } = await query(
+    `UPDATE checklist_items SET is_done = $2 WHERE id = $1 RETURNING *`,
+    [req.params.itemId, isDone]
+  );
+  if (!rows[0]) throw new ApiError(404, 'Checklist item not found');
+  res.json({ item: rows[0] });
+});
+
+export const addTaskComment = asyncHandler(async (req, res) => {
+  const { body } = z.object({ body: z.string().min(1) }).parse(req.body);
+  const { rows } = await query(
+    `INSERT INTO task_comments (task_id, author_id, body) VALUES ($1, $2, $3) RETURNING *`,
+    [req.params.id, req.user.id, body]
+  );
+  const { rows: withAuthor } = await query(
+    `SELECT tc.*, u.name AS author_name FROM task_comments tc LEFT JOIN users u ON u.id = tc.author_id WHERE tc.id = $1`,
+    [rows[0].id]
+  );
+  res.status(201).json({ comment: withAuthor[0] });
+});
+
+export const uploadTaskAttachment = asyncHandler(async (req, res) => {
+  if (!req.file) throw new ApiError(400, 'No file uploaded');
+
+  const objectKey = `tasks/${req.params.id}/${Date.now()}-${req.file.originalname}`;
+  await uploadBuffer(objectKey, req.file.buffer, req.file.mimetype);
+
+  const { rows } = await query(
+    `INSERT INTO task_attachments (task_id, file_name, object_key, mime_type, file_size, uploaded_by)
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+    [req.params.id, req.file.originalname, objectKey, req.file.mimetype, req.file.size, req.user.id]
+  );
+  res.status(201).json({ attachment: rows[0] });
+});
+
+export const downloadTaskAttachment = asyncHandler(async (req, res) => {
+  const { rows } = await query('SELECT * FROM task_attachments WHERE id = $1', [req.params.attachmentId]);
+  const attachment = rows[0];
+  if (!attachment) throw new ApiError(404, 'Attachment not found');
+
+  await streamObjectToResponse(attachment.object_key, res, {
+    filename: attachment.file_name,
+    contentType: attachment.mime_type || 'application/octet-stream',
+  });
+});
+
+export const addTaskDependency = asyncHandler(async (req, res) => {
+  const { dependsOnTaskId } = z.object({ dependsOnTaskId: z.string().uuid() }).parse(req.body);
+  if (dependsOnTaskId === req.params.id) throw new ApiError(400, 'A task cannot depend on itself');
+
+  const { rows } = await query(
+    `INSERT INTO task_dependencies (task_id, depends_on_task_id) VALUES ($1, $2)
+     ON CONFLICT (task_id, depends_on_task_id) DO NOTHING RETURNING *`,
+    [req.params.id, dependsOnTaskId]
+  );
+  res.status(201).json({ dependency: rows[0] || null });
+});
+
+export const removeTaskDependency = asyncHandler(async (req, res) => {
+  const { rowCount } = await query('DELETE FROM task_dependencies WHERE id = $1', [req.params.dependencyId]);
+  if (!rowCount) throw new ApiError(404, 'Dependency not found');
+  res.status(204).send();
 });

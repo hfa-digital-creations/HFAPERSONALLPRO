@@ -1,11 +1,12 @@
 import { type FormEvent, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Plus, CalendarClock, Wallet } from 'lucide-react';
+import { ArrowLeft, Plus, CalendarClock, Wallet, CheckSquare } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { TaskDrawer } from '@/components/projects/TaskDrawer';
 
 interface Project {
   id: string;
@@ -22,8 +23,11 @@ interface Task {
   id: string;
   title: string;
   status: 'todo' | 'in_progress' | 'review' | 'done';
+  priority: 'low' | 'medium' | 'high' | 'urgent';
   assignee_name: string | null;
   due_date: string | null;
+  subtask_count: number;
+  subtask_done_count: number;
 }
 
 const STATUS_OPTIONS: Project['status'][] = ['planning', 'active', 'on_hold', 'completed', 'cancelled'];
@@ -33,6 +37,12 @@ const TASK_COLUMN_LABELS: Record<Task['status'], string> = {
   in_progress: 'In Progress',
   review: 'Review',
   done: 'Done',
+};
+const PRIORITY_STYLES: Record<Task['priority'], string> = {
+  low: 'bg-slate-500/15 text-slate-400',
+  medium: 'bg-sky-500/15 text-sky-400',
+  high: 'bg-amber-500/15 text-amber-400',
+  urgent: 'bg-red-500/15 text-red-400',
 };
 
 function money(value: string | null) {
@@ -44,6 +54,7 @@ export function ProjectDetailPage() {
   const { id } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
   const [newTaskTitle, setNewTaskTitle] = useState('');
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
 
   const { data: project } = useQuery<{ project: Project }>({
     queryKey: ['project', id],
@@ -163,13 +174,24 @@ export function ProjectDetailPage() {
                     key={t.id}
                     draggable
                     onDragStart={(e) => e.dataTransfer.setData('text/task-id', t.id)}
-                    className="cursor-grab active:cursor-grabbing"
+                    onClick={() => setSelectedTaskId(t.id)}
+                    className="cursor-grab active:cursor-grabbing hover:border-accent/40"
                   >
-                    <p className="text-sm text-slate-200">{t.title}</p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-sm text-slate-200">{t.title}</p>
+                      <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] ${PRIORITY_STYLES[t.priority]}`}>
+                        {t.priority}
+                      </span>
+                    </div>
                     <div className="mt-2 flex items-center justify-between text-xs text-slate-500">
                       <span>{t.assignee_name || 'Unassigned'}</span>
                       {t.due_date && <span>{new Date(t.due_date).toLocaleDateString('en-IN')}</span>}
                     </div>
+                    {t.subtask_count > 0 && (
+                      <p className="mt-1 flex items-center gap-1 text-xs text-slate-600">
+                        <CheckSquare size={11} /> {t.subtask_done_count}/{t.subtask_count}
+                      </p>
+                    )}
                   </Card>
                 ))}
                 {items.length === 0 && (
@@ -180,6 +202,8 @@ export function ProjectDetailPage() {
           );
         })}
       </div>
+
+      {selectedTaskId && <TaskDrawer taskId={selectedTaskId} onClose={() => setSelectedTaskId(null)} />}
     </div>
   );
 }

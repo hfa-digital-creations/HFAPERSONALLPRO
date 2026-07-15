@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import multer from 'multer';
 import {
   listProjects,
   getProject,
@@ -8,8 +9,19 @@ import {
   listTasks,
   createTask,
   updateTask,
+  getTaskDetail,
+  createChecklist,
+  addChecklistItem,
+  toggleChecklistItem,
+  addTaskComment,
+  uploadTaskAttachment,
+  downloadTaskAttachment,
+  addTaskDependency,
+  removeTaskDependency,
 } from '../controllers/projects.controller.js';
 import { requireAuth } from '../middleware/auth.js';
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
 
 export const projectsRouter = Router();
 
@@ -23,3 +35,12 @@ projectsRouter.delete('/:id', deleteProject);
 projectsRouter.get('/:projectId/tasks', listTasks);
 projectsRouter.post('/:projectId/tasks', createTask);
 projectsRouter.patch('/tasks/:id', updateTask);
+projectsRouter.get('/tasks/:id', getTaskDetail);
+projectsRouter.post('/tasks/:id/checklists', createChecklist);
+projectsRouter.post('/tasks/checklists/:checklistId/items', addChecklistItem);
+projectsRouter.patch('/tasks/checklist-items/:itemId', toggleChecklistItem);
+projectsRouter.post('/tasks/:id/comments', addTaskComment);
+projectsRouter.post('/tasks/:id/attachments', upload.single('file'), uploadTaskAttachment);
+projectsRouter.get('/tasks/attachments/:attachmentId/download', downloadTaskAttachment);
+projectsRouter.post('/tasks/:id/dependencies', addTaskDependency);
+projectsRouter.delete('/tasks/dependencies/:dependencyId', removeTaskDependency);

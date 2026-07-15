@@ -18,7 +18,8 @@ unmaintainable monolith.
 | **Phase 10** | Deal → Proposal generation | ✅ Built |
 | **Phase 11** | AI Assistant voice/chat actions for Deals + Phase 9/10 conversions | ✅ Built |
 | **Phase 12** | Payroll (payroll runs, payslip PDFs, Finance integration) | ✅ Built |
-| **Phase 13** | Support Tickets (new sidebar module) | ✅ Built (this commit) |
+| **Phase 13** | Support Tickets (new sidebar module) | ✅ Built |
+| **Phase 14** | Rich task model: subtasks, checklists, priority, comments, attachments, dependencies, Task Detail Drawer | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -432,6 +433,45 @@ mistake in a future letter body can't crash the request again.
   in-browser: created a ticket, added a comment, changed its status and
   priority, confirmed all three persisted and rendered correctly, then
   cleaned up the test rows.
+
+## What "Phase 14 built" means concretely
+
+- **Rich task model** (migration 016: `checklists`, `checklist_items`,
+  `task_comments`, `task_attachments`, `task_dependencies`, plus
+  `tasks.priority`/`parent_task_id`/`start_date`/`time_estimate_minutes`):
+  the first slice of the ClickUp/Linear/Asana-style "enterprise Work OS"
+  spec, built into the *existing* Projects module rather than as a separate
+  Next.js/Prisma product (see the architecture decision above this phase in
+  conversation history — the full spec's stack conflicts with this app's
+  actual Vite/Express/Postgres foundation the same way the earlier
+  enterprise-CRM spec did). Tasks now support: priority
+  (low/medium/high/urgent), nested subtasks (self-referencing
+  `parent_task_id`, cascades on delete), checklists with checkable items,
+  a comment thread, real file attachments (multer → the existing MinIO
+  `storage.service.js`, same pattern as every other upload in this app),
+  and "blocked by" / "blocking" dependencies between tasks in the same
+  project.
+- **Task Detail Drawer** (`TaskDrawer.tsx`): a slide-over panel — click any
+  task card to open it — covering every field above: inline-editable
+  title/description (save on blur), status/priority/assignee/estimate/
+  dates, subtask checklist with inline add, multiple named checklists,
+  dependency picker scoped to the current project, drag-free file
+  attachment upload/download, and a comment feed. The kanban board itself
+  gained priority badges and a subtask-progress indicator (`2/5`) per card.
+- **New `GET /api/auth/users`**: needed for the assignee dropdown — no
+  endpoint previously existed to list team members (HR's `employees` table
+  is a separate, unrelated concept from login-capable `users`).
+- **Verified end-to-end in-browser**: opened the drawer on a real task,
+  changed priority (confirmed the kanban card badge updated), added a
+  subtask, a checklist, and a comment, confirmed all three persisted and
+  rendered correctly, then cleaned up the test rows (cascading deletes
+  confirmed to correctly remove subtasks/checklists/comments/attachments
+  together).
+- **Deliberately not in this slice**: multiple views beyond the existing
+  kanban (List/Calendar/Timeline/Gantt/Mind Map/Whiteboard), sprints/epics,
+  the automation rule builder, and the AI-generated features from the spec
+  (AI sprint planner, AI risk analysis, etc.) — each is a real, separately
+  scoped follow-up phase, not something to compress into one commit.
 
 ## Explicitly not built yet
 
