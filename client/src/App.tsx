@@ -8,6 +8,7 @@ import { AiAssistantPage } from '@/pages/AiAssistantPage';
 import { ClientsPage } from '@/pages/ClientsPage';
 import { ClientDetailPage } from '@/pages/ClientDetailPage';
 import { ProjectsPage } from '@/pages/ProjectsPage';
+import { ProjectDetailPage } from '@/pages/ProjectDetailPage';
 import { DocumentsPage } from '@/pages/DocumentsPage';
 import { KnowledgePage } from '@/pages/KnowledgePage';
 import { MarketingPage } from '@/pages/MarketingPage';
@@ -33,6 +34,7 @@ export default function App() {
           <Route path="/crm" element={<ClientsPage />} />
           <Route path="/crm/:id" element={<ClientDetailPage />} />
           <Route path="/projects" element={<ProjectsPage />} />
+          <Route path="/projects/:id" element={<ProjectDetailPage />} />
           <Route path="/finance" element={<FinancePage />} />
           <Route path="/hr" element={<HrPage />} />
           <Route path="/marketing" element={<MarketingPage />} />

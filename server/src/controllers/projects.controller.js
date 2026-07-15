@@ -25,6 +25,17 @@ export const listProjects = asyncHandler(async (req, res) => {
   res.json({ projects: rows });
 });
 
+export const getProject = asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    `SELECT p.*, c.name AS client_name FROM projects p
+     LEFT JOIN clients c ON c.id = p.client_id
+     WHERE p.id = $1`,
+    [req.params.id]
+  );
+  if (!rows[0]) throw new ApiError(404, 'Project not found');
+  res.json({ project: rows[0] });
+});
+
 export const createProject = asyncHandler(async (req, res) => {
   const body = projectSchema.parse(req.body);
   const { rows } = await query(

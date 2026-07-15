@@ -1,14 +1,25 @@
-import { useQuery } from '@tanstack/react-query';
+import { type FormEvent, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from 'react-router-dom';
+import { Plus } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Card } from '@/components/ui/Card';
+import { Button } from '@/components/ui/Button';
+import { Input } from '@/components/ui/Input';
 
 interface Project {
   id: string;
   name: string;
-  status: string;
+  status: 'planning' | 'active' | 'on_hold' | 'completed' | 'cancelled';
   client_name: string | null;
+  due_date: string | null;
   task_count: string;
   done_task_count: string;
+}
+
+interface Client {
+  id: string;
+  name: string;
 }
 
 const COLUMNS = ['planning', 'active', 'on_hold', 'completed'] as const;
@@ -20,17 +31,107 @@ const COLUMN_LABELS: Record<(typeof COLUMNS)[number], string> = {
 };
 
 export function ProjectsPage() {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const [showForm, setShowForm] = useState(false);
+  const [form, setForm] = useState({ name: '', clientId: '', description: '', budget: '', dueDate: '' });
+
   const { data, isLoading } = useQuery<{ projects: Project[] }>({
     queryKey: ['projects'],
     queryFn: async () => (await api.get('/projects')).data,
   });
 
+  const { data: clientsData } = useQuery<{ clients: Client[] }>({
+    queryKey: ['clients'],
+    queryFn: async () => (await api.get('/clients')).data,
+  });
+
+  const createProject = useMutation({
+    mutationFn: async () =>
+      (
+        await api.post('/projects', {
+          name: form.name,
+          clientId: form.clientId || undefined,
+          description: form.description || undefined,
+          budget: form.budget ? Number(form.budget) : undefined,
+          dueDate: form.dueDate || undefined,
+        })
+      ).data,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['projects'] });
+      setForm({ name: '', clientId: '', description: '', budget: '', dueDate: '' });
+      setShowForm(false);
+    },
+  });
+
+  const updateStatus = useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: Project['status'] }) =>
+      (await api.patch(`/projects/${id}`, { status })).data,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
+  });
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!form.name.trim()) return;
+    createProject.mutate();
+  }
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-semibold text-slate-100">Projects</h1>
-        <p className="text-sm text-slate-500">Kanban view across every active engagement.</p>
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-xl font-semibold text-slate-100">Projects</h1>
+          <p className="text-sm text-slate-500">Kanban view across every active engagement — drag cards to change status.</p>
+        </div>
+        <Button onClick={() => setShowForm((v) => !v)}>
+          <Plus size={16} /> New Project
+        </Button>
       </div>
+
+      {showForm && (
+        <Card>
+          <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Input
+              placeholder="Project name"
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              className="lg:col-span-2"
+              required
+            />
+            <select
+              value={form.clientId}
+              onChange={(e) => setForm({ ...form, clientId: e.target.value })}
+              className="rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-accent"
+            >
+              <option value="">No client linked</option>
+              {clientsData?.clients.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <Input
+              type="number"
+              placeholder="Budget (₹)"
+              value={form.budget}
+              onChange={(e) => setForm({ ...form, budget: e.target.value })}
+            />
+            <Input
+              placeholder="Description"
+              value={form.description}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
+              className="lg:col-span-2"
+            />
+            <div>
+              <label className="mb-1 block text-xs text-slate-500">Due date</label>
+              <Input type="date" value={form.dueDate} onChange={(e) => setForm({ ...form, dueDate: e.target.value })} />
+            </div>
+            <Button type="submit" disabled={createProject.isPending} className="lg:col-span-1">
+              {createProject.isPending ? 'Creating…' : 'Create Project'}
+            </Button>
+          </form>
+        </Card>
+      )}
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
         {COLUMNS.map((status) => {
@@ -40,17 +141,38 @@ export function ProjectsPage() {
               <p className="mb-2 text-xs font-semibold uppercase text-slate-500">
                 {COLUMN_LABELS[status]} ({items.length})
               </p>
-              <div className="space-y-3">
+              <div
+                className="space-y-3"
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  const projectId = e.dataTransfer.getData('text/project-id');
+                  if (projectId) updateStatus.mutate({ id: projectId, status });
+                }}
+              >
                 {isLoading && <Card className="text-sm text-slate-500">Loading…</Card>}
                 {items.map((p) => (
-                  <Card key={p.id}>
+                  <Card
+                    key={p.id}
+                    draggable
+                    onDragStart={(e) => e.dataTransfer.setData('text/project-id', p.id)}
+                    onClick={() => navigate(`/projects/${p.id}`)}
+                    className="cursor-pointer"
+                  >
                     <p className="text-sm font-medium text-slate-200">{p.name}</p>
                     <p className="mt-1 text-xs text-slate-500">{p.client_name || 'No client linked'}</p>
-                    <p className="mt-2 text-xs text-accent-hover">
-                      {p.done_task_count}/{p.task_count} tasks done
-                    </p>
+                    <div className="mt-2 flex items-center justify-between">
+                      <p className="text-xs text-accent-hover">
+                        {p.done_task_count}/{p.task_count} tasks done
+                      </p>
+                      {p.due_date && (
+                        <p className="text-xs text-slate-500">{new Date(p.due_date).toLocaleDateString('en-IN')}</p>
+                      )}
+                    </div>
                   </Card>
                 ))}
+                {items.length === 0 && !isLoading && (
+                  <Card className="border-dashed text-center text-xs text-slate-600">Drop here</Card>
+                )}
               </div>
             </div>
           );
