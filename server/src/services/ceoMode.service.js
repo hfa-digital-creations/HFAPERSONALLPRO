@@ -51,13 +51,13 @@ async function getDigestData() {
 
 function formatDataForPrompt(data) {
   const lines = [
-    `Revenue this month: Rs. ${data.thisMonthRevenue.toLocaleString('en-IN')}`,
-    `Revenue last month: Rs. ${data.lastMonthRevenue.toLocaleString('en-IN')}`,
+    `Revenue this month: ₹${data.thisMonthRevenue.toLocaleString('en-IN')}`,
+    `Revenue last month: ₹${data.lastMonthRevenue.toLocaleString('en-IN')}`,
     data.revenueChangePct !== null
       ? `Month-over-month revenue change: ${data.revenueChangePct}%`
       : 'Month-over-month revenue change: not enough data (no revenue last month)',
     `Pending quotations awaiting response: ${data.pendingQuotationsCount}`,
-    `Pending/overdue invoices: ${data.pendingInvoicesCount}, worth Rs. ${data.pendingInvoicesTotal.toLocaleString('en-IN')}`,
+    `Pending/overdue invoices: ${data.pendingInvoicesCount}, worth ₹${data.pendingInvoicesTotal.toLocaleString('en-IN')}`,
     `Overdue projects: ${data.overdueProjects.length === 0 ? 'none' : data.overdueProjects.map((p) => `"${p.name}"${p.client_name ? ` (${p.client_name})` : ''}`).join(', ')}`,
     `Leads with no activity in 3+ days: ${data.staleLeads.length === 0 ? 'none' : data.staleLeads.map((l) => l.name).join(', ')}`,
   ];
@@ -73,7 +73,7 @@ export async function generateCeoDigest() {
     messages: [
       {
         role: 'user',
-        content: `You are the CEO Agent for HFA Digital Creations. Here is today's real business data snapshot:\n\n${dataText}\n\nWrite a short CEO briefing: 3-5 bullet insights based ONLY on the numbers above (do not invent anything not listed), then a numbered list of 2-4 concrete recommended actions. Keep it tight and direct, like a real executive summary.`,
+        content: `You are the CEO Agent for HFA Digital Creations. Here is today's real business data snapshot:\n\n${dataText}\n\nWrite a short CEO briefing: 3-5 bullet insights based ONLY on the numbers above (do not invent anything not listed), then a numbered list of 2-4 concrete recommended actions. Keep it tight and direct, like a real executive summary. All amounts are in Indian Rupees — use the ₹ symbol exactly as given above, never $ or USD.`,
       },
     ],
   });

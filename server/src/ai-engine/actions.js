@@ -88,7 +88,7 @@ async function listPendingInvoices() {
   );
   const { count, total } = rows[0];
   if (count === 0) return { content: 'No pending invoices right now.' };
-  return { content: `There are ${count} pending invoice(s) worth Rs. ${Number(total).toLocaleString('en-IN')}. Would you like a reminder sent?` };
+  return { content: `There are ${count} pending invoice(s) worth ₹${Number(total).toLocaleString('en-IN')}. Would you like a reminder sent?` };
 }
 
 async function generateSocialContent(platform, topic, userId) {

@@ -4,6 +4,10 @@ import { uploadBuffer } from './storage.service.js';
 
 const COMPANY_NAME = 'HFA Digital Creations';
 
+// "Rs." not "₹" deliberately — pdf-lib's standard Helvetica font only
+// supports WinAnsi encoding, which has no Rupee sign glyph; drawing it
+// would throw the same kind of encoding error the offer-letter "\n" bug
+// did. DOCX (Word) isn't affected, but keeping both renderers consistent.
 function formatCurrency(value) {
   return `Rs. ${Number(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }

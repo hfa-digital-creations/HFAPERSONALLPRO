@@ -43,6 +43,18 @@ async function transcribe(blob: Blob): Promise<string> {
   return (data.text || '').trim();
 }
 
+// Strips punctuation and collapses whitespace so minor transcription
+// variance ("Hi, dude!" / "hi  dude") still matches a plain "Hi Dude"
+// wake phrase — whisper.cpp's base.en model isn't perfectly consistent
+// about punctuation, especially on a real mic vs. clean synthesized audio.
+function normalize(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[.,!?;:'"]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 interface UseWakeWordListenerOptions {
   wakeWord: string;
   onCommand: (text: string) => void;
@@ -61,6 +73,8 @@ interface UseWakeWordListenerOptions {
 export function useWakeWordListener({ wakeWord, onCommand, onWake }: UseWakeWordListenerOptions) {
   const [enabled, setEnabled] = useState(false);
   const [state, setState] = useState<'idle' | 'listening' | 'awake' | 'capturing'>('idle');
+  const [lastHeard, setLastHeard] = useState('');
+  const [error, setError] = useState<string | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const stopRequestedRef = useRef(false);
 
@@ -79,6 +93,7 @@ export function useWakeWordListener({ wakeWord, onCommand, onWake }: UseWakeWord
 
     let cancelled = false;
     stopRequestedRef.current = false;
+    setError(null);
 
     async function runLoop(stream: MediaStream) {
       while (!stopRequestedRef.current) {
@@ -93,16 +108,18 @@ export function useWakeWordListener({ wakeWord, onCommand, onWake }: UseWakeWord
           continue;
         }
         if (stopRequestedRef.current) break;
+        if (text) setLastHeard(text);
 
-        const wakeWord = wakeWordRef.current;
-        const wakeIndex = text.toLowerCase().indexOf(wakeWord.toLowerCase());
+        const normalizedText = normalize(text);
+        const normalizedWake = normalize(wakeWordRef.current);
+        const wakeIndex = normalizedText.indexOf(normalizedWake);
         if (wakeIndex === -1) continue;
 
         onWakeRef.current?.();
         playChime();
         setState('awake');
 
-        const remainder = text.slice(wakeIndex + wakeWord.length).trim();
+        const remainder = normalizedText.slice(wakeIndex + normalizedWake.length).trim();
         if (remainder.length > 2) {
           onCommandRef.current(remainder);
           continue;
@@ -114,7 +131,10 @@ export function useWakeWordListener({ wakeWord, onCommand, onWake }: UseWakeWord
         if (stopRequestedRef.current) break;
         try {
           const commandText = await transcribe(commandSegment);
-          if (commandText) onCommandRef.current(commandText);
+          if (commandText) {
+            setLastHeard(commandText);
+            onCommandRef.current(commandText);
+          }
         } catch {
           // Skip — back to listening.
         }
@@ -133,7 +153,14 @@ export function useWakeWordListener({ wakeWord, onCommand, onWake }: UseWakeWord
         streamRef.current = stream;
         runLoop(stream);
       })
-      .catch(() => setEnabled(false));
+      .catch((err) => {
+        setError(
+          err?.name === 'NotAllowedError'
+            ? 'Microphone access was blocked — allow it in your browser\'s site settings and try again.'
+            : `Could not access the microphone: ${err?.message || err}`
+        );
+        setEnabled(false);
+      });
 
     return () => {
       cancelled = true;
@@ -147,6 +174,8 @@ export function useWakeWordListener({ wakeWord, onCommand, onWake }: UseWakeWord
   return {
     enabled,
     state,
+    lastHeard,
+    error,
     start: () => setEnabled(true),
     stop: () => setEnabled(false),
   };

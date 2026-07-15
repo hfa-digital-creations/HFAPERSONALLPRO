@@ -171,17 +171,17 @@ export function AiAssistantPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="mb-4 flex items-center justify-between">
-        <div>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="shrink-0">
           <h1 className="text-xl font-semibold text-slate-100">AI Assistant</h1>
           <p className="text-sm text-slate-500">Jarvis-style CEO agent for HFA Digital Creations.</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="relative">
             <button
               onClick={() => setShowHistory((v) => !v)}
               title="Conversation history"
-              className="flex items-center gap-2 rounded-lg border border-surface-border px-3 py-2 text-xs text-slate-400 hover:bg-surface-raised"
+              className="flex items-center gap-2 whitespace-nowrap rounded-lg border border-surface-border px-3 py-2 text-xs text-slate-400 hover:bg-surface-raised"
             >
               <History size={14} />
               History
@@ -210,7 +210,7 @@ export function AiAssistantPage() {
           <button
             onClick={startNewChat}
             title="Start a new conversation"
-            className="flex items-center gap-2 rounded-lg border border-surface-border px-3 py-2 text-xs text-slate-400 hover:bg-surface-raised"
+            className="flex items-center gap-2 whitespace-nowrap rounded-lg border border-surface-border px-3 py-2 text-xs text-slate-400 hover:bg-surface-raised"
           >
             <Plus size={14} />
             New Chat
@@ -219,7 +219,7 @@ export function AiAssistantPage() {
             <button
               onClick={() => setSpeakReplies((v) => !v)}
               title={speakReplies ? 'Mute spoken replies' : 'Speak replies aloud'}
-              className="flex items-center gap-2 rounded-lg border border-surface-border px-3 py-2 text-xs text-slate-400 hover:bg-surface-raised"
+              className="flex items-center gap-2 whitespace-nowrap rounded-lg border border-surface-border px-3 py-2 text-xs text-slate-400 hover:bg-surface-raised"
             >
               {speakReplies ? <Volume2 size={14} /> : <VolumeX size={14} />}
               {speakReplies ? 'Voice on' : 'Voice off'}
@@ -233,7 +233,7 @@ export function AiAssistantPage() {
                   ? `Listening for "${wakeWord}" — click to stop`
                   : `Say "${wakeWord}" to activate hands-free (customize in Settings)`
               }
-              className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs transition-colors ${
+              className={`flex items-center gap-2 whitespace-nowrap rounded-lg border px-3 py-2 text-xs transition-colors ${
                 wakeListener.enabled
                   ? 'border-accent bg-accent/15 text-accent-hover'
                   : 'border-surface-border text-slate-400 hover:bg-surface-raised'
@@ -255,6 +255,23 @@ export function AiAssistantPage() {
           )}
         </div>
       </div>
+
+      {wakeListener.error && (
+        <div className="mb-4 rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-xs text-red-300">
+          {wakeListener.error}
+        </div>
+      )}
+      {wakeListener.enabled && !wakeListener.error && (
+        <div className="mb-4 rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-xs text-slate-500">
+          {wakeListener.lastHeard ? (
+            <>
+              Last heard: <span className="text-slate-300">"{wakeListener.lastHeard}"</span>
+            </>
+          ) : (
+            `Listening for "${wakeWord}"… nothing heard yet.`
+          )}
+        </div>
+      )}
 
       <Card className="flex flex-1 flex-col overflow-hidden p-0">
         <div className="scrollbar-thin flex-1 space-y-4 overflow-y-auto p-5">
