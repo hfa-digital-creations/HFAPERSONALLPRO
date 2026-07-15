@@ -1,7 +1,7 @@
 import { type FormEvent, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Plus, CalendarClock, Wallet, KanbanSquare, List, Calendar as CalendarIcon, Zap, BookOpen, Clock, Layers, GanttChartSquare, MessageSquare } from 'lucide-react';
+import { ArrowLeft, Plus, CalendarClock, Wallet, KanbanSquare, List, Calendar as CalendarIcon, Zap, BookOpen, Clock, Layers, GanttChartSquare, MessageSquare, PenTool } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -16,6 +16,7 @@ import { TimesheetView } from '@/components/projects/TimesheetView';
 import { SprintsView } from '@/components/projects/SprintsView';
 import { TimelineView } from '@/components/projects/TimelineView';
 import { ChatView } from '@/components/projects/ChatView';
+import { WhiteboardView } from '@/components/projects/WhiteboardView';
 import type { Task } from '@/components/projects/taskTypes';
 
 interface Project {
@@ -40,6 +41,7 @@ const VIEWS = [
   { key: 'sprints' as const, label: 'Sprints', icon: Layers },
   { key: 'timeline' as const, label: 'Timeline', icon: GanttChartSquare },
   { key: 'chat' as const, label: 'Chat', icon: MessageSquare },
+  { key: 'whiteboard' as const, label: 'Whiteboard', icon: PenTool },
 ];
 
 function money(value: string | null) {
@@ -53,7 +55,16 @@ export function ProjectDetailPage() {
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [view, setView] = useState<
-    'board' | 'list' | 'calendar' | 'automations' | 'docs' | 'timesheet' | 'sprints' | 'timeline' | 'chat'
+    | 'board'
+    | 'list'
+    | 'calendar'
+    | 'automations'
+    | 'docs'
+    | 'timesheet'
+    | 'sprints'
+    | 'timeline'
+    | 'chat'
+    | 'whiteboard'
   >('board');
 
   const { data: project } = useQuery<{ project: Project }>({
@@ -183,6 +194,7 @@ export function ProjectDetailPage() {
       {view === 'sprints' && id && <SprintsView projectId={id} />}
       {view === 'timeline' && id && <TimelineView projectId={id} />}
       {view === 'chat' && id && <ChatView projectId={id} />}
+      {view === 'whiteboard' && id && <WhiteboardView projectId={id} />}
 
       {selectedTaskId && <TaskDrawer taskId={selectedTaskId} onClose={() => setSelectedTaskId(null)} />}
     </div>

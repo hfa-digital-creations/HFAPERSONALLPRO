@@ -30,7 +30,8 @@ unmaintainable monolith.
 | **Phase 22** | Timesheet CSV/PDF export | ✅ Built |
 | **Phase 23** | Billable time → invoice conversion | ✅ Built |
 | **Phase 24** | Real burndown chart (task status history log) | ✅ Built |
-| **Phase 25** | Project Chat (realtime, Socket.IO) | ✅ Built (this commit) |
+| **Phase 25** | Project Chat (realtime, Socket.IO) | ✅ Built |
+| **Phase 26** | Whiteboard (infinite canvas: sticky notes, shapes, pen, realtime sync) | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -796,18 +797,59 @@ mistake in a future letter body can't crash the request again.
   second context (never reloaded, no polling) shows the message appear
   live.
 
+## What "Phase 26 built" means concretely
+
+- **Whiteboard**, the last item from the original spec's "Whiteboard /
+  Mind Map" line and the largest single feature built this session — a
+  real infinite-canvas tool, not a decorative one. Migration 024 adds
+  `project_whiteboards` (one per project, `elements` as a JSONB array).
+  Built with plain SVG (`<g transform="translate(...) scale(...)">` for
+  pan/zoom, `<foreignObject>` for an editable sticky-note `<textarea>`
+  inside SVG coordinate space) rather than a canvas library — consistent
+  with this app's pattern all session of not reaching for a new dependency
+  (List/Calendar/Timeline/Sprints charts all did the same). Supports
+  sticky notes (add, drag, edit text, color, delete), rectangles,
+  ellipses, lines, and freehand pen strokes, plus pan and zoom. New
+  "Whiteboard" tab (10th and final view) in `ProjectDetailPage`.
+- **Deliberately no resize handles** — a real, scoped-down decision, not
+  a bug: delete-and-redraw instead. True resize handles (corner/edge drag
+  targets, aspect-ratio locking) are a meaningful chunk of additional
+  interaction-design work on their own.
+- **Realtime sync reuses Phase 25's socket infrastructure**: saving
+  debounces 800ms after the last change, then `PUT`s the whole element
+  array and broadcasts it to everyone else viewing that project's
+  Whiteboard tab (`project:whiteboard:update`), excluding the saving
+  client's own socket via a `x-socket-id` header so it doesn't
+  re-process its own save. Same whole-array last-write-wins model as
+  Phase 18's docs — not real CRDT collaborative editing, which is a
+  genuine distributed-systems problem out of scope here.
+- **A real bug caught in the very first verification screenshot**: a
+  freshly created sticky note rendered its placeholder text instead of
+  entering edit mode, even though the state update setting `editingId`
+  was provably correct (confirmed via debug logging — the textarea did
+  mount and did receive focus for one frame). The actual cause: entering
+  edit mode synchronously inside the same click that created the element
+  raced that click's own trailing `mouseup` — the newly-focused textarea
+  lost focus to the same click's native event tail before a user (or a
+  test) could type into it. Fixed by deferring `setEditingId` to the next
+  tick (`setTimeout(..., 0)`), confirmed fixed by checking the DOM
+  directly (`textarea count immediately after: 1`, previously `0`) before
+  moving on to a full end-to-end draw/persist/reload verification.
+
 ## Explicitly not built yet
 
-Payroll (12), Support Tickets (13), and the Work OS module (14–25:
-rich tasks, List/Calendar views, AI project actions, automation rules,
-Docs/Wiki, Time Tracking, Sprints/Epics, Timeline, timesheet export,
-billable time → invoice, real burndown, Project Chat) are done. Still
-not built, and why:
+Payroll (12), Support Tickets (13), and the entire Work OS module
+(14–26: rich tasks, List/Calendar views, AI project actions,
+automation rules, Docs/Wiki, Time Tracking, Sprints/Epics, Timeline,
+timesheet export, billable time → invoice, real burndown, Project
+Chat, Whiteboard) are done — every achievable item from the original
+Work OS spec that fits this app's actual architecture has shipped.
 
-**Achievable in this stack, just not scheduled yet:**
-- **Whiteboard / Mind Map**: infinite-canvas drawing — a real, substantial
-  feature (its own rendering/interaction model), not an extension of any
-  existing view.
+**Achievable in this stack, just not scheduled — smaller follow-ups
+on what's already built:**
+- **Whiteboard resize handles**: Phase 26 shipped drag-to-move and
+  delete-and-redraw deliberately without corner/edge resize handles — a
+  real, separate chunk of interaction-design work.
 - **Multi-channel/threaded chat**: Phase 25 built one flat channel per
   project; the original spec's full workspace-level, multi-channel,
   threaded system (like Slack) is a larger, separate feature on top of it.

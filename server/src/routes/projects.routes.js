@@ -34,6 +34,7 @@ import {
   listProjectDocVersions,
 } from '../controllers/projectDocs.controller.js';
 import { listChatMessages, sendChatMessage } from '../controllers/projectChat.controller.js';
+import { getWhiteboard, saveWhiteboard } from '../controllers/whiteboard.controller.js';
 import {
   getRunningTimer,
   startTimer,
@@ -95,6 +96,9 @@ projectsRouter.get('/:projectId/timeline', getProjectTimeline);
 
 projectsRouter.get('/:projectId/chat', listChatMessages);
 projectsRouter.post('/:projectId/chat', sendChatMessage);
+
+projectsRouter.get('/:projectId/whiteboard', getWhiteboard);
+projectsRouter.put('/:projectId/whiteboard', saveWhiteboard);
 
 projectsRouter.get('/:projectId/docs', listProjectDocs);
 projectsRouter.post('/:projectId/docs', createProjectDoc);
