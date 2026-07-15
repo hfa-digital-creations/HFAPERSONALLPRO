@@ -686,32 +686,49 @@ mistake in a future letter body can't crash the request again.
 
 ## Explicitly not built yet
 
-Payroll (Phase 12) and Support Tickets (Phase 13) are done. Still not
+Payroll (12), Support Tickets (13), and the Work OS module (14–21:
+rich tasks, List/Calendar views, AI project actions, automation rules,
+Docs/Wiki, Time Tracking, Sprints/Epics, Timeline) are done. Still not
 built, and why:
 
+**Achievable in this stack, just not scheduled yet:**
+- **Whiteboard / Mind Map**: infinite-canvas drawing — a real, substantial
+  feature (its own rendering/interaction model), not an extension of any
+  existing view.
+- **Chat channels/threads**: workspace- or project-level realtime chat,
+  distinct from the task comment threads already built (Phase 14) — would
+  reuse the Socket.IO connection that's wired but not yet emitting real
+  events.
+- **CSV/PDF timesheet export**: the data exists (Phase 19); exporting it
+  is a real but separate feature.
+- **Billable time → invoice line items**: real Finance integration, but
+  deciding how/when tracked hours become billing is a business-process
+  question, not just data plumbing — deferred deliberately (Phase 19
+  note), not an oversight.
+- **Burndown chart**: deferred deliberately (Phase 20 note) — an honest
+  one needs a per-day task-completion log this app doesn't have yet;
+  faking it from `updated_at` would silently misrepresent history.
+
+**Structurally blocked — need something this environment doesn't have:**
 - **Resume screening / interview scheduling, Legal/Recruitment "agents"**:
-  no real scope has been defined for these beyond the original spec's
-  one-line mentions — building them would mean inventing requirements
-  rather than implementing agreed ones.
+  no real scope defined beyond the original spec's one-line mentions —
+  building them now would mean inventing requirements, not implementing
+  agreed ones.
 - **WhatsApp/Gmail/Calendar integrations, Stripe/Razorpay live payments**:
   need real third-party API credentials and business accounts (Meta
   Business verification, a payment gateway merchant account) that don't
-  exist in this environment and shouldn't be fabricated or stubbed as if
-  real.
+  exist here and shouldn't be faked.
 - **Actual n8n workflow definitions**: the n8n *infrastructure* is up
-  (Phase 3), but building real workflows (e.g. "invoice paid → email
-  receipt") needs working SMTP credentials to verify against — building
-  one untested would be exactly the kind of unverified claim this project
-  has avoided everywhere else.
+  (Phase 3), but a real workflow (e.g. "invoice paid → email receipt")
+  needs working SMTP credentials to verify against.
 - **Multi-tenant SaaS billing, Kubernetes, a workflow builder,
-  customer/vendor/partner portals**: this is a different product
-  architecture (see the Phase 8 note on the enterprise-CRM spec vs. this
-  app's actual Vite/Express/Postgres stack) — a from-scratch rewrite, not
-  an incremental phase.
-- **Real TLS/backup/zero-downtime production ops**: needs an actual VPS to
-  configure against (Phase 5 built the Docker/nginx scaffolding but
-  deliberately didn't fake a live deployment).
+  customer/vendor/partner portals**: a different product architecture (see
+  the Phase 8 note on the enterprise-CRM spec vs. this app's actual
+  Vite/Express/Postgres stack) — a rewrite, not an incremental phase.
+- **Real TLS/backup/zero-downtime production ops**: needs an actual VPS
+  (Phase 5 built the Docker/nginx scaffolding, deliberately didn't fake a
+  live deployment).
 - **Multi-agent orchestration** beyond the single-turn regex action router
-  (Phase 2/11): real intent parsing via Ollama function-calling, multi-turn
-  slot filling. A genuine upgrade, not a blocker — the current router
+  (Phase 2/11/16): real intent parsing via Ollama function-calling,
+  multi-turn slot filling. A genuine upgrade, not a blocker — the router
   covers every voice/chat action the app supports today.
