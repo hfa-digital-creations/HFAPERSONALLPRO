@@ -22,7 +22,8 @@ unmaintainable monolith.
 | **Phase 14** | Rich task model: subtasks, checklists, priority, comments, attachments, dependencies, Task Detail Drawer | ✅ Built |
 | **Phase 15** | Task List (sortable/filterable) and Calendar views | ✅ Built |
 | **Phase 16** | AI Assistant project/task actions (create project/task, overdue tasks, progress summary) | ✅ Built |
-| **Phase 17** | Automation rules engine (trigger → action) + real Dashboard notifications | ✅ Built (this commit) |
+| **Phase 17** | Automation rules engine (trigger → action) + real Dashboard notifications | ✅ Built |
+| **Phase 18** | Project Docs/Wiki (nested pages, markdown, version history, knowledge search integration) | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -558,6 +559,38 @@ mistake in a future letter body can't crash the request again.
   then the full flow once more through the actual browser UI — create
   rule, create task, assign it, drag it to Done, watch the run log and the
   Dashboard notification appear.
+
+## What "Phase 18 built" means concretely
+
+- **Project Docs/Wiki** (migration 018: `project_docs`, `project_doc_versions`):
+  nested markdown pages inside a project — meeting notes, SOPs, technical
+  specs — distinct from the Knowledge base (Phase 2), which indexes
+  *generated* documents (proposals/invoices) for semantic search, not
+  hand-written pages. No realtime co-editing (CRDT/OT is a real
+  distributed-systems problem, not something to fake with a shared text
+  field) — last-write-wins, with a real version snapshot taken before every
+  content-changing save. New "Docs" tab in `ProjectDetailPage` (5th view):
+  a page tree on the left (nesting via `parent_doc_id`), a markdown
+  editor/preview toggle on the right (`react-markdown`, same renderer the
+  AI chat already uses), and a version history panel.
+- **Wired into the existing Knowledge base**: every doc save calls the
+  same `indexDocument()`/embedding pipeline used for proposals and
+  invoices since Phase 2, so project docs are now genuinely searchable
+  from the Knowledge page and — because it's the same `documents` table —
+  from the AI Assistant's memory recall too. Verified by searching the
+  Knowledge page for text from a freshly-edited doc and getting it back as
+  the top result.
+- **Real bug caught and fixed before shipping**: the first version fired
+  re-indexing as fire-and-forget (matching the pattern used for
+  proposals/invoices). For project docs specifically, that's wrong — rapid
+  successive saves to the *same* doc could race, since each save's
+  "delete the previous knowledge entry" read a `knowledge_document_id`
+  that the prior save's still-in-flight indexing hadn't written back yet,
+  leaving orphaned duplicate entries in the knowledge base. Reproduced
+  directly (two saves 1 second apart still raced on this machine, because
+  the embedding call took longer than that) and fixed by awaiting the
+  re-index inside the request instead of backgrounding it — confirmed
+  fixed with zero delay between three consecutive saves.
 
 ## Explicitly not built yet
 

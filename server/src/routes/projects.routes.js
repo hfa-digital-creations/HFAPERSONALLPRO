@@ -24,6 +24,14 @@ import {
   deleteAutomationRule,
   listAutomationRuns,
 } from '../controllers/projects.controller.js';
+import {
+  listProjectDocs,
+  getProjectDoc,
+  createProjectDoc,
+  updateProjectDoc,
+  deleteProjectDoc,
+  listProjectDocVersions,
+} from '../controllers/projectDocs.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
@@ -55,3 +63,10 @@ projectsRouter.post('/:projectId/automation-rules', createAutomationRule);
 projectsRouter.patch('/automation-rules/:ruleId', toggleAutomationRule);
 projectsRouter.delete('/automation-rules/:ruleId', deleteAutomationRule);
 projectsRouter.get('/:projectId/automation-runs', listAutomationRuns);
+
+projectsRouter.get('/:projectId/docs', listProjectDocs);
+projectsRouter.post('/:projectId/docs', createProjectDoc);
+projectsRouter.get('/docs/:id', getProjectDoc);
+projectsRouter.patch('/docs/:id', updateProjectDoc);
+projectsRouter.delete('/docs/:id', deleteProjectDoc);
+projectsRouter.get('/docs/:id/versions', listProjectDocVersions);
