@@ -19,7 +19,8 @@ unmaintainable monolith.
 | **Phase 11** | AI Assistant voice/chat actions for Deals + Phase 9/10 conversions | ✅ Built |
 | **Phase 12** | Payroll (payroll runs, payslip PDFs, Finance integration) | ✅ Built |
 | **Phase 13** | Support Tickets (new sidebar module) | ✅ Built |
-| **Phase 14** | Rich task model: subtasks, checklists, priority, comments, attachments, dependencies, Task Detail Drawer | ✅ Built (this commit) |
+| **Phase 14** | Rich task model: subtasks, checklists, priority, comments, attachments, dependencies, Task Detail Drawer | ✅ Built |
+| **Phase 15** | Task List (sortable/filterable) and Calendar views | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -472,6 +473,26 @@ mistake in a future letter body can't crash the request again.
   the automation rule builder, and the AI-generated features from the spec
   (AI sprint planner, AI risk analysis, etc.) — each is a real, separately
   scoped follow-up phase, not something to compress into one commit.
+
+## What "Phase 15 built" means concretely
+
+- **View switcher + two new task views**, continuing the Work OS spec from
+  Phase 14. The kanban board was extracted unchanged into
+  `TaskBoardView.tsx`; a shared `Task` type moved to `taskTypes.ts` so all
+  three views agree on the same shape. No new dependency was added (the
+  spec named TanStack Table/FullCalendar) — both views are plain React,
+  consistent with the rest of this app's minimal-dependency approach.
+  - **List view** (`TaskListView.tsx`): sortable columns (title, status,
+    priority, due date — click a header to sort, click again to reverse),
+    status/priority filters, subtask progress column. Client-side only;
+    fine at this app's task-per-project scale.
+  - **Calendar view** (`TaskCalendarView.tsx`): a real month grid (prev/
+    next/today navigation) with tasks plotted on their due date, a
+    priority-colored dot per task, and an explicit "No Due Date" section
+    below the grid so undated tasks aren't silently hidden. Verified by
+    setting a task's due date through the Task Detail Drawer and
+    confirming it rendered on the correct calendar day, not just that the
+    grid renders.
 
 ## Explicitly not built yet
 
