@@ -1,8 +1,8 @@
 import { query } from '../config/db.js';
-import { generateProposalFiles, computeTotals } from '../services/documents.service.js';
-import { indexDocument } from '../services/knowledge.service.js';
 import { generateContent } from '../services/marketing.service.js';
 import { generateCeoDigest } from '../services/ceoMode.service.js';
+import { createProposalRecord, convertProposalToInvoiceRecord } from '../controllers/proposals.controller.js';
+import { createProposalFromDealRecord } from '../controllers/deals.controller.js';
 
 /**
  * Lightweight intent router for the CEO Agent's example flows from the
@@ -18,6 +18,13 @@ const PENDING_INVOICES_RE = /(?:show|list).*pending.*invoice/i;
 const GENERATE_CONTENT_RE =
   /generate\s+(?:an?\s+)?(instagram|facebook|linkedin)?\s*(reel|post|caption|carousel)\s*(?:for|about)?\s*(.+?)?[.!?]*$/i;
 const CEO_MODE_RE = /how('?s| is)\s+(my|the|our)\s+(company|business)\s+doing|business\s+overview|company\s+overview/i;
+const PIPELINE_SUMMARY_RE =
+  /(?:show|what'?s?)\s+(?:my|the|our)\s+(?:sales\s+)?pipeline|(?:show|list)\s+(?:my\s+)?open\s+deals|how\s+many\s+(?:open\s+)?deals/i;
+const CREATE_DEAL_RE =
+  /(?:create|add|log)\s+(?:a\s+)?deal\s+for\s+(.+?)\s+worth\s+(?:rs\.?|₹|inr)?\s*([\d,]+(?:\.\d+)?)[.!?]*$/i;
+const CONVERT_QUOTATION_RE =
+  /convert\s+(?:the\s+)?(?:quotation|proposal)\s+for\s+(.+?)\s+(?:to|into)\s+(?:an\s+)?invoice[.!?]*$/i;
+const DEAL_TO_PROPOSAL_RE = /turn\s+(?:the\s+)?deal\s+(.+?)\s+into\s+a\s+proposal[.!?]*$/i;
 
 async function findOrCreateClient(name, userId) {
   const existing = await query('SELECT * FROM clients WHERE name ILIKE $1 LIMIT 1', [name]);
@@ -33,38 +40,108 @@ async function findOrCreateClient(name, userId) {
 async function createQuotation(clientName, userId) {
   const client = await findOrCreateClient(clientName, userId);
 
-  const items = [{ description: 'Service / Consulting', quantity: 1, unitPrice: 0 }];
-  const { subtotal, taxAmount, total } = computeTotals(items, 0);
-
-  const { rows } = await query(
-    `INSERT INTO proposals (client_id, title, items, subtotal, tax_rate, tax_amount, total_amount, created_by)
-     VALUES ($1, $2, $3, $4, 0, $5, $6, $7)
-     RETURNING *`,
-    [client.id, `Quotation for ${client.name}`, JSON.stringify(items), subtotal, taxAmount, total, userId]
-  );
-  let proposal = rows[0];
-
-  const { pdfPath, docxPath } = await generateProposalFiles(proposal, client.name);
-  const updated = await query(
-    `UPDATE proposals SET pdf_path = $2, docx_path = $3, updated_at = now() WHERE id = $1 RETURNING *`,
-    [proposal.id, pdfPath, docxPath]
-  );
-  proposal = updated.rows[0];
-
-  indexDocument({
-    title: `Proposal: ${proposal.title}`,
-    kind: 'proposal',
-    proposalId: proposal.id,
+  const proposal = await createProposalRecord({
     clientId: client.id,
-    filePath: pdfPath,
-    mimeType: 'application/pdf',
+    title: `Quotation for ${client.name}`,
+    items: [{ description: 'Service / Consulting', quantity: 1, unitPrice: 0 }],
+    taxRate: 0,
+    notes: 'Draft quotation created via AI Assistant. Placeholder line items — edit pricing in Documents.',
     createdBy: userId,
-    content: `Draft quotation for ${client.name}, created via AI Assistant. Placeholder line items — edit pricing in Documents.`,
-  }).catch((err) => console.error('[knowledge] failed to index proposal:', err.message));
+  });
 
   return {
     content: `Done. Created a draft quotation for ${client.name} (PDF + DOCX generated). Open it under Documents to fill in real line items and pricing before sending.`,
     meta: { proposalId: proposal.id, clientId: client.id },
+  };
+}
+
+async function listPipelineSummary() {
+  const { rows } = await query(
+    `SELECT d.title, d.value, s.name AS stage_name, s.probability_pct, s.is_won, s.is_lost
+     FROM deals d JOIN pipeline_stages s ON s.id = d.stage_id
+     ORDER BY d.created_at DESC`
+  );
+  const openDeals = rows.filter((r) => !r.is_won && !r.is_lost);
+  if (openDeals.length === 0) return { content: 'No open deals in the pipeline right now.' };
+
+  const totalValue = openDeals.reduce((sum, d) => sum + Number(d.value), 0);
+  const weighted = openDeals.reduce((sum, d) => sum + Number(d.value) * (d.probability_pct / 100), 0);
+  const lines = openDeals
+    .slice(0, 10)
+    .map((d) => `- ${d.title} — ${d.stage_name} (₹${Number(d.value).toLocaleString('en-IN')})`)
+    .join('\n');
+
+  return {
+    content: `You have ${openDeals.length} open deal(s) worth ₹${totalValue.toLocaleString('en-IN')} total (₹${Math.round(
+      weighted
+    ).toLocaleString('en-IN')} weighted forecast):\n${lines}`,
+  };
+}
+
+async function createDealAction(clientName, amountStr, userId) {
+  const client = await findOrCreateClient(clientName, userId);
+  const amount = Number(amountStr.replace(/,/g, ''));
+
+  const { rows: pipelineRows } = await query('SELECT * FROM pipelines WHERE is_default = true LIMIT 1');
+  const pipeline = pipelineRows[0];
+  if (!pipeline) {
+    return { content: 'No sales pipeline is configured yet — set one up under CRM > Deals first.' };
+  }
+  const { rows: stageRows } = await query(
+    'SELECT * FROM pipeline_stages WHERE pipeline_id = $1 ORDER BY sort_order ASC LIMIT 1',
+    [pipeline.id]
+  );
+  const firstStage = stageRows[0];
+
+  const { rows } = await query(
+    `INSERT INTO deals (client_id, pipeline_id, stage_id, title, value, owner_id)
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+    [client.id, pipeline.id, firstStage.id, `Deal with ${client.name}`, amount, userId]
+  );
+  const deal = rows[0];
+
+  return {
+    content: `Done. Added a ₹${amount.toLocaleString('en-IN')} deal for ${client.name} in "${firstStage.name}". Open CRM > Deals to move it along the pipeline.`,
+    meta: { dealId: deal.id },
+  };
+}
+
+async function convertQuotationToInvoiceAction(clientName, userId) {
+  const { rows } = await query(
+    `SELECT p.* FROM proposals p JOIN clients c ON c.id = p.client_id
+     WHERE c.name ILIKE $1 AND p.status IN ('draft', 'sent')
+     ORDER BY p.created_at DESC LIMIT 1`,
+    [`%${clientName}%`]
+  );
+  const proposal = rows[0];
+  if (!proposal) {
+    return { content: `I couldn't find a pending quotation for ${clientName}. Check Documents to confirm the client name and status.` };
+  }
+
+  const { invoice } = await convertProposalToInvoiceRecord(proposal.id, userId);
+  return {
+    content: `Done. Converted the quotation for ${clientName} into invoice ${invoice.invoice_number} (₹${Number(
+      invoice.total_amount
+    ).toLocaleString('en-IN')}, due ${new Date(invoice.due_date).toLocaleDateString('en-IN')}).`,
+    meta: { invoiceId: invoice.id },
+  };
+}
+
+async function dealToProposalAction(dealTitle, userId) {
+  const { rows } = await query('SELECT * FROM deals WHERE title ILIKE $1 ORDER BY created_at DESC LIMIT 1', [
+    `%${dealTitle}%`,
+  ]);
+  const deal = rows[0];
+  if (!deal) {
+    return { content: `I couldn't find a deal matching "${dealTitle}". Check CRM > Deals for the exact title.` };
+  }
+
+  const { proposal } = await createProposalFromDealRecord(deal.id, userId);
+  return {
+    content: `Done. Generated a proposal from "${deal.title}" (₹${Number(proposal.total_amount).toLocaleString(
+      'en-IN'
+    )} incl. tax, PDF + DOCX generated). Open Documents to review before sending.`,
+    meta: { proposalId: proposal.id, dealId: deal.id },
   };
 }
 
@@ -108,6 +185,21 @@ async function generateSocialContent(platform, topic, userId) {
 }
 
 export async function tryHandleAction(message, userId) {
+  const dealToProposalMatch = DEAL_TO_PROPOSAL_RE.exec(message);
+  if (dealToProposalMatch) {
+    return dealToProposalAction(dealToProposalMatch[1].trim(), userId);
+  }
+  const convertQuotationMatch = CONVERT_QUOTATION_RE.exec(message);
+  if (convertQuotationMatch) {
+    return convertQuotationToInvoiceAction(convertQuotationMatch[1].trim(), userId);
+  }
+  const createDealMatch = CREATE_DEAL_RE.exec(message);
+  if (createDealMatch) {
+    return createDealAction(createDealMatch[1].trim(), createDealMatch[2], userId);
+  }
+  if (PIPELINE_SUMMARY_RE.test(message)) {
+    return listPipelineSummary();
+  }
   const createMatch = CREATE_QUOTATION_RE.exec(message);
   if (createMatch) {
     return createQuotation(createMatch[1].trim(), userId);

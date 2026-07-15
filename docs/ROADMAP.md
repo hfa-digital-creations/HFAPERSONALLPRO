@@ -15,7 +15,8 @@ unmaintainable monolith.
 | **Phase 7** | Full CRM (activity timeline, pipeline), AI chat persistence fix, wake-word voice | ✅ Built |
 | **Phase 8** | Currency/wake-word/UX fixes, Projects creation+task kanban, Deals/Sales Pipeline | ✅ Built |
 | **Phase 9** | Quotation → Invoice conversion | ✅ Built |
-| **Phase 10** | Deal → Proposal generation | ✅ Built (this commit) |
+| **Phase 10** | Deal → Proposal generation | ✅ Built |
+| **Phase 11** | AI Assistant voice/chat actions for Deals + Phase 9/10 conversions | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -347,6 +348,42 @@ mistake in a future letter body can't crash the request again.
   Sent" with pipeline totals recalculated, and confirmed the generated
   proposal appeared correctly in the Documents page (correct total/tax,
   real PDF/DOCX, `deal_id` linked) — not just a passing API call.
+
+## What "Phase 11 built" means concretely
+
+- **AI action router caught up with Phases 8–10**: the CEO Agent could
+  create/list quotations and invoices via chat or voice since Phase 2/3, but
+  had no idea Deals existed, and couldn't trigger the Phase 9/10 conversions
+  — a real gap given this project's early, explicit requirement that the
+  assistant be a genuine voice-driven operator, not just a chatbot.
+  `server/src/ai-engine/actions.js` (the pre-LLM regex intent router used
+  by both typed chat and the wake-word voice pipeline, since both hit the
+  same `POST /api/ai/chat`) gained four new intents: **"Show my sales
+  pipeline"** / "show open deals" / "how many deals" (open pipeline value +
+  weighted forecast, same math as the Deals board); **"Create a deal for
+  X worth Y"** (finds-or-creates the client, drops the deal into the
+  pipeline's first stage); **"Turn the deal X into a proposal"** (Phase 10's
+  conversion); **"Convert the quotation for X to an invoice"** (Phase 9's
+  conversion, matched against the client's most recent draft/sent
+  proposal). All four verified via direct chat API calls with hand-checked
+  math (₹60,000 deal → ₹70,800 proposal at 18% tax, correct weighted
+  forecast sum) and once more live in the AI Assistant chat UI.
+- **Bug-shaped gap fixed while wiring this up, not a new bug**: the direct
+  "create quotation" action handler had its own third copy of the
+  PDF/DOCX/knowledge-indexing logic, predating the `createProposalRecord()`
+  extraction from Phase 10 (it was written back in Phase 2/3, before that
+  refactor existed). Switched it over to the shared helper — no behavior
+  change, just removing a triplicated code path that would have silently
+  drifted from the other two over time. Also extracted
+  `convertProposalToInvoiceRecord()` (Phase 9) and
+  `createProposalFromDealRecord()` (Phase 10) out of their HTTP-only
+  handlers so the action router could call the exact same logic instead of
+  a fourth reimplementation.
+- **Regression note**: the sidebar smoke-check used throughout this project
+  had a silent gap — it hit `/ai` instead of the real route
+  (`/ai-assistant`), which redirects to the Dashboard without erroring, so
+  the AI Assistant page was never actually being checked. Fixed for this
+  and future verification passes.
 
 ## Explicitly not built yet
 

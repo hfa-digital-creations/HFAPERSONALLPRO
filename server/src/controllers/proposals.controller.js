@@ -106,8 +106,13 @@ export const updateProposalStatus = asyncHandler(async (req, res) => {
   res.json({ proposal: rows[0] });
 });
 
-export const convertProposalToInvoice = asyncHandler(async (req, res) => {
-  const { rows } = await query('SELECT * FROM proposals WHERE id = $1', [req.params.id]);
+/**
+ * Shared by the HTTP conversion endpoint and the AI action router — both
+ * need the same NET15-default/status-advance behavior for turning an
+ * existing proposal into a billable invoice.
+ */
+export async function convertProposalToInvoiceRecord(proposalId, userId) {
+  const { rows } = await query('SELECT * FROM proposals WHERE id = $1', [proposalId]);
   const proposal = rows[0];
   if (!proposal) throw new ApiError(404, 'Proposal not found');
 
@@ -121,13 +126,18 @@ export const convertProposalToInvoice = asyncHandler(async (req, res) => {
     items: proposal.items,
     taxRate: Number(proposal.tax_rate),
     dueDate: dueDate.toISOString().slice(0, 10),
-    createdBy: req.user.id,
+    createdBy: userId,
   });
 
   if (proposal.status === 'draft' || proposal.status === 'sent') {
     await query(`UPDATE proposals SET status = 'accepted', updated_at = now() WHERE id = $1`, [proposal.id]);
   }
 
+  return { invoice, proposal };
+}
+
+export const convertProposalToInvoice = asyncHandler(async (req, res) => {
+  const { invoice } = await convertProposalToInvoiceRecord(req.params.id, req.user.id);
   res.status(201).json({ invoice });
 });
 
