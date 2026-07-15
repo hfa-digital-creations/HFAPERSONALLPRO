@@ -25,6 +25,11 @@ const CREATE_DEAL_RE =
 const CONVERT_QUOTATION_RE =
   /convert\s+(?:the\s+)?(?:quotation|proposal)\s+for\s+(.+?)\s+(?:to|into)\s+(?:an\s+)?invoice[.!?]*$/i;
 const DEAL_TO_PROPOSAL_RE = /turn\s+(?:the\s+)?deal\s+(.+?)\s+into\s+a\s+proposal[.!?]*$/i;
+const CREATE_PROJECT_RE = /create\s+a\s+(.+?)\s+project\s+for\s+(.+?)[.!?]*$/i;
+const CREATE_TASK_RE = /(?:create|add)\s+a\s+task\s+(?:called\s+|titled\s+)?["']?(.+?)["']?\s+(?:in|to)\s+(?:the\s+)?project\s+(.+?)[.!?]*$/i;
+const OVERDUE_TASKS_RE = /(?:show|list|what).*overdue\s+tasks/i;
+const PROJECT_PROGRESS_RE =
+  /summarize\s+(?:today'?s\s+)?project\s+progress|project\s+progress\s+summary|how\s+is\s+(?:the\s+)?project\s+(.+?)\s+doing[.!?]*$/i;
 
 async function findOrCreateClient(name, userId) {
   const existing = await query('SELECT * FROM clients WHERE name ILIKE $1 LIMIT 1', [name]);
@@ -145,6 +150,89 @@ async function dealToProposalAction(dealTitle, userId) {
   };
 }
 
+async function createProjectAction(projectType, clientName, userId) {
+  const client = await findOrCreateClient(clientName, userId);
+  const label = projectType.trim().replace(/\b\w/g, (c) => c.toUpperCase());
+  const name = `${label} — ${client.name}`;
+
+  const { rows } = await query(
+    `INSERT INTO projects (client_id, name, status) VALUES ($1, $2, 'planning') RETURNING *`,
+    [client.id, name]
+  );
+  const project = rows[0];
+
+  return {
+    content: `Done. Created project "${project.name}" for ${client.name} (status: planning). Open Projects to add tasks, a budget, and a timeline.`,
+    meta: { projectId: project.id, clientId: client.id },
+  };
+}
+
+async function createTaskInProjectAction(title, projectName, userId) {
+  const { rows: projectRows } = await query(
+    'SELECT * FROM projects WHERE name ILIKE $1 ORDER BY created_at DESC LIMIT 1',
+    [`%${projectName}%`]
+  );
+  const project = projectRows[0];
+  if (!project) {
+    return { content: `I couldn't find a project matching "${projectName}". Check Projects for the exact name.` };
+  }
+
+  const { rows } = await query(
+    `INSERT INTO tasks (project_id, title, status, priority) VALUES ($1, $2, 'todo', 'medium') RETURNING *`,
+    [project.id, title]
+  );
+
+  return {
+    content: `Done. Added task "${title}" to ${project.name}.`,
+    meta: { taskId: rows[0].id, projectId: project.id },
+  };
+}
+
+async function listOverdueTasks() {
+  const { rows } = await query(
+    `SELECT t.title, t.due_date, p.name AS project_name
+     FROM tasks t JOIN projects p ON p.id = t.project_id
+     WHERE t.due_date < CURRENT_DATE AND t.status != 'done' AND t.parent_task_id IS NULL
+     ORDER BY t.due_date ASC LIMIT 15`
+  );
+  if (rows.length === 0) return { content: 'No overdue tasks — nice work.' };
+
+  const lines = rows
+    .map((r) => `- ${r.title} (${r.project_name}) — was due ${new Date(r.due_date).toLocaleDateString('en-IN')}`)
+    .join('\n');
+  return { content: `${rows.length} overdue task(s):\n${lines}` };
+}
+
+async function summarizeProjectProgress(projectName) {
+  const projectFilter = projectName ? 'AND p.name ILIKE $1' : '';
+  const params = projectName ? [`%${projectName}%`] : [];
+
+  const { rows } = await query(
+    `SELECT p.id, p.name, p.status,
+       COUNT(t.id)::int AS task_count,
+       COUNT(t.id) FILTER (WHERE t.status = 'done')::int AS done_count
+     FROM projects p
+     LEFT JOIN tasks t ON t.project_id = p.id AND t.parent_task_id IS NULL
+     WHERE p.status IN ('planning', 'active', 'on_hold') ${projectFilter}
+     GROUP BY p.id
+     ORDER BY p.created_at DESC LIMIT 10`,
+    params
+  );
+  if (rows.length === 0) {
+    return {
+      content: projectName ? `I couldn't find an active project matching "${projectName}".` : 'No active projects right now.',
+    };
+  }
+
+  const lines = rows
+    .map((r) => {
+      const pct = r.task_count > 0 ? Math.round((r.done_count / r.task_count) * 100) : 0;
+      return `- ${r.name}: ${r.done_count}/${r.task_count} tasks done (${pct}%), status: ${r.status}`;
+    })
+    .join('\n');
+  return { content: `Project progress:\n${lines}` };
+}
+
 async function listPendingQuotations() {
   const { rows } = await query(
     `SELECT p.title, c.name AS client_name, p.total_amount
@@ -185,6 +273,21 @@ async function generateSocialContent(platform, topic, userId) {
 }
 
 export async function tryHandleAction(message, userId) {
+  const createTaskMatch = CREATE_TASK_RE.exec(message);
+  if (createTaskMatch) {
+    return createTaskInProjectAction(createTaskMatch[1].trim(), createTaskMatch[2].trim(), userId);
+  }
+  const createProjectMatch = CREATE_PROJECT_RE.exec(message);
+  if (createProjectMatch) {
+    return createProjectAction(createProjectMatch[1].trim(), createProjectMatch[2].trim(), userId);
+  }
+  if (OVERDUE_TASKS_RE.test(message)) {
+    return listOverdueTasks();
+  }
+  const progressMatch = PROJECT_PROGRESS_RE.exec(message);
+  if (progressMatch) {
+    return summarizeProjectProgress(progressMatch[1]?.trim());
+  }
   const dealToProposalMatch = DEAL_TO_PROPOSAL_RE.exec(message);
   if (dealToProposalMatch) {
     return dealToProposalAction(dealToProposalMatch[1].trim(), userId);

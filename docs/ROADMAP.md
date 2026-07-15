@@ -20,7 +20,8 @@ unmaintainable monolith.
 | **Phase 12** | Payroll (payroll runs, payslip PDFs, Finance integration) | ✅ Built |
 | **Phase 13** | Support Tickets (new sidebar module) | ✅ Built |
 | **Phase 14** | Rich task model: subtasks, checklists, priority, comments, attachments, dependencies, Task Detail Drawer | ✅ Built |
-| **Phase 15** | Task List (sortable/filterable) and Calendar views | ✅ Built (this commit) |
+| **Phase 15** | Task List (sortable/filterable) and Calendar views | ✅ Built |
+| **Phase 16** | AI Assistant project/task actions (create project/task, overdue tasks, progress summary) | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -493,6 +494,30 @@ mistake in a future letter body can't crash the request again.
     setting a task's due date through the Task Detail Drawer and
     confirming it rendered on the correct calendar day, not just that the
     grid renders.
+
+## What "Phase 16 built" means concretely
+
+- **AI action router extended for Projects**, directly answering the
+  example commands from the Work OS spec ("Create a website development
+  project for ABC Ltd.", "Show overdue tasks for this week.", "Summarize
+  today's project progress."). Four new intents in
+  `server/src/ai-engine/actions.js`, same pre-LLM regex-router pattern as
+  every prior AI action, working over both typed chat and voice:
+  **"Create a [type] project for X"** (finds-or-creates the client, titles
+  the project e.g. "Website Development — X"); **"Create a task X in
+  project Y"** (fuzzy-matches the project by name); **"Show overdue
+  tasks"** (due date in the past, not done, across all projects, with
+  project name attached to each line); **"Summarize today's project
+  progress"** / **"How is project X doing?"** (task completion count and
+  percentage per active project).
+- **Verified**: created a project and a task via chat, confirmed via a
+  progress-summary query that both existed with the right numbers;
+  backdated a task's due date directly in the database and confirmed the
+  overdue-tasks query actually caught it (not just the empty-state
+  message); re-ran the three Phase 9/10/11 intents (pipeline summary,
+  pending invoices, CEO mode) to confirm no regression from the new
+  additions sharing the same router; confirmed live in the AI Assistant
+  chat UI, not just via curl.
 
 ## Explicitly not built yet
 
