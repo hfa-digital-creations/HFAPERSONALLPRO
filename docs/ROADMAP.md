@@ -27,7 +27,8 @@ unmaintainable monolith.
 | **Phase 19** | Time Tracking (timer, manual entries, per-task log, project timesheet) | ✅ Built |
 | **Phase 20** | Sprints/Epics (backlog, sprint board, story points) | ✅ Built |
 | **Phase 21** | Timeline/Gantt-lite view with real dependency-conflict detection | ✅ Built |
-| **Phase 22** | Timesheet CSV/PDF export | ✅ Built (this commit) |
+| **Phase 22** | Timesheet CSV/PDF export | ✅ Built |
+| **Phase 23** | Billable time → invoice conversion | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -699,12 +700,45 @@ mistake in a future letter body can't crash the request again.
   Verified by actually triggering the browser's download event (not just
   checking the API response) and reading back both downloaded files.
 
+## What "Phase 23 built" means concretely
+
+- **Billable time → invoice conversion** (migration 021:
+  `projects.hourly_rate`, `time_entries.invoice_id`): the "how does tracked
+  time become money" question deferred in Phase 19. No per-user rate
+  concept exists (that's an HR-linked feature of its own) — instead each
+  project can carry a simple hourly rate, matching how a lot of small
+  agencies actually price project work. `POST
+  /projects/:projectId/timesheet/convert-to-invoice` groups every
+  uninvoiced billable, completed time entry by task, turns each task into
+  an invoice line item (hours × rate), and reuses Phase 9's
+  `createInvoiceRecord()` — same numbering, PDF generation, and payment
+  record as every other invoice in the app, not a parallel code path.
+  Converted entries are marked with the resulting `invoice_id` so the same
+  tracked minutes can never be billed twice (verified: a second conversion
+  attempt with nothing left to bill correctly 400s). New "Convert Billable
+  Time to Invoice" card on the Timesheet tab, hidden once nothing is left
+  to invoice.
+- **Two real bugs caught before shipping**: `createProject` validated an
+  `hourlyRate` field but silently dropped it from the `INSERT` — caught
+  immediately when a freshly created test project's rate came back `null`
+  in the very first verification call. And the conversion endpoint
+  originally re-ran the same "uninvoiced billable" query to mark entries
+  as billed *after* creating the invoice — a new time entry logged in that
+  window would've been silently marked invoiced without ever being on the
+  invoice. Fixed by capturing the exact entry IDs before invoice creation
+  and updating only those.
+- Verified end-to-end with real math (2h + 1h billable at ₹1500/hr = a
+  real ₹4500 invoice, a concurrent 30-minute non-billable entry correctly
+  excluded) via direct API calls, then once more through the actual
+  browser UI with a fresh project/client/task, confirming the invoice
+  landed correctly in the database afterward.
+
 ## Explicitly not built yet
 
-Payroll (12), Support Tickets (13), and the Work OS module (14–22:
+Payroll (12), Support Tickets (13), and the Work OS module (14–23:
 rich tasks, List/Calendar views, AI project actions, automation rules,
-Docs/Wiki, Time Tracking, Sprints/Epics, Timeline, timesheet export)
-are done. Still not built, and why:
+Docs/Wiki, Time Tracking, Sprints/Epics, Timeline, timesheet export,
+billable time → invoice) are done. Still not built, and why:
 
 **Achievable in this stack, just not scheduled yet:**
 - **Whiteboard / Mind Map**: infinite-canvas drawing — a real, substantial
@@ -714,10 +748,6 @@ are done. Still not built, and why:
   distinct from the task comment threads already built (Phase 14) — would
   reuse the Socket.IO connection that's wired but not yet emitting real
   events.
-- **Billable time → invoice line items**: real Finance integration, but
-  deciding how/when tracked hours become billing is a business-process
-  question, not just data plumbing — deferred deliberately (Phase 19
-  note), not an oversight.
 - **Burndown chart**: deferred deliberately (Phase 20 note) — an honest
   one needs a per-day task-completion log this app doesn't have yet;
   faking it from `updated_at` would silently misrepresent history.

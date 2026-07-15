@@ -17,6 +17,7 @@ const projectSchema = z.object({
   budget: z.number().optional(),
   startDate: z.string().optional().nullable(),
   dueDate: z.string().optional().nullable(),
+  hourlyRate: z.number().positive().optional().nullable(),
 });
 
 export const listProjects = asyncHandler(async (req, res) => {
@@ -45,10 +46,19 @@ export const getProject = asyncHandler(async (req, res) => {
 export const createProject = asyncHandler(async (req, res) => {
   const body = projectSchema.parse(req.body);
   const { rows } = await query(
-    `INSERT INTO projects (client_id, name, description, status, budget, start_date, due_date)
-     VALUES ($1, $2, $3, COALESCE($4, 'planning'), $5, $6, $7)
+    `INSERT INTO projects (client_id, name, description, status, budget, start_date, due_date, hourly_rate)
+     VALUES ($1, $2, $3, COALESCE($4, 'planning'), $5, $6, $7, $8)
      RETURNING *`,
-    [body.clientId || null, body.name, body.description || null, body.status || null, body.budget || null, body.startDate || null, body.dueDate || null]
+    [
+      body.clientId || null,
+      body.name,
+      body.description || null,
+      body.status || null,
+      body.budget || null,
+      body.startDate || null,
+      body.dueDate || null,
+      body.hourlyRate || null,
+    ]
   );
   res.status(201).json({ project: rows[0] });
 });
@@ -63,6 +73,7 @@ export const updateProject = asyncHandler(async (req, res) => {
     budget: 'budget',
     startDate: 'start_date',
     dueDate: 'due_date',
+    hourlyRate: 'hourly_rate',
   };
   const fields = Object.keys(body);
   if (fields.length === 0) throw new ApiError(400, 'No fields to update');

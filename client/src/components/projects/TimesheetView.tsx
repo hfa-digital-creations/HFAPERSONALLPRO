@@ -1,9 +1,11 @@
-import { useQuery } from '@tanstack/react-query';
-import { Clock, Download, FileText } from 'lucide-react';
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Clock, Download, FileText, Receipt } from 'lucide-react';
 import { api } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
+import { Input } from '@/components/ui/Input';
 
 interface TimesheetRow {
   user_id: string;
@@ -11,6 +13,13 @@ interface TimesheetRow {
   total_minutes: number;
   billable_minutes: number;
   entry_count: number;
+}
+
+interface BillableSummary {
+  hasClient: boolean;
+  hourlyRate: string | null;
+  tasks: { task_id: string; task_title: string; minutes: number }[];
+  totalMinutes: number;
 }
 
 function formatMinutes(minutes: number) {
@@ -24,14 +33,39 @@ interface TimesheetViewProps {
 }
 
 export function TimesheetView({ projectId }: TimesheetViewProps) {
+  const queryClient = useQueryClient();
+  const [hourlyRate, setHourlyRate] = useState('');
+  const [dueDate, setDueDate] = useState('');
+
   const { data, isLoading } = useQuery<{ timesheet: TimesheetRow[] }>({
     queryKey: ['timesheet', projectId],
     queryFn: async () => (await api.get(`/projects/${projectId}/timesheet`)).data,
   });
 
+  const { data: billable } = useQuery<BillableSummary>({
+    queryKey: ['billable', projectId],
+    queryFn: async () => (await api.get(`/projects/${projectId}/timesheet/billable`)).data,
+  });
+
+  const convertToInvoice = useMutation({
+    mutationFn: async () =>
+      (
+        await api.post(`/projects/${projectId}/timesheet/convert-to-invoice`, {
+          hourlyRate: Number(hourlyRate || billable?.hourlyRate),
+          dueDate: dueDate || undefined,
+        })
+      ).data,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['billable', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['timesheet', projectId] });
+      setDueDate('');
+    },
+  });
+
   const rows = data?.timesheet ?? [];
   const totalMinutes = rows.reduce((sum, r) => sum + r.total_minutes, 0);
   const billableMinutes = rows.reduce((sum, r) => sum + r.billable_minutes, 0);
+  const effectiveRate = hourlyRate || billable?.hourlyRate || '';
 
   return (
     <div className="space-y-4">
@@ -109,6 +143,66 @@ export function TimesheetView({ projectId }: TimesheetViewProps) {
           </tbody>
         </table>
       </Card>
+
+      {billable && billable.totalMinutes > 0 && (
+        <Card>
+          <p className="mb-2 flex items-center gap-1 text-sm font-medium text-slate-200">
+            <Receipt size={14} /> Convert Billable Time to Invoice
+          </p>
+          {!billable.hasClient ? (
+            <p className="text-xs text-amber-400">
+              This project has no client linked — link one in the project details before invoicing tracked time.
+            </p>
+          ) : (
+            <>
+              <div className="mb-3 space-y-1">
+                {billable.tasks.map((t) => (
+                  <p key={t.task_id} className="text-xs text-slate-400">
+                    {t.task_title} — {formatMinutes(t.minutes)}
+                  </p>
+                ))}
+                <p className="text-xs font-medium text-slate-300">
+                  Total uninvoiced billable: {formatMinutes(billable.totalMinutes)}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-end gap-2">
+                <div>
+                  <label className="mb-1 block text-xs text-slate-500">Hourly Rate (₹)</label>
+                  <Input
+                    type="number"
+                    placeholder="e.g. 1500"
+                    value={effectiveRate}
+                    onChange={(e) => setHourlyRate(e.target.value)}
+                    className="w-32"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-slate-500">Due Date (optional)</label>
+                  <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+                </div>
+                <Button
+                  onClick={() => convertToInvoice.mutate()}
+                  disabled={!effectiveRate || Number(effectiveRate) <= 0 || convertToInvoice.isPending}
+                >
+                  {convertToInvoice.isPending ? 'Converting…' : 'Convert to Invoice'}
+                </Button>
+              </div>
+              {convertToInvoice.isError && (
+                <p className="mt-2 text-xs text-red-400">
+                  {(convertToInvoice.error as any)?.response?.data?.error || 'Failed to convert.'}
+                </p>
+              )}
+              {convertToInvoice.isSuccess && (
+                <p className="mt-2 text-xs text-emerald-400">
+                  Invoice {convertToInvoice.data.invoice.invoice_number} created for ₹
+                  {Number(convertToInvoice.data.invoice.total_amount).toLocaleString('en-IN')}. Open Documents to
+                  review it.
+                </p>
+              )}
+            </>
+          )}
+        </Card>
+      )}
     </div>
   );
 }

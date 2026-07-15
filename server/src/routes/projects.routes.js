@@ -43,6 +43,8 @@ import {
   getProjectTimesheet,
   exportTimesheetCsv,
   exportTimesheetPdf,
+  getBillableSummary,
+  convertBillableTimeToInvoice,
 } from '../controllers/timeTracking.controller.js';
 import {
   listEpics,
@@ -105,6 +107,8 @@ projectsRouter.delete('/time/:entryId', deleteTimeEntry);
 projectsRouter.get('/:projectId/timesheet', getProjectTimesheet);
 projectsRouter.get('/:projectId/timesheet/export.csv', exportTimesheetCsv);
 projectsRouter.get('/:projectId/timesheet/export.pdf', exportTimesheetPdf);
+projectsRouter.get('/:projectId/timesheet/billable', getBillableSummary);
+projectsRouter.post('/:projectId/timesheet/convert-to-invoice', convertBillableTimeToInvoice);
 
 projectsRouter.get('/:projectId/epics', listEpics);
 projectsRouter.post('/:projectId/epics', createEpic);

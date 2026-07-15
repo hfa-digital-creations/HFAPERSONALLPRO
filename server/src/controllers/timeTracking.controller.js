@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { query } from '../config/db.js';
 import { generateTimesheetPdfBuffer } from '../services/documents.service.js';
+import { createInvoiceRecord } from './invoices.controller.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 
@@ -142,6 +143,86 @@ export const exportTimesheetCsv = asyncHandler(async (req, res) => {
   res.setHeader('Content-Type', 'text/csv');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.send(lines.join('\n'));
+});
+
+export const getBillableSummary = asyncHandler(async (req, res) => {
+  const { rows: project } = await query('SELECT client_id, hourly_rate FROM projects WHERE id = $1', [
+    req.params.projectId,
+  ]);
+  if (!project[0]) throw new ApiError(404, 'Project not found');
+
+  const { rows } = await query(
+    `SELECT t.id AS task_id, t.title AS task_title, SUM(te.duration_minutes)::int AS minutes
+     FROM time_entries te
+     JOIN tasks t ON t.id = te.task_id
+     WHERE te.project_id = $1 AND te.is_billable = true AND te.ended_at IS NOT NULL AND te.invoice_id IS NULL
+     GROUP BY t.id, t.title
+     ORDER BY t.title ASC`,
+    [req.params.projectId]
+  );
+
+  res.json({
+    hasClient: !!project[0].client_id,
+    hourlyRate: project[0].hourly_rate,
+    tasks: rows,
+    totalMinutes: rows.reduce((sum, r) => sum + r.minutes, 0),
+  });
+});
+
+const convertSchema = z.object({
+  hourlyRate: z.number().positive(),
+  dueDate: z.string().optional().nullable(),
+});
+
+export const convertBillableTimeToInvoice = asyncHandler(async (req, res) => {
+  const body = convertSchema.parse(req.body);
+
+  const { rows: projectRows } = await query('SELECT * FROM projects WHERE id = $1', [req.params.projectId]);
+  const project = projectRows[0];
+  if (!project) throw new ApiError(404, 'Project not found');
+  if (!project.client_id) throw new ApiError(400, 'This project has no client linked — link one before invoicing.');
+
+  // Capture the exact entry IDs being billed now, rather than re-running
+  // the same WHERE clause after invoice creation — a new billable entry
+  // logged in between would otherwise get silently marked invoiced
+  // without ever being included in the invoice total.
+  const { rows: entryRows } = await query(
+    `SELECT te.id, t.id AS task_id, t.title AS task_title, te.duration_minutes
+     FROM time_entries te
+     JOIN tasks t ON t.id = te.task_id
+     WHERE te.project_id = $1 AND te.is_billable = true AND te.ended_at IS NOT NULL AND te.invoice_id IS NULL`,
+    [req.params.projectId]
+  );
+  if (entryRows.length === 0) throw new ApiError(400, 'No uninvoiced billable time to convert.');
+
+  const byTask = new Map();
+  for (const e of entryRows) {
+    byTask.set(e.task_id, {
+      title: e.task_title,
+      minutes: (byTask.get(e.task_id)?.minutes || 0) + e.duration_minutes,
+    });
+  }
+  const items = [...byTask.values()].map((t) => ({
+    description: t.title,
+    quantity: Math.round((t.minutes / 60) * 100) / 100,
+    unitPrice: body.hourlyRate,
+  }));
+
+  const invoice = await createInvoiceRecord({
+    clientId: project.client_id,
+    projectId: project.id,
+    items,
+    taxRate: 0,
+    dueDate: body.dueDate || null,
+    createdBy: req.user.id,
+  });
+
+  await query('UPDATE time_entries SET invoice_id = $2 WHERE id = ANY($1)', [
+    entryRows.map((e) => e.id),
+    invoice.id,
+  ]);
+
+  res.status(201).json({ invoice });
 });
 
 export const exportTimesheetPdf = asyncHandler(async (req, res) => {
