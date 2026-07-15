@@ -57,6 +57,7 @@ import {
   deleteSprint,
   getSprintBoard,
   getBacklog,
+  getSprintBurndown,
 } from '../controllers/sprints.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 
@@ -120,4 +121,5 @@ projectsRouter.post('/:projectId/sprints', createSprint);
 projectsRouter.patch('/sprints/:sprintId', updateSprintStatus);
 projectsRouter.delete('/sprints/:sprintId', deleteSprint);
 projectsRouter.get('/sprints/:sprintId/board', getSprintBoard);
+projectsRouter.get('/sprints/:sprintId/burndown', getSprintBurndown);
 projectsRouter.get('/:projectId/backlog', getBacklog);

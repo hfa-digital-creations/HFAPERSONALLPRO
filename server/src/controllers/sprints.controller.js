@@ -121,3 +121,61 @@ export const getBacklog = asyncHandler(async (req, res) => {
   );
   res.json({ tasks: rows });
 });
+
+/**
+ * A genuinely computed burndown, using task_status_history (migration 022)
+ * rather than tasks.updated_at — the honest version of what Phase 20
+ * deliberately deferred. For a task with multiple done/not-done cycles,
+ * "done" is taken as the *earliest* time it first reached done; a task
+ * reopened after that still counts as done from that first date for this
+ * chart. That's a real simplification, not a fabrication — flagged here
+ * for whoever revisits this.
+ */
+export const getSprintBurndown = asyncHandler(async (req, res) => {
+  const { rows: sprintRows } = await query('SELECT * FROM sprints WHERE id = $1', [req.params.sprintId]);
+  const sprint = sprintRows[0];
+  if (!sprint) throw new ApiError(404, 'Sprint not found');
+
+  const { rows: tasks } = await query(
+    `SELECT t.id, COALESCE(t.story_points, 0) AS points,
+       (SELECT MIN(h.changed_at) FROM task_status_history h WHERE h.task_id = t.id AND h.to_status = 'done') AS done_at
+     FROM tasks t
+     WHERE t.sprint_id = $1 AND t.parent_task_id IS NULL`,
+    [req.params.sprintId]
+  );
+
+  const totalPoints = tasks.reduce((sum, t) => sum + Number(t.points), 0);
+  const start = new Date(sprint.start_date);
+  const end = new Date(sprint.end_date);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const chartEnd = end < today ? end : today < start ? start : today;
+  const totalDays = Math.max(1, Math.round((end.getTime() - start.getTime()) / 86400000));
+
+  // node-postgres parses DATE columns as local-midnight Date objects, so
+  // formatting must use local getters too — toISOString() converts to UTC
+  // first, which silently shifts every date back a day in any timezone
+  // ahead of UTC (caught here before shipping: a sprint starting "July 10"
+  // was rendering its first burndown point as "July 9").
+  const formatLocalDate = (d) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+  const series = [];
+  for (let d = new Date(start); d <= chartEnd; d.setDate(d.getDate() + 1)) {
+    const dayEnd = new Date(d);
+    dayEnd.setHours(23, 59, 59, 999);
+    const doneByThen = tasks.reduce(
+      (sum, t) => (t.done_at && new Date(t.done_at) <= dayEnd ? sum + Number(t.points) : sum),
+      0
+    );
+    const dayIndex = Math.round((d.getTime() - start.getTime()) / 86400000);
+    const idealRemaining = Math.max(0, Math.round((totalPoints * (1 - dayIndex / totalDays)) * 100) / 100);
+    series.push({
+      date: formatLocalDate(d),
+      idealRemaining,
+      actualRemaining: totalPoints - doneByThen,
+    });
+  }
+
+  res.json({ totalPoints, series });
+});

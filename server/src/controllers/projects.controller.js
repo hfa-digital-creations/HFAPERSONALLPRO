@@ -148,6 +148,11 @@ export const createTask = asyncHandler(async (req, res) => {
   );
   const task = rows[0];
 
+  query('INSERT INTO task_status_history (task_id, from_status, to_status) VALUES ($1, NULL, $2)', [
+    task.id,
+    task.status,
+  ]).catch((err) => console.error('[status-history] failed to log initial status:', err.message));
+
   runTaskCreatedAutomations(task).catch((err) => console.error('[automation] task_created failed:', err.message));
 
   res.status(201).json({ task });
@@ -185,7 +190,12 @@ export const updateTask = asyncHandler(async (req, res) => {
   );
   const task = rows[0];
 
-  if ('status' in body) {
+  if ('status' in body && task.status !== before.status) {
+    query('INSERT INTO task_status_history (task_id, from_status, to_status) VALUES ($1, $2, $3)', [
+      task.id,
+      before.status,
+      task.status,
+    ]).catch((err) => console.error('[status-history] failed to log transition:', err.message));
     runStatusChangedAutomations(task, before.status).catch((err) => console.error('[automation] status_changed failed:', err.message));
   }
   if ('priority' in body) {

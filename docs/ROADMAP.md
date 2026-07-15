@@ -28,7 +28,8 @@ unmaintainable monolith.
 | **Phase 20** | Sprints/Epics (backlog, sprint board, story points) | ✅ Built |
 | **Phase 21** | Timeline/Gantt-lite view with real dependency-conflict detection | ✅ Built |
 | **Phase 22** | Timesheet CSV/PDF export | ✅ Built |
-| **Phase 23** | Billable time → invoice conversion | ✅ Built (this commit) |
+| **Phase 23** | Billable time → invoice conversion | ✅ Built |
+| **Phase 24** | Real burndown chart (task status history log) | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -733,12 +734,43 @@ mistake in a future letter body can't crash the request again.
   browser UI with a fresh project/client/task, confirming the invoice
   landed correctly in the database afterward.
 
+## What "Phase 24 built" means concretely
+
+- **A real burndown chart** — going back and building the piece Phase 20
+  deliberately deferred, now that the missing data exists.
+  Migration 022 adds `task_status_history`, logging every status
+  transition (including a task's very first status at creation) with a
+  timestamp. `updateTask` writes a row whenever `status` actually changes
+  (not on every edit, unlike `updated_at`). `GET
+  /projects/sprints/:sprintId/burndown` computes, for each day of a
+  sprint, the ideal linear-decline line and the *actual* remaining points
+  — derived from each task's earliest `to_status = 'done'` timestamp, not
+  guessed. New chart on the Sprints tab (Recharts `LineChart`, already a
+  dependency — no new package), shown for the selected sprint whenever it
+  has story-pointed tasks.
+- **A real timezone bug caught in the first verification run, before
+  shipping**: `node-postgres` parses `DATE` columns as local-midnight
+  `Date` objects, but the endpoint formatted dates with `.toISOString()`
+  (UTC) — in any timezone ahead of UTC, every date silently shifted back
+  a day (a sprint starting "July 10" rendered its first data point as
+  "July 9"). Fixed by formatting with local date getters instead, and
+  re-verified: a 10-day sprint with 5 points, 3 of them marked done
+  "today," produced a flat actual line at 5 for the days before today and
+  a correct drop to 2 exactly on today's date, confirmed both via the raw
+  API response and a live browser screenshot.
+- **Known, documented simplification** (not a bug): a task's "done" date
+  is its *earliest* transition to done. A task marked done, reopened, and
+  completed again still counts as done from the first date for this
+  chart. Flagged in a code comment for whoever revisits reopened-task
+  handling.
+
 ## Explicitly not built yet
 
-Payroll (12), Support Tickets (13), and the Work OS module (14–23:
+Payroll (12), Support Tickets (13), and the Work OS module (14–24:
 rich tasks, List/Calendar views, AI project actions, automation rules,
 Docs/Wiki, Time Tracking, Sprints/Epics, Timeline, timesheet export,
-billable time → invoice) are done. Still not built, and why:
+billable time → invoice, real burndown) are done. Still not built,
+and why:
 
 **Achievable in this stack, just not scheduled yet:**
 - **Whiteboard / Mind Map**: infinite-canvas drawing — a real, substantial
@@ -748,9 +780,6 @@ billable time → invoice) are done. Still not built, and why:
   distinct from the task comment threads already built (Phase 14) — would
   reuse the Socket.IO connection that's wired but not yet emitting real
   events.
-- **Burndown chart**: deferred deliberately (Phase 20 note) — an honest
-  one needs a per-day task-completion log this app doesn't have yet;
-  faking it from `updated_at` would silently misrepresent history.
 
 **Structurally blocked — need something this environment doesn't have:**
 - **Resume screening / interview scheduling, Legal/Recruitment "agents"**:

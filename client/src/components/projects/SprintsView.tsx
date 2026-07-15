@@ -1,10 +1,17 @@
 import { type FormEvent, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Play, CheckCircle2, Trash2, Layers } from 'lucide-react';
+import { Plus, Play, CheckCircle2, Trash2, Layers, TrendingDown } from 'lucide-react';
+import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend } from 'recharts';
 import { api } from '@/lib/api';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+
+interface BurndownPoint {
+  date: string;
+  idealRemaining: number;
+  actualRemaining: number;
+}
 
 interface Epic {
   id: string;
@@ -85,6 +92,12 @@ export function SprintsView({ projectId }: SprintsViewProps) {
   const { data: backlogData } = useQuery<{ tasks: BacklogTask[] }>({
     queryKey: ['backlog', projectId],
     queryFn: async () => (await api.get(`/projects/${projectId}/backlog`)).data,
+  });
+
+  const { data: burndownData } = useQuery<{ totalPoints: number; series: BurndownPoint[] }>({
+    queryKey: ['sprint-burndown', activeSprintId],
+    queryFn: async () => (await api.get(`/projects/sprints/${activeSprintId}/burndown`)).data,
+    enabled: !!activeSprintId,
   });
 
   const createEpic = useMutation({
@@ -252,6 +265,46 @@ export function SprintsView({ projectId }: SprintsViewProps) {
                 />
               </div>
             </div>
+
+            {burndownData && burndownData.totalPoints > 0 && (
+              <div className="mb-4">
+                <p className="mb-2 flex items-center gap-1 text-xs font-semibold uppercase text-slate-500">
+                  <TrendingDown size={12} /> Burndown
+                </p>
+                <ResponsiveContainer width="100%" height={180}>
+                  <LineChart data={burndownData.series}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--color-chart-grid)" />
+                    <XAxis dataKey="date" stroke="#64748b" fontSize={10} />
+                    <YAxis stroke="#64748b" fontSize={10} allowDecimals={false} />
+                    <Tooltip
+                      contentStyle={{
+                        background: 'var(--color-chart-tooltip-bg)',
+                        border: '1px solid var(--color-chart-tooltip-border)',
+                        borderRadius: 8,
+                      }}
+                    />
+                    <Legend wrapperStyle={{ fontSize: 11 }} />
+                    <Line
+                      type="monotone"
+                      dataKey="idealRemaining"
+                      name="Ideal"
+                      stroke="#64748b"
+                      strokeDasharray="4 4"
+                      strokeWidth={1.5}
+                      dot={false}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="actualRemaining"
+                      name="Actual"
+                      stroke="#f97316"
+                      strokeWidth={2}
+                      dot={{ r: 2 }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
               {(['todo', 'in_progress', 'review', 'done'] as const).map((status) => {
