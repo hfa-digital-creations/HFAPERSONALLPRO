@@ -14,7 +14,8 @@ unmaintainable monolith.
 | **Phase 6** | Bug fixes from code review, MinIO file storage wiring | ✅ Built |
 | **Phase 7** | Full CRM (activity timeline, pipeline), AI chat persistence fix, wake-word voice | ✅ Built |
 | **Phase 8** | Currency/wake-word/UX fixes, Projects creation+task kanban, Deals/Sales Pipeline | ✅ Built |
-| **Phase 9** | Quotation → Invoice conversion | ✅ Built (this commit) |
+| **Phase 9** | Quotation → Invoice conversion | ✅ Built |
+| **Phase 10** | Deal → Proposal generation | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -313,6 +314,39 @@ mistake in a future letter body can't crash the request again.
   convert, confirmed the new invoice appeared in the Invoices tab with the
   correct total/tax/due-date and a working PDF, and confirmed the source
   proposal's status flipped to "accepted" — not just a curl check of the API.
+
+## What "Phase 10 built" means concretely
+
+- **Deal → Proposal generation**, closing the loop that Phase 9 started:
+  a sales opportunity (`deals`, Phase 8) can now generate a real quotation
+  (`proposals`, Phase 2) directly, which can then become a real invoice
+  (`invoices`, Phase 9) — Deal → Proposal → Invoice is now one continuous,
+  no-retyping workflow. Migration 013 adds `proposals.deal_id`. Mirroring
+  the `createInvoiceRecord()` refactor from Phase 9, the direct
+  "create proposal" logic in `proposals.controller.js` was extracted into a
+  reusable `createProposalRecord()`, now shared by the existing endpoint and
+  the new `POST /deals/:id/create-proposal` (in `deals.controller.js`,
+  since it's a deal-resource action, same pattern as
+  `convertProposalToInvoice` living under `/proposals`). The generated
+  proposal uses the deal's client, a single line item from the deal's title
+  and value, and an 18% tax rate (the same default the manual "New
+  Proposal" form uses).
+- **Stage auto-advance, without rewinding**: converting a deal to a
+  proposal moves it into the "Proposal Sent" pipeline stage automatically —
+  but only if that stage is *further along* than the deal's current stage.
+  A deal already in Negotiation that gets a revised proposal regenerated
+  stays in Negotiation; only a deal still in Qualification gets pulled
+  forward. Verified both cases directly against the database (a
+  Qualification-stage deal moved to Proposal Sent; a deal already at
+  Proposal Sent stayed there after a second proposal was generated) before
+  building the UI on top of it.
+- **New "Create Proposal" action** on each deal card in `DealsBoard.tsx`,
+  hidden once a deal reaches Closed Won/Closed Lost (nothing to quote at
+  that point). Verified end-to-end in the browser: created a real deal,
+  clicked Create Proposal, confirmed the card moved columns to "Proposal
+  Sent" with pipeline totals recalculated, and confirmed the generated
+  proposal appeared correctly in the Documents page (correct total/tax,
+  real PDF/DOCX, `deal_id` linked) — not just a passing API call.
 
 ## Explicitly not built yet
 

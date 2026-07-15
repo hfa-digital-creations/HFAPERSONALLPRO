@@ -6,6 +6,7 @@ import {
   createDeal,
   updateDeal,
   deleteDeal,
+  createProposalFromDeal,
 } from '../controllers/deals.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 
@@ -18,3 +19,4 @@ dealsRouter.get('/', listDeals);
 dealsRouter.post('/', createDeal);
 dealsRouter.patch('/:id', updateDeal);
 dealsRouter.delete('/:id', deleteDeal);
+dealsRouter.post('/:id/create-proposal', createProposalFromDeal);

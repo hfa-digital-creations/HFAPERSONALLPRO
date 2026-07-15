@@ -1,6 +1,6 @@
 import { type FormEvent, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, TrendingUp, Target, Trophy, Percent } from 'lucide-react';
+import { Plus, TrendingUp, Target, Trophy, Percent, FileText } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -106,6 +106,15 @@ export function DealsBoard() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['deals'] });
       queryClient.invalidateQueries({ queryKey: ['deals-summary'] });
+    },
+  });
+
+  const createProposal = useMutation({
+    mutationFn: async (dealId: string) => (await api.post(`/deals/${dealId}/create-proposal`)).data,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['deals'] });
+      queryClient.invalidateQueries({ queryKey: ['deals-summary'] });
+      queryClient.invalidateQueries({ queryKey: ['proposals'] });
     },
   });
 
@@ -246,6 +255,21 @@ export function DealsBoard() {
                         </p>
                       )}
                     </div>
+                    {!stage.is_won && !stage.is_lost && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          createProposal.mutate(d.id);
+                        }}
+                        disabled={createProposal.isPending && createProposal.variables === d.id}
+                        className="mt-2 flex items-center gap-1 text-xs text-accent-hover hover:underline disabled:opacity-50"
+                      >
+                        <FileText size={12} />
+                        {createProposal.isPending && createProposal.variables === d.id
+                          ? 'Generating…'
+                          : 'Create Proposal'}
+                      </button>
+                    )}
                   </Card>
                 ))}
                 {items.length === 0 && !isLoading && (

@@ -32,31 +32,36 @@ export const listProposals = asyncHandler(async (req, res) => {
   res.json({ proposals: rows });
 });
 
-export const createProposal = asyncHandler(async (req, res) => {
-  const body = proposalSchema.parse(req.body);
-  const { subtotal, taxAmount, total } = computeTotals(body.items, body.taxRate);
+/**
+ * Shared by the direct "create proposal" endpoint and deal-to-proposal
+ * generation — both need the same PDF/DOCX/knowledge-indexing steps, just
+ * sourced from different inputs (a form body vs. an existing deal's fields).
+ */
+export async function createProposalRecord({ clientId, projectId, dealId, title, items, taxRate, notes, createdBy }) {
+  const { subtotal, taxAmount, total } = computeTotals(items, taxRate);
 
   let clientName = null;
-  if (body.clientId) {
-    const { rows } = await query('SELECT name FROM clients WHERE id = $1', [body.clientId]);
+  if (clientId) {
+    const { rows } = await query('SELECT name FROM clients WHERE id = $1', [clientId]);
     clientName = rows[0]?.name ?? null;
   }
 
   const { rows } = await query(
-    `INSERT INTO proposals (client_id, project_id, title, items, subtotal, tax_rate, tax_amount, total_amount, notes, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    `INSERT INTO proposals (client_id, project_id, deal_id, title, items, subtotal, tax_rate, tax_amount, total_amount, notes, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
      RETURNING *`,
     [
-      body.clientId || null,
-      body.projectId || null,
-      body.title,
-      JSON.stringify(body.items),
+      clientId || null,
+      projectId || null,
+      dealId || null,
+      title,
+      JSON.stringify(items),
       subtotal,
-      body.taxRate,
+      taxRate,
       taxAmount,
       total,
-      body.notes || null,
-      req.user.id,
+      notes || null,
+      createdBy,
     ]
   );
   let proposal = rows[0];
@@ -73,15 +78,21 @@ export const createProposal = asyncHandler(async (req, res) => {
     title: `Proposal: ${proposal.title}${clientName ? ` for ${clientName}` : ''}`,
     kind: 'proposal',
     proposalId: proposal.id,
-    clientId: body.clientId,
+    clientId,
     filePath: pdfPath,
     mimeType: 'application/pdf',
-    createdBy: req.user.id,
-    content: `Proposal "${proposal.title}" for ${clientName || 'unspecified client'}. Items: ${body.items
+    createdBy,
+    content: `Proposal "${proposal.title}" for ${clientName || 'unspecified client'}. Items: ${items
       .map((i) => `${i.description} x${i.quantity} @ ${i.unitPrice}`)
-      .join(', ')}. Total: ${total}. ${body.notes || ''}`,
+      .join(', ')}. Total: ${total}. ${notes || ''}`,
   }).catch((err) => console.error('[knowledge] failed to index proposal:', err.message));
 
+  return proposal;
+}
+
+export const createProposal = asyncHandler(async (req, res) => {
+  const body = proposalSchema.parse(req.body);
+  const proposal = await createProposalRecord({ ...body, createdBy: req.user.id });
   res.status(201).json({ proposal });
 });
 

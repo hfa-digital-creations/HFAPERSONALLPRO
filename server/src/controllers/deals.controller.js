@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { query } from '../config/db.js';
+import { createProposalRecord } from './proposals.controller.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 
@@ -117,4 +118,37 @@ export const deleteDeal = asyncHandler(async (req, res) => {
   const { rowCount } = await query('DELETE FROM deals WHERE id = $1', [req.params.id]);
   if (!rowCount) throw new ApiError(404, 'Deal not found');
   res.status(204).send();
+});
+
+export const createProposalFromDeal = asyncHandler(async (req, res) => {
+  const { rows } = await query('SELECT * FROM deals WHERE id = $1', [req.params.id]);
+  const deal = rows[0];
+  if (!deal) throw new ApiError(404, 'Deal not found');
+
+  const proposal = await createProposalRecord({
+    clientId: deal.client_id,
+    dealId: deal.id,
+    title: deal.title,
+    items: [{ description: deal.title, quantity: 1, unitPrice: Number(deal.value) }],
+    taxRate: 18,
+    notes: deal.notes,
+    createdBy: req.user.id,
+  });
+
+  // Move the deal into "Proposal Sent" if that stage exists further along
+  // the pipeline than the deal's current stage — never rewind a deal that's
+  // already past that point (e.g. in Negotiation) just because a revised
+  // proposal was generated.
+  const { rows: stageRows } = await query(
+    `SELECT s.*, current.sort_order AS current_sort_order
+     FROM pipeline_stages s, (SELECT sort_order FROM pipeline_stages WHERE id = $2) AS current
+     WHERE s.pipeline_id = $1 AND s.name ILIKE 'Proposal Sent' AND s.sort_order > current.sort_order`,
+    [deal.pipeline_id, deal.stage_id]
+  );
+  const nextStage = stageRows[0];
+  if (nextStage) {
+    await query('UPDATE deals SET stage_id = $2, updated_at = now() WHERE id = $1', [deal.id, nextStage.id]);
+  }
+
+  res.status(201).json({ proposal });
 });
