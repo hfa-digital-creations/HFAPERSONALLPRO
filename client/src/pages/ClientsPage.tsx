@@ -1,6 +1,7 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Plus, List, KanbanSquare, Search, CalendarClock } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -13,6 +14,8 @@ interface Client {
   email: string | null;
   phone: string | null;
   status: 'lead' | 'active' | 'paused' | 'churned';
+  source: string | null;
+  next_follow_up_date: string | null;
 }
 
 const STATUS_STYLES: Record<Client['status'], string> = {
@@ -22,12 +25,21 @@ const STATUS_STYLES: Record<Client['status'], string> = {
   churned: 'bg-red-500/15 text-red-400',
 };
 
+const PIPELINE_COLUMNS: Client['status'][] = ['lead', 'active', 'paused', 'churned'];
+
+function isOverdueFollowUp(date: string | null) {
+  if (!date) return false;
+  return new Date(date) < new Date(new Date().toDateString());
+}
+
 export function ClientsPage() {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [showForm, setShowForm] = useState(false);
-  const [name, setName] = useState('');
-  const [company, setCompany] = useState('');
-  const [email, setEmail] = useState('');
+  const [view, setView] = useState<'list' | 'pipeline'>('list');
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<Client['status'] | 'all'>('all');
+  const [form, setForm] = useState({ name: '', company: '', email: '', phone: '', source: '' });
 
   const { data, isLoading } = useQuery<{ clients: Client[] }>({
     queryKey: ['clients'],
@@ -35,21 +47,39 @@ export function ClientsPage() {
   });
 
   const createClient = useMutation({
-    mutationFn: async () => (await api.post('/clients', { name, company, email })).data,
+    mutationFn: async () => (await api.post('/clients', form)).data,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['clients'] });
-      setName('');
-      setCompany('');
-      setEmail('');
+      setForm({ name: '', company: '', email: '', phone: '', source: '' });
       setShowForm(false);
     },
   });
 
+  const updateStatus = useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: Client['status'] }) =>
+      (await api.patch(`/clients/${id}`, { status })).data,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['clients'] }),
+  });
+
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!form.name.trim()) return;
     createClient.mutate();
   }
+
+  const filtered = useMemo(() => {
+    const list = data?.clients ?? [];
+    const term = search.trim().toLowerCase();
+    return list.filter((c) => {
+      const matchesSearch =
+        !term ||
+        c.name.toLowerCase().includes(term) ||
+        c.company?.toLowerCase().includes(term) ||
+        c.email?.toLowerCase().includes(term);
+      const matchesStatus = statusFilter === 'all' || c.status === statusFilter;
+      return matchesSearch && matchesStatus;
+    });
+  }, [data, search, statusFilter]);
 
   return (
     <div className="space-y-6">
@@ -66,13 +96,15 @@ export function ClientsPage() {
       {showForm && (
         <Card>
           <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <Input placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} required />
-            <Input placeholder="Company" value={company} onChange={(e) => setCompany(e.target.value)} />
+            <Input placeholder="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
+            <Input placeholder="Company" value={form.company} onChange={(e) => setForm({ ...form, company: e.target.value })} />
+            <Input placeholder="Email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+            <Input placeholder="Phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
             <Input
-              placeholder="Email"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              placeholder="Source (referral, website, ads...)"
+              value={form.source}
+              onChange={(e) => setForm({ ...form, source: e.target.value })}
+              className="sm:col-span-2"
             />
             <Button type="submit" className="sm:col-span-3" disabled={createClient.isPending}>
               {createClient.isPending ? 'Saving…' : 'Save Client'}
@@ -81,46 +113,156 @@ export function ClientsPage() {
         </Card>
       )}
 
-      <Card className="p-0">
-        <table className="w-full text-left text-sm">
-          <thead className="border-b border-surface-border text-xs uppercase text-slate-500">
-            <tr>
-              <th className="px-4 py-3">Name</th>
-              <th className="px-4 py-3">Company</th>
-              <th className="px-4 py-3">Email</th>
-              <th className="px-4 py-3">Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {isLoading && (
-              <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={4}>
-                  Loading…
-                </td>
-              </tr>
-            )}
-            {!isLoading && data?.clients.length === 0 && (
-              <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={4}>
-                  No clients yet. Add your first one above.
-                </td>
-              </tr>
-            )}
-            {data?.clients.map((c) => (
-              <tr key={c.id} className="border-b border-surface-border last:border-0">
-                <td className="px-4 py-3 text-slate-200">{c.name}</td>
-                <td className="px-4 py-3 text-slate-400">{c.company || '—'}</td>
-                <td className="px-4 py-3 text-slate-400">{c.email || '—'}</td>
-                <td className="px-4 py-3">
-                  <span className={`rounded-full px-2 py-1 text-xs ${STATUS_STYLES[c.status]}`}>
-                    {c.status}
-                  </span>
-                </td>
-              </tr>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" size={14} />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search clients…"
+              className="w-56 pl-8"
+            />
+          </div>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+            className="rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-accent"
+          >
+            <option value="all">All statuses</option>
+            {PIPELINE_COLUMNS.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
             ))}
-          </tbody>
-        </table>
-      </Card>
+          </select>
+        </div>
+        <div className="flex gap-1 rounded-lg border border-surface-border p-1">
+          <button
+            onClick={() => setView('list')}
+            className={`flex items-center gap-1 rounded-md px-3 py-1.5 text-xs ${
+              view === 'list' ? 'bg-accent text-white' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <List size={14} /> List
+          </button>
+          <button
+            onClick={() => setView('pipeline')}
+            className={`flex items-center gap-1 rounded-md px-3 py-1.5 text-xs ${
+              view === 'pipeline' ? 'bg-accent text-white' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <KanbanSquare size={14} /> Pipeline
+          </button>
+        </div>
+      </div>
+
+      {view === 'list' ? (
+        <Card className="p-0">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-surface-border text-xs uppercase text-slate-500">
+              <tr>
+                <th className="px-4 py-3">Name</th>
+                <th className="px-4 py-3">Company</th>
+                <th className="px-4 py-3">Email</th>
+                <th className="px-4 py-3">Follow-up</th>
+                <th className="px-4 py-3">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {isLoading && (
+                <tr>
+                  <td className="px-4 py-4 text-slate-500" colSpan={5}>
+                    Loading…
+                  </td>
+                </tr>
+              )}
+              {!isLoading && filtered.length === 0 && (
+                <tr>
+                  <td className="px-4 py-4 text-slate-500" colSpan={5}>
+                    No clients match. {data?.clients.length === 0 && 'Add your first one above.'}
+                  </td>
+                </tr>
+              )}
+              {filtered.map((c) => (
+                <tr
+                  key={c.id}
+                  onClick={() => navigate(`/crm/${c.id}`)}
+                  className="cursor-pointer border-b border-surface-border last:border-0 hover:bg-surface"
+                >
+                  <td className="px-4 py-3 text-slate-200">{c.name}</td>
+                  <td className="px-4 py-3 text-slate-400">{c.company || '—'}</td>
+                  <td className="px-4 py-3 text-slate-400">{c.email || '—'}</td>
+                  <td className="px-4 py-3">
+                    {c.next_follow_up_date ? (
+                      <span
+                        className={`flex items-center gap-1 text-xs ${
+                          isOverdueFollowUp(c.next_follow_up_date) ? 'text-red-400' : 'text-slate-400'
+                        }`}
+                      >
+                        <CalendarClock size={12} />
+                        {new Date(c.next_follow_up_date).toLocaleDateString('en-IN')}
+                      </span>
+                    ) : (
+                      <span className="text-slate-600">—</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3">
+                    <span className={`rounded-full px-2 py-1 text-xs ${STATUS_STYLES[c.status]}`}>{c.status}</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+          {PIPELINE_COLUMNS.map((status) => {
+            const items = filtered.filter((c) => c.status === status);
+            return (
+              <div key={status}>
+                <p className="mb-2 text-xs font-semibold uppercase text-slate-500">
+                  {status} ({items.length})
+                </p>
+                <div
+                  className="space-y-3"
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    const clientId = e.dataTransfer.getData('text/client-id');
+                    if (clientId) updateStatus.mutate({ id: clientId, status });
+                  }}
+                >
+                  {items.map((c) => (
+                    <Card
+                      key={c.id}
+                      draggable
+                      onDragStart={(e) => e.dataTransfer.setData('text/client-id', c.id)}
+                      onClick={() => navigate(`/crm/${c.id}`)}
+                      className="cursor-pointer"
+                    >
+                      <p className="text-sm font-medium text-slate-200">{c.name}</p>
+                      <p className="mt-1 text-xs text-slate-500">{c.company || 'No company'}</p>
+                      {c.next_follow_up_date && (
+                        <p
+                          className={`mt-2 flex items-center gap-1 text-xs ${
+                            isOverdueFollowUp(c.next_follow_up_date) ? 'text-red-400' : 'text-accent-hover'
+                          }`}
+                        >
+                          <CalendarClock size={12} />
+                          {new Date(c.next_follow_up_date).toLocaleDateString('en-IN')}
+                        </p>
+                      )}
+                    </Card>
+                  ))}
+                  {items.length === 0 && (
+                    <Card className="border-dashed text-center text-xs text-slate-600">Drop here</Card>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

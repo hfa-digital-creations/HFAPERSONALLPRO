@@ -6,6 +6,7 @@ import { RegisterPage } from '@/pages/RegisterPage';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { AiAssistantPage } from '@/pages/AiAssistantPage';
 import { ClientsPage } from '@/pages/ClientsPage';
+import { ClientDetailPage } from '@/pages/ClientDetailPage';
 import { ProjectsPage } from '@/pages/ProjectsPage';
 import { DocumentsPage } from '@/pages/DocumentsPage';
 import { KnowledgePage } from '@/pages/KnowledgePage';
@@ -17,6 +18,7 @@ import { HrPage } from '@/pages/HrPage';
 import { AnalyticsPage } from '@/pages/AnalyticsPage';
 import { WebsitePage } from '@/pages/WebsitePage';
 import { PlaceholderPage } from '@/pages/PlaceholderPage';
+import { SettingsPage } from '@/pages/SettingsPage';
 
 export default function App() {
   return (
@@ -29,6 +31,7 @@ export default function App() {
           <Route path="/" element={<DashboardPage />} />
           <Route path="/ai-assistant" element={<AiAssistantPage />} />
           <Route path="/crm" element={<ClientsPage />} />
+          <Route path="/crm/:id" element={<ClientDetailPage />} />
           <Route path="/projects" element={<ProjectsPage />} />
           <Route path="/finance" element={<FinancePage />} />
           <Route path="/hr" element={<HrPage />} />
@@ -39,7 +42,7 @@ export default function App() {
           <Route path="/knowledge" element={<KnowledgePage />} />
           <Route path="/documents" element={<DocumentsPage />} />
           <Route path="/automation" element={<AutomationPage />} />
-          <Route path="/settings" element={<PlaceholderPage title="Settings" phase="Phase 1" />} />
+          <Route path="/settings" element={<SettingsPage />} />
         </Route>
       </Route>
 

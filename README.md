@@ -121,6 +121,17 @@ download URLs in `scripts/setup-voice.sh` and swap in the right ones from
 the [whisper.cpp](https://github.com/ggml-org/whisper.cpp/releases) and
 [Piper](https://github.com/rhasspy/piper/releases) release pages.
 
+### Wake word ("Hi Dude")
+
+Hands-free activation on the AI Assistant page — say your wake phrase
+(default `Hi Dude`, customizable in Settings) instead of clicking the mic.
+It's not a dedicated wake-word model (openWakeWord/Porcupine) — it loops
+~4s audio clips through the same local whisper.cpp pipeline and does plain
+text matching, which is what lets it support any phrase you type into
+Settings with zero training. The trade-off is continuous local
+transcription while listening is on, so it's opt-in per session, not
+always-on by default.
+
 ## Production deploy
 
 See `deployment/README.md` for the full `docker-compose.prod.yml` stack

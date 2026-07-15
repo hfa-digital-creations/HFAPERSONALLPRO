@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { createUser, verifyCredentials, getUserById } from '../services/auth.service.js';
+import { createUser, verifyCredentials, getUserById, updateWakeWord } from '../services/auth.service.js';
 import {
   signAccessToken,
   issueRefreshToken,
@@ -83,5 +83,13 @@ export const logout = asyncHandler(async (req, res) => {
 export const me = asyncHandler(async (req, res) => {
   const user = await getUserById(req.user.id);
   if (!user) throw new ApiError(404, 'User not found');
+  res.json({ user });
+});
+
+const wakeWordSchema = z.object({ wakeWord: z.string().min(2).max(50) });
+
+export const setWakeWord = asyncHandler(async (req, res) => {
+  const { wakeWord } = wakeWordSchema.parse(req.body);
+  const user = await updateWakeWord(req.user.id, wakeWord);
   res.json({ user });
 });

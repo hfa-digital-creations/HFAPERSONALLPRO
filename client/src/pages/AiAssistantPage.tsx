@@ -1,8 +1,10 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react';
-import { Mic, Square, Send, Bot, User, Volume2, VolumeX, Loader2 } from 'lucide-react';
+import { Mic, Square, Send, Bot, User, Volume2, VolumeX, Loader2, Plus, History, Ear, EarOff } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import { api } from '@/lib/api';
+import { useAuthStore } from '@/store/auth.store';
 import { useVoiceRecorder } from '@/hooks/useVoiceRecorder';
+import { useWakeWordListener } from '@/hooks/useWakeWordListener';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 
@@ -16,16 +18,24 @@ interface VoiceStatus {
   ttsAvailable: boolean;
 }
 
+interface ConversationSummary {
+  id: string;
+  title: string;
+  updated_at: string;
+}
+
+const WELCOME_MESSAGE: ChatMessage = {
+  role: 'assistant',
+  content: "I'm the HFA OS CEO Agent. Ask me about clients, projects, or say things like \"Show pending quotations.\"",
+};
+
 export function AiAssistantPage() {
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      role: 'assistant',
-      content:
-        "I'm the HFA OS CEO Agent. Ask me about clients, projects, or say things like \"Show pending quotations.\"",
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MESSAGE]);
   const [input, setInput] = useState('');
   const [conversationId, setConversationId] = useState<string | null>(null);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(true);
   const [sending, setSending] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus | null>(null);
@@ -33,6 +43,12 @@ export function AiAssistantPage() {
   const bottomRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const { isRecording, start, stop } = useVoiceRecorder();
+  const user = useAuthStore((s) => s.user);
+  const wakeWord = user?.wake_word || 'Hi Dude';
+  const wakeListener = useWakeWordListener({
+    wakeWord,
+    onCommand: (text) => sendMessage(text),
+  });
 
   useEffect(() => {
     api
@@ -40,6 +56,45 @@ export function AiAssistantPage() {
       .then(({ data }) => setVoiceStatus(data))
       .catch(() => setVoiceStatus({ sttAvailable: false, ttsAvailable: false }));
   }, []);
+
+  // Chat history was already being persisted server-side (conversations +
+  // messages tables) — this page just never loaded it back on mount, so
+  // every visit looked like data was being thrown away. Load the most
+  // recent conversation, if any, instead of always starting fresh.
+  useEffect(() => {
+    api
+      .get('/ai/conversations')
+      .then(async ({ data }) => {
+        setConversations(data.conversations);
+        const mostRecent = data.conversations[0];
+        if (mostRecent) {
+          await loadConversation(mostRecent.id);
+        }
+      })
+      .catch(() => {})
+      .finally(() => setLoadingHistory(false));
+  }, []);
+
+  async function loadConversation(id: string) {
+    const { data } = await api.get(`/ai/conversations/${id}`);
+    setConversationId(id);
+    setMessages(
+      data.messages.length > 0
+        ? data.messages.map((m: { role: 'user' | 'assistant'; content: string }) => ({
+            role: m.role,
+            content: m.content,
+          }))
+        : [WELCOME_MESSAGE]
+    );
+    setShowHistory(false);
+    setTimeout(() => bottomRef.current?.scrollIntoView(), 50);
+  }
+
+  function startNewChat() {
+    setConversationId(null);
+    setMessages([WELCOME_MESSAGE]);
+    setShowHistory(false);
+  }
 
   async function playReply(text: string) {
     if (!speakReplies || !voiceStatus?.ttsAvailable) return;
@@ -61,9 +116,16 @@ export function AiAssistantPage() {
 
     try {
       const { data } = await api.post('/ai/chat', { conversationId, message: text });
+      const isNewConversation = !conversationId;
       setConversationId(data.conversationId);
       setMessages((prev) => [...prev, { role: 'assistant', content: data.reply }]);
       playReply(data.reply);
+      if (isNewConversation) {
+        api
+          .get('/ai/conversations')
+          .then(({ data }) => setConversations(data.conversations))
+          .catch(() => {});
+      }
     } catch {
       setMessages((prev) => [
         ...prev,
@@ -114,20 +176,89 @@ export function AiAssistantPage() {
           <h1 className="text-xl font-semibold text-slate-100">AI Assistant</h1>
           <p className="text-sm text-slate-500">Jarvis-style CEO agent for HFA Digital Creations.</p>
         </div>
-        {voiceStatus?.ttsAvailable && (
+        <div className="flex items-center gap-2">
+          <div className="relative">
+            <button
+              onClick={() => setShowHistory((v) => !v)}
+              title="Conversation history"
+              className="flex items-center gap-2 rounded-lg border border-surface-border px-3 py-2 text-xs text-slate-400 hover:bg-surface-raised"
+            >
+              <History size={14} />
+              History
+            </button>
+            {showHistory && (
+              <div className="absolute right-0 z-30 mt-2 w-72 rounded-lg border border-surface-border bg-surface-raised shadow-lg">
+                <div className="scrollbar-thin max-h-80 overflow-y-auto p-1">
+                  {conversations.length === 0 && (
+                    <p className="px-3 py-3 text-xs text-slate-500">No past conversations yet.</p>
+                  )}
+                  {conversations.map((c) => (
+                    <button
+                      key={c.id}
+                      onClick={() => loadConversation(c.id)}
+                      className={`block w-full truncate rounded-md px-3 py-2 text-left text-xs hover:bg-surface ${
+                        c.id === conversationId ? 'text-accent-hover' : 'text-slate-300'
+                      }`}
+                    >
+                      {c.title}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
           <button
-            onClick={() => setSpeakReplies((v) => !v)}
-            title={speakReplies ? 'Mute spoken replies' : 'Speak replies aloud'}
+            onClick={startNewChat}
+            title="Start a new conversation"
             className="flex items-center gap-2 rounded-lg border border-surface-border px-3 py-2 text-xs text-slate-400 hover:bg-surface-raised"
           >
-            {speakReplies ? <Volume2 size={14} /> : <VolumeX size={14} />}
-            {speakReplies ? 'Voice on' : 'Voice off'}
+            <Plus size={14} />
+            New Chat
           </button>
-        )}
+          {voiceStatus?.ttsAvailable && (
+            <button
+              onClick={() => setSpeakReplies((v) => !v)}
+              title={speakReplies ? 'Mute spoken replies' : 'Speak replies aloud'}
+              className="flex items-center gap-2 rounded-lg border border-surface-border px-3 py-2 text-xs text-slate-400 hover:bg-surface-raised"
+            >
+              {speakReplies ? <Volume2 size={14} /> : <VolumeX size={14} />}
+              {speakReplies ? 'Voice on' : 'Voice off'}
+            </button>
+          )}
+          {voiceStatus?.sttAvailable && (
+            <button
+              onClick={() => (wakeListener.enabled ? wakeListener.stop() : wakeListener.start())}
+              title={
+                wakeListener.enabled
+                  ? `Listening for "${wakeWord}" — click to stop`
+                  : `Say "${wakeWord}" to activate hands-free (customize in Settings)`
+              }
+              className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs transition-colors ${
+                wakeListener.enabled
+                  ? 'border-accent bg-accent/15 text-accent-hover'
+                  : 'border-surface-border text-slate-400 hover:bg-surface-raised'
+              }`}
+            >
+              {wakeListener.enabled ? (
+                <Ear size={14} className={wakeListener.state !== 'idle' ? 'animate-pulse' : ''} />
+              ) : (
+                <EarOff size={14} />
+              )}
+              {wakeListener.enabled
+                ? wakeListener.state === 'awake'
+                  ? 'Woke up!'
+                  : wakeListener.state === 'capturing'
+                    ? 'Listening…'
+                    : `"${wakeWord}"`
+                : 'Wake word off'}
+            </button>
+          )}
+        </div>
       </div>
 
       <Card className="flex flex-1 flex-col overflow-hidden p-0">
         <div className="scrollbar-thin flex-1 space-y-4 overflow-y-auto p-5">
+          {loadingHistory && <p className="text-xs text-slate-500">Loading conversation…</p>}
           {messages.map((m, i) => (
             <div key={i} className={`flex gap-3 ${m.role === 'user' ? 'flex-row-reverse' : ''}`}>
               <div
@@ -160,13 +291,15 @@ export function AiAssistantPage() {
           <button
             type="button"
             onClick={handleMicClick}
-            disabled={!voiceStatus?.sttAvailable || transcribing}
+            disabled={!voiceStatus?.sttAvailable || transcribing || wakeListener.enabled}
             title={
-              voiceStatus?.sttAvailable
-                ? isRecording
-                  ? 'Stop recording'
-                  : 'Speak to the assistant'
-                : 'Voice input not set up — run scripts/setup-voice.sh'
+              wakeListener.enabled
+                ? 'Push-to-talk is off while wake word listening is on'
+                : voiceStatus?.sttAvailable
+                  ? isRecording
+                    ? 'Stop recording'
+                    : 'Speak to the assistant'
+                  : 'Voice input not set up — run scripts/setup-voice.sh'
             }
             className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border transition-colors ${
               isRecording

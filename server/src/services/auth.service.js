@@ -12,7 +12,7 @@ export async function createUser({ name, email, password, role = 'employee' }) {
   const { rows } = await query(
     `INSERT INTO users (name, email, password_hash, role)
      VALUES ($1, $2, $3, $4)
-     RETURNING id, name, email, role, avatar_url, created_at`,
+     RETURNING id, name, email, role, avatar_url, wake_word, created_at`,
     [name, email, passwordHash, role]
   );
 
@@ -21,7 +21,7 @@ export async function createUser({ name, email, password, role = 'employee' }) {
 
 export async function verifyCredentials(email, password) {
   const { rows } = await query(
-    `SELECT id, name, email, password_hash, role, avatar_url, is_active
+    `SELECT id, name, email, password_hash, role, avatar_url, wake_word, is_active
      FROM users WHERE email = $1`,
     [email]
   );
@@ -41,8 +41,18 @@ export async function verifyCredentials(email, password) {
 
 export async function getUserById(id) {
   const { rows } = await query(
-    `SELECT id, name, email, role, avatar_url, created_at FROM users WHERE id = $1`,
+    `SELECT id, name, email, role, avatar_url, wake_word, created_at FROM users WHERE id = $1`,
     [id]
   );
   return rows[0] || null;
+}
+
+export async function updateWakeWord(id, wakeWord) {
+  const { rows } = await query(
+    `UPDATE users SET wake_word = $2 WHERE id = $1
+     RETURNING id, name, email, role, avatar_url, wake_word, created_at`,
+    [id, wakeWord]
+  );
+  if (!rows[0]) throw new ApiError(404, 'User not found');
+  return rows[0];
 }

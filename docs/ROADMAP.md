@@ -11,7 +11,8 @@ unmaintainable monolith.
 | **Phase 3** | Marketing agents, social media, research, automation workflows (n8n) | ✅ Built |
 | **Phase 4** | Finance, HR, analytics, reporting, server monitoring | ✅ Built |
 | **Phase 5** | Proactive recommendations, full voice control, production deploy | ✅ Built |
-| **Phase 6** | Bug fixes from code review, MinIO file storage wiring | ✅ Built (this commit) |
+| **Phase 6** | Bug fixes from code review, MinIO file storage wiring | ✅ Built |
+| **Phase 7** | Full CRM (activity timeline, pipeline), AI chat persistence fix, wake-word voice | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -210,13 +211,53 @@ mistake in a future letter body can't crash the request again.
   `uploads/` still exists with old dev-era files in it (gitignored,
   harmless, not read by anything anymore).
 
+## What "Phase 7 built" means concretely
+
+- **AI chat persistence bug fixed**: the conversations/messages tables were
+  already being written correctly since Phase 1 — `AiAssistantPage.tsx`
+  just never read them back. Every visit looked like a fresh start even
+  though nothing was lost. Fixed by loading the most recent conversation on
+  mount, plus a History dropdown (`GET /api/ai/conversations`) and an
+  explicit "New Chat" button so users aren't stuck in one thread forever.
+- **Full CRM** (migration 010, `client_activities` table): clients gained
+  `address`, `website`, `source`, `next_follow_up_date`. A real activity
+  timeline (note/call/meeting/email/status_change entries, status changes
+  auto-logged on `PATCH /clients/:id`) replaces the single free-text notes
+  field. `GET /clients/:id` now returns a "360 view" — the client plus its
+  linked projects, proposals, invoices, and meetings in one call, rendered
+  on a new `ClientDetailPage`. `ClientsPage` gained a drag-and-drop
+  pipeline/kanban view (by status) alongside the existing list view, plus
+  search and status filtering. Editing existing clients was already
+  possible at the API level (`PATCH` existed since Phase 1) but had no UI
+  until now.
+- **Wake-word voice assistant** (migration 011, `users.wake_word`,
+  default `'Hi Dude'`, customizable per-user in a new real Settings page):
+  `useWakeWordListener` loops fixed-length audio segments through the same
+  local whisper.cpp pipeline used for push-to-talk and does plain substring
+  matching against the user's phrase — not a dedicated wake-word net
+  (openWakeWord/Porcupine). That trade-off is deliberate: it's the only way
+  to trivially support an arbitrary user-chosen phrase without training a
+  model per-phrase, at the cost of continuous local STT (real, sustained
+  CPU use) instead of a lightweight always-on detector. If the phrase is
+  detected with a command in the same breath ("Hi Dude, what's my
+  revenue"), it's extracted and sent immediately; if the phrase is said
+  alone, a chime plays and a dedicated follow-up segment captures the
+  command. Verified end-to-end with synthesized Piper audio fed through
+  Chromium's fake-microphone flag, not a mocked transcript.
+- **Bug fixed during this phase**: `useWakeWordListener`'s effect
+  originally depended on the `onCommand`/`onWake` callback identities,
+  which are fresh closures every render — the mic stream would have been
+  torn down and re-requested on every re-render while listening was on.
+  Fixed by reading those callbacks through refs instead, so the effect only
+  depends on the `enabled` flag.
+
 ## Explicitly not built yet
 
 The other ~15+ specialized agents (Sales, Legal, Support, Recruitment,
 etc.), payroll processing, resume screening/interview scheduling,
 WhatsApp/Gmail/Calendar integrations, actual n8n workflow definitions
-(infrastructure is up, workflows aren't built), wake-word always-listening
-voice activation, multi-agent orchestration beyond the single-turn action
-router, real TLS/backup/zero-downtime production ops. These are Phase 7+ —
-see `agents/README.md`, `workflows/README.md`, `deployment/README.md` for
+(infrastructure is up, workflows aren't built), multi-agent orchestration
+beyond the single-turn action router, real TLS/backup/zero-downtime
+production ops. These are Phase 8+ — see `agents/README.md`,
+`workflows/README.md`, `deployment/README.md` for
 where each will land.

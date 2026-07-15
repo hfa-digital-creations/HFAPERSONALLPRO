@@ -6,6 +6,7 @@ export interface AuthUser {
   email: string;
   role: 'owner' | 'admin' | 'employee';
   avatar_url: string | null;
+  wake_word: string;
 }
 
 interface AuthState {
@@ -13,6 +14,7 @@ interface AuthState {
   accessToken: string | null;
   setSession: (user: AuthUser, accessToken: string) => void;
   setAccessToken: (accessToken: string) => void;
+  setUser: (user: AuthUser) => void;
   clearSession: () => void;
 }
 
@@ -21,5 +23,6 @@ export const useAuthStore = create<AuthState>((set) => ({
   accessToken: null,
   setSession: (user, accessToken) => set({ user, accessToken }),
   setAccessToken: (accessToken) => set({ accessToken }),
+  setUser: (user) => set({ user }),
   clearSession: () => set({ user: null, accessToken: null }),
 }));
