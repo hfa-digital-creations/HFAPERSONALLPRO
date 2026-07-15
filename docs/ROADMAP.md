@@ -13,7 +13,8 @@ unmaintainable monolith.
 | **Phase 5** | Proactive recommendations, full voice control, production deploy | ✅ Built |
 | **Phase 6** | Bug fixes from code review, MinIO file storage wiring | ✅ Built |
 | **Phase 7** | Full CRM (activity timeline, pipeline), AI chat persistence fix, wake-word voice | ✅ Built |
-| **Phase 8** | Currency/wake-word/UX fixes, Projects creation+task kanban, Deals/Sales Pipeline | ✅ Built (this commit) |
+| **Phase 8** | Currency/wake-word/UX fixes, Projects creation+task kanban, Deals/Sales Pipeline | ✅ Built |
+| **Phase 9** | Quotation → Invoice conversion | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -290,6 +291,28 @@ mistake in a future letter body can't crash the request again.
   single build — see the conversation history for the full reasoning on
   why, and `agents/README.md`/`docs/ROADMAP.md` for where the rest could
   land incrementally if pursued.
+
+## What "Phase 9 built" means concretely
+
+- **Quotation → Invoice conversion**: previously, turning an accepted
+  proposal into a billable invoice meant re-typing the same client/items/tax
+  by hand into the separate invoice form — a real workflow gap, since a
+  proposal and an invoice were already structurally almost identical
+  (`proposals.controller.js` and `invoices.controller.js` each had their own
+  copy of the numbering/PDF-generation/payment-record/knowledge-indexing
+  logic). Refactored that shared logic out into a single
+  `createInvoiceRecord()` in `invoices.controller.js`, reused by both the
+  existing direct "create invoice" endpoint and a new
+  `POST /proposals/:id/convert-to-invoice`. Conversion copies the proposal's
+  client/items/tax rate, defaults the due date to NET15 (proposals never had
+  a due date), generates a real invoice PDF, creates the linked `payments`
+  row, and auto-advances the source proposal's status to `accepted` if it
+  was still `draft`/`sent`. New "Convert to Invoice" action on each row of
+  the Proposals table (`DocumentsPage.tsx`) alongside the existing PDF/DOCX
+  downloads. Verified end-to-end in the browser: created a proposal, clicked
+  convert, confirmed the new invoice appeared in the Invoices tab with the
+  correct total/tax/due-date and a working PDF, and confirmed the source
+  proposal's status flipped to "accepted" — not just a curl check of the API.
 
 ## Explicitly not built yet
 

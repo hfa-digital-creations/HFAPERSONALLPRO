@@ -3,6 +3,7 @@ import { query } from '../config/db.js';
 import { generateProposalFiles, computeTotals } from '../services/documents.service.js';
 import { indexDocument } from '../services/knowledge.service.js';
 import { streamObjectToResponse } from '../services/storage.service.js';
+import { createInvoiceRecord } from './invoices.controller.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 
@@ -92,6 +93,31 @@ export const updateProposalStatus = asyncHandler(async (req, res) => {
   );
   if (!rows[0]) throw new ApiError(404, 'Proposal not found');
   res.json({ proposal: rows[0] });
+});
+
+export const convertProposalToInvoice = asyncHandler(async (req, res) => {
+  const { rows } = await query('SELECT * FROM proposals WHERE id = $1', [req.params.id]);
+  const proposal = rows[0];
+  if (!proposal) throw new ApiError(404, 'Proposal not found');
+
+  const dueDate = new Date();
+  dueDate.setDate(dueDate.getDate() + 15); // NET15 default — no due date was ever set on a proposal
+
+  const invoice = await createInvoiceRecord({
+    clientId: proposal.client_id,
+    projectId: proposal.project_id,
+    proposalId: proposal.id,
+    items: proposal.items,
+    taxRate: Number(proposal.tax_rate),
+    dueDate: dueDate.toISOString().slice(0, 10),
+    createdBy: req.user.id,
+  });
+
+  if (proposal.status === 'draft' || proposal.status === 'sent') {
+    await query(`UPDATE proposals SET status = 'accepted', updated_at = now() WHERE id = $1`, [proposal.id]);
+  }
+
+  res.status(201).json({ invoice });
 });
 
 const DOWNLOAD_CONTENT_TYPES = {

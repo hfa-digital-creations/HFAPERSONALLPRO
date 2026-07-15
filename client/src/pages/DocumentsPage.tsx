@@ -1,6 +1,6 @@
 import { type FormEvent, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Download, FileText } from 'lucide-react';
+import { Plus, Download, FileText, Receipt } from 'lucide-react';
 import { api } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { Card } from '@/components/ui/Card';
@@ -98,6 +98,14 @@ function ProposalsTab() {
     if (!title.trim() || items.every((i) => !i.description.trim())) return;
     createProposal.mutate();
   }
+
+  const convertToInvoice = useMutation({
+    mutationFn: async (proposalId: string) => (await api.post(`/proposals/${proposalId}/convert-to-invoice`)).data,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['proposals'] });
+      queryClient.invalidateQueries({ queryKey: ['invoices'] });
+    },
+  });
 
   return (
     <div className="space-y-4">
@@ -206,6 +214,18 @@ function ProposalsTab() {
                         className="flex items-center gap-1 text-xs text-accent-hover hover:underline"
                       >
                         <Download size={12} /> DOCX
+                      </button>
+                    )}
+                    {p.status !== 'rejected' && (
+                      <button
+                        onClick={() => convertToInvoice.mutate(p.id)}
+                        disabled={convertToInvoice.isPending && convertToInvoice.variables === p.id}
+                        className="flex items-center gap-1 text-xs text-accent-hover hover:underline disabled:opacity-50"
+                      >
+                        <Receipt size={12} />
+                        {convertToInvoice.isPending && convertToInvoice.variables === p.id
+                          ? 'Converting…'
+                          : 'Convert to Invoice'}
                       </button>
                     )}
                   </div>

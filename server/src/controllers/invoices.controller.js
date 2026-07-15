@@ -41,13 +41,18 @@ async function nextInvoiceNumber(client) {
   return `INV-${year}-${serial}`;
 }
 
-export const createInvoice = asyncHandler(async (req, res) => {
-  const body = invoiceSchema.parse(req.body);
-  const { subtotal, taxAmount, total } = computeTotals(body.items, body.taxRate);
+/**
+ * Shared by the direct "create invoice" endpoint and proposal-to-invoice
+ * conversion — both need the same numbering/PDF/payment-record/indexing
+ * steps, just sourced from different inputs (a form body vs. an existing
+ * proposal's fields).
+ */
+export async function createInvoiceRecord({ clientId, projectId, proposalId, items, taxRate, dueDate, createdBy }) {
+  const { subtotal, taxAmount, total } = computeTotals(items, taxRate);
 
   let clientName = null;
-  if (body.clientId) {
-    const { rows } = await query('SELECT name FROM clients WHERE id = $1', [body.clientId]);
+  if (clientId) {
+    const { rows } = await query('SELECT name FROM clients WHERE id = $1', [clientId]);
     clientName = rows[0]?.name ?? null;
   }
 
@@ -58,17 +63,17 @@ export const createInvoice = asyncHandler(async (req, res) => {
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
        RETURNING *`,
       [
-        body.clientId || null,
-        body.projectId || null,
-        body.proposalId || null,
+        clientId || null,
+        projectId || null,
+        proposalId || null,
         invoiceNumber,
-        JSON.stringify(body.items),
+        JSON.stringify(items),
         subtotal,
-        body.taxRate,
+        taxRate,
         taxAmount,
         total,
-        body.dueDate || null,
-        req.user.id,
+        dueDate || null,
+        createdBy,
       ]
     );
     return rows[0];
@@ -85,20 +90,26 @@ export const createInvoice = asyncHandler(async (req, res) => {
   await query(
     `INSERT INTO payments (client_id, project_id, invoice_id, amount, status, due_date)
      VALUES ($1, $2, $3, $4, 'pending', $5)`,
-    [body.clientId || null, body.projectId || null, invoice.id, total, body.dueDate || null]
+    [clientId || null, projectId || null, invoice.id, total, dueDate || null]
   );
 
   indexDocument({
     title: `Invoice ${invoice.invoice_number}${clientName ? ` for ${clientName}` : ''}`,
     kind: 'invoice',
     invoiceId: invoice.id,
-    clientId: body.clientId,
+    clientId: clientId,
     filePath: pdfPath,
     mimeType: 'application/pdf',
-    createdBy: req.user.id,
+    createdBy,
     content: `Invoice ${invoice.invoice_number} for ${clientName || 'unspecified client'}. Total: ${total}.`,
   }).catch((err) => console.error('[knowledge] failed to index invoice:', err.message));
 
+  return invoice;
+}
+
+export const createInvoice = asyncHandler(async (req, res) => {
+  const body = invoiceSchema.parse(req.body);
+  const invoice = await createInvoiceRecord({ ...body, createdBy: req.user.id });
   res.status(201).json({ invoice });
 });
 
