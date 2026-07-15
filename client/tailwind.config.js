@@ -6,13 +6,21 @@ export default {
     extend: {
       colors: {
         surface: {
-          DEFAULT: '#0b0e14',
-          raised: '#11151f',
-          border: '#1f2634',
+          DEFAULT: 'var(--color-surface-default)',
+          raised: 'var(--color-surface-raised)',
+          border: 'var(--color-surface-border)',
         },
         accent: {
-          DEFAULT: '#6366f1',
-          hover: '#818cf8',
+          DEFAULT: '#f97316',
+          hover: '#ea580c',
+        },
+        slate: {
+          100: 'var(--color-text-slate-100)',
+          200: 'var(--color-text-slate-200)',
+          300: 'var(--color-text-slate-300)',
+          400: 'var(--color-text-slate-400)',
+          500: 'var(--color-text-slate-500)',
+          600: 'var(--color-text-slate-600)',
         },
       },
     },

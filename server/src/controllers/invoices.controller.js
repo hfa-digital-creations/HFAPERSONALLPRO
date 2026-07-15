@@ -1,8 +1,8 @@
-import path from 'node:path';
 import { z } from 'zod';
 import { query, withTransaction } from '../config/db.js';
-import { generateInvoiceFiles, computeTotals, UPLOADS_DIR } from '../services/documents.service.js';
+import { generateInvoiceFiles, computeTotals } from '../services/documents.service.js';
 import { indexDocument } from '../services/knowledge.service.js';
+import { streamObjectToResponse } from '../services/storage.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 
@@ -115,7 +115,7 @@ export const updateInvoiceStatus = asyncHandler(async (req, res) => {
     await client.query(
       `UPDATE payments SET status = $2, paid_at = CASE WHEN $2 = 'paid' THEN now() ELSE paid_at END
        WHERE invoice_id = $1`,
-      [req.params.id, status === 'paid' ? 'paid' : status === 'cancelled' ? 'cancelled' : 'pending']
+      [req.params.id, status === 'unpaid' ? 'pending' : status]
     );
 
     return rows[0];
@@ -130,5 +130,8 @@ export const downloadInvoice = asyncHandler(async (req, res) => {
   if (!invoice) throw new ApiError(404, 'Invoice not found');
   if (!invoice.pdf_path) throw new ApiError(404, 'No PDF generated for this invoice');
 
-  res.download(path.join(UPLOADS_DIR, invoice.pdf_path));
+  await streamObjectToResponse(invoice.pdf_path, res, {
+    filename: `${invoice.invoice_number}.pdf`,
+    contentType: 'application/pdf',
+  });
 });

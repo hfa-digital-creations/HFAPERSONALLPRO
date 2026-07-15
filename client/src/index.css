@@ -2,6 +2,38 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --color-surface-default: #ffffff;
+  --color-surface-raised: #f8fafc;
+  --color-surface-border: #e2e8f0;
+  --color-text-slate-100: #0f172a;
+  --color-text-slate-200: #1e293b;
+  --color-text-slate-300: #334155;
+  --color-text-slate-400: #475569;
+  --color-text-slate-500: #64748b;
+  --color-text-slate-600: #475569;
+
+  --color-chart-grid: #e2e8f0;
+  --color-chart-tooltip-bg: #ffffff;
+  --color-chart-tooltip-border: #e2e8f0;
+}
+
+html.dark {
+  --color-surface-default: #090807;
+  --color-surface-raised: #12100e;
+  --color-surface-border: #251e18;
+  --color-text-slate-100: #f8fafc;
+  --color-text-slate-200: #e2e8f0;
+  --color-text-slate-300: #cbd5e1;
+  --color-text-slate-400: #94a3b8;
+  --color-text-slate-500: #64748b;
+  --color-text-slate-600: #475569;
+
+  --color-chart-grid: #251e18;
+  --color-chart-tooltip-bg: #12100e;
+  --color-chart-tooltip-border: #251e18;
+}
+
 @layer base {
   html,
   body,
@@ -43,5 +75,17 @@
   }
   .prose-chat code {
     @apply rounded bg-surface px-1 py-0.5 text-xs;
+  }
+
+  .bg-glow-orange {
+    background: radial-gradient(circle, rgba(249, 115, 22, 0.08) 0%, rgba(249, 115, 22, 0) 70%);
+  }
+
+  .text-glow {
+    text-shadow: 0 0 12px rgba(249, 115, 22, 0.4);
+  }
+
+  .border-glow {
+    box-shadow: 0 0 20px rgba(249, 115, 22, 0.08);
   }
 }

@@ -38,12 +38,12 @@ export function Sidebar() {
   return (
     <aside className="flex h-screen w-64 shrink-0 flex-col border-r border-surface-border bg-surface">
       <div className="flex items-center gap-2 px-5 py-5">
-        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent font-bold text-white">
+        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-orange-500 to-amber-500 font-bold text-white shadow-[0_0_15px_rgba(249,115,22,0.4)]">
           H
         </div>
         <div>
-          <p className="text-sm font-semibold text-slate-100">HFA OS</p>
-          <p className="text-xs text-slate-500">Digital Creations</p>
+          <p className="text-sm font-semibold text-slate-100 tracking-wide">HFA OS</p>
+          <p className="text-[10px] uppercase font-bold text-orange-500/80 tracking-widest">Digital Creations</p>
         </div>
       </div>
 

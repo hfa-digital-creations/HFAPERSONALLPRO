@@ -1,8 +1,8 @@
-import path from 'node:path';
 import { z } from 'zod';
 import { query } from '../config/db.js';
-import { generateProposalFiles, computeTotals, UPLOADS_DIR } from '../services/documents.service.js';
+import { generateProposalFiles, computeTotals } from '../services/documents.service.js';
 import { indexDocument } from '../services/knowledge.service.js';
+import { streamObjectToResponse } from '../services/storage.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 
@@ -94,14 +94,22 @@ export const updateProposalStatus = asyncHandler(async (req, res) => {
   res.json({ proposal: rows[0] });
 });
 
+const DOWNLOAD_CONTENT_TYPES = {
+  pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+};
+
 export const downloadProposal = asyncHandler(async (req, res) => {
   const format = z.enum(['pdf', 'docx']).parse(req.params.format);
   const { rows } = await query('SELECT * FROM proposals WHERE id = $1', [req.params.id]);
   const proposal = rows[0];
   if (!proposal) throw new ApiError(404, 'Proposal not found');
 
-  const relativePath = format === 'pdf' ? proposal.pdf_path : proposal.docx_path;
-  if (!relativePath) throw new ApiError(404, `No ${format} generated for this proposal`);
+  const objectKey = format === 'pdf' ? proposal.pdf_path : proposal.docx_path;
+  if (!objectKey) throw new ApiError(404, `No ${format} generated for this proposal`);
 
-  res.download(path.join(UPLOADS_DIR, relativePath));
+  await streamObjectToResponse(objectKey, res, {
+    filename: `${proposal.title}.${format}`,
+    contentType: DOWNLOAD_CONTENT_TYPES[format],
+  });
 });

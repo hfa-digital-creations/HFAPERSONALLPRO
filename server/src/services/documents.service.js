@@ -1,22 +1,11 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { Document, Packer, Paragraph, Table, TableRow, TableCell, TextRun, HeadingLevel, WidthType } from 'docx';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const UPLOADS_DIR = path.resolve(__dirname, '../../../uploads');
+import { uploadBuffer } from './storage.service.js';
 
 const COMPANY_NAME = 'HFA Digital Creations';
 
 function formatCurrency(value) {
   return `Rs. ${Number(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
-
-async function ensureUploadsSubdir(subdir) {
-  const dir = path.join(UPLOADS_DIR, subdir);
-  await fs.mkdir(dir, { recursive: true });
-  return dir;
 }
 
 /**
@@ -148,7 +137,6 @@ function computeTotals(items, taxRate = 0) {
 }
 
 export async function generateProposalFiles(proposal, clientName) {
-  const dir = await ensureUploadsSubdir('proposals');
   const params = {
     docTitle: proposal.title,
     docNumber: null,
@@ -163,18 +151,17 @@ export async function generateProposalFiles(proposal, clientName) {
 
   const [pdfBuffer, docxBuffer] = await Promise.all([renderPdf(params), renderDocx(params)]);
 
-  const pdfPath = path.join(dir, `${proposal.id}.pdf`);
-  const docxPath = path.join(dir, `${proposal.id}.docx`);
-  await Promise.all([fs.writeFile(pdfPath, pdfBuffer), fs.writeFile(docxPath, docxBuffer)]);
+  const pdfPath = `proposals/${proposal.id}.pdf`;
+  const docxPath = `proposals/${proposal.id}.docx`;
+  await Promise.all([
+    uploadBuffer(pdfPath, pdfBuffer, 'application/pdf'),
+    uploadBuffer(docxPath, docxBuffer, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
+  ]);
 
-  return {
-    pdfPath: path.relative(UPLOADS_DIR, pdfPath),
-    docxPath: path.relative(UPLOADS_DIR, docxPath),
-  };
+  return { pdfPath, docxPath };
 }
 
 export async function generateInvoiceFiles(invoice, clientName) {
-  const dir = await ensureUploadsSubdir('invoices');
   const params = {
     docTitle: 'Invoice',
     docNumber: invoice.invoice_number,
@@ -188,10 +175,10 @@ export async function generateInvoiceFiles(invoice, clientName) {
   };
 
   const pdfBuffer = await renderPdf(params);
-  const pdfPath = path.join(dir, `${invoice.id}.pdf`);
-  await fs.writeFile(pdfPath, pdfBuffer);
+  const pdfPath = `invoices/${invoice.id}.pdf`;
+  await uploadBuffer(pdfPath, pdfBuffer, 'application/pdf');
 
-  return { pdfPath: path.relative(UPLOADS_DIR, pdfPath) };
+  return { pdfPath };
 }
 
 function wrapText(text, font, size, maxWidth) {
@@ -245,7 +232,6 @@ async function renderLetterPdf({ title, bodyParagraphs }) {
 }
 
 export async function generateOfferLetterFiles(employee) {
-  const dir = await ensureUploadsSubdir('hr');
   const bodyParagraphs = [
     `Dear ${employee.name},`,
     `We are pleased to offer you the position of ${employee.role_title || 'Team Member'} at ${COMPANY_NAME}, in the ${employee.department || 'General'} department, starting ${new Date(employee.joined_on).toLocaleDateString('en-IN')}.`,
@@ -258,10 +244,10 @@ export async function generateOfferLetterFiles(employee) {
   ];
 
   const pdfBuffer = await renderLetterPdf({ title: 'Offer Letter', bodyParagraphs });
-  const pdfPath = path.join(dir, `offer-${employee.id}.pdf`);
-  await fs.writeFile(pdfPath, pdfBuffer);
+  const pdfPath = `hr/offer-${employee.id}.pdf`;
+  await uploadBuffer(pdfPath, pdfBuffer, 'application/pdf');
 
-  return { pdfPath: path.relative(UPLOADS_DIR, pdfPath) };
+  return { pdfPath };
 }
 
-export { computeTotals, UPLOADS_DIR };
+export { computeTotals };

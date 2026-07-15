@@ -3,9 +3,20 @@ import { verifyAccessToken } from '../services/token.service.js';
 import { env } from '../config/env.js';
 
 export function initSockets(httpServer) {
+  const allowedOrigins = [env.clientUrl];
+  if (env.nodeEnv === 'development') {
+    allowedOrigins.push('http://localhost:5173', 'http://localhost:5174', 'http://localhost:5175');
+  }
+
   const io = new Server(httpServer, {
     cors: {
-      origin: env.clientUrl,
+      origin: (origin, callback) => {
+        if (!origin || allowedOrigins.includes(origin)) {
+          callback(null, true);
+        } else {
+          callback(new Error('Not allowed by CORS'));
+        }
+      },
       credentials: true,
     },
   });

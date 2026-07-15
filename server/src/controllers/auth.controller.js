@@ -19,6 +19,7 @@ const cookieOptions = {
   path: '/api/auth',
   maxAge: 7 * 24 * 60 * 60 * 1000,
 };
+const { maxAge, ...clearCookieOptions } = cookieOptions;
 
 const registerSchema = z.object({
   name: z.string().min(2).max(150),
@@ -62,7 +63,7 @@ export const refresh = asyncHandler(async (req, res) => {
 
   const result = await rotateRefreshToken(token);
   if (!result) {
-    res.clearCookie(REFRESH_COOKIE, cookieOptions);
+    res.clearCookie(REFRESH_COOKIE, clearCookieOptions);
     throw new ApiError(401, 'Refresh token is invalid or expired');
   }
 
@@ -75,7 +76,7 @@ export const logout = asyncHandler(async (req, res) => {
   if (token) {
     await revokeRefreshToken(token);
   }
-  res.clearCookie(REFRESH_COOKIE, cookieOptions);
+  res.clearCookie(REFRESH_COOKIE, clearCookieOptions);
   res.status(204).send();
 });
 

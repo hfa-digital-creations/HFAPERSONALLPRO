@@ -10,7 +10,8 @@ unmaintainable monolith.
 | **Phase 2** | CRM, project management, quotations, invoices, knowledge base | ✅ Built |
 | **Phase 3** | Marketing agents, social media, research, automation workflows (n8n) | ✅ Built |
 | **Phase 4** | Finance, HR, analytics, reporting, server monitoring | ✅ Built |
-| **Phase 5** | Proactive recommendations, full voice control, production deploy | ✅ Built (this commit) |
+| **Phase 5** | Proactive recommendations, full voice control, production deploy | ✅ Built |
+| **Phase 6** | Bug fixes from code review, MinIO file storage wiring | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -47,8 +48,9 @@ unmaintainable monolith.
   `ivfflat` indexes added in Phase 1 — see the bug note below.
 - **Document generation** (`server/src/services/documents.service.js`):
   real PDF (`pdf-lib`) and DOCX (`docx`) files rendered from proposal/invoice
-  line items, written to `uploads/proposals` and `uploads/invoices`, served
-  through authenticated download routes (no MinIO yet — still local disk).
+  line items, served through authenticated download routes. Originally
+  written to local disk (`uploads/proposals`, `uploads/invoices`) — moved to
+  MinIO in Phase 6, see below.
 - **Knowledge base**: every generated proposal/invoice is embedded and
   indexed automatically; `GET /api/knowledge/search?q=` does cosine-similarity
   search across all of it.
@@ -179,14 +181,42 @@ mistake in a future letter body can't crash the request again.
   cron, no zero-downtime rollout) and `docker/README.md` for why voice
   doesn't carry over to the Linux container.
 
+## What "Phase 6 built" means concretely
+
+- **Theme redesign + backend hardening** (made outside a Claude session,
+  then reviewed, verified, and two bugs in it fixed here): orange/amber
+  rebrand with a real light/dark toggle (`Topbar.tsx`, CSS custom
+  properties in `index.css`/`tailwind.config.js`), CORS origin allow-lists
+  for Vite's auto-incrementing dev port, and a genuine `res.clearCookie()`
+  bug fix (passing `maxAge` to `clearCookie` can make it recompute a future
+  expiry instead of clearing — Express gotcha) plus an invoice→payment
+  status-sync fix (`'overdue'` was collapsing into `'pending'`).
+  Two bugs found in review and fixed here: `index.html` hardcodes
+  `class="dark"` but the toggle defaulted new users to `'light'`, so every
+  first login flashed dark→light — fixed by matching the default. And only
+  `slate.100`–`500` had theme-aware CSS variables; `slate-600` (used in
+  `AutomationPage.tsx`/`KnowledgePage.tsx`) didn't adapt to light mode —
+  added.
+- **MinIO wiring** (`server/src/services/storage.service.js` +
+  `server/src/config/minioClient.js`): proposals, invoices, and HR offer
+  letters now upload straight to the MinIO bucket configured in
+  `docker-compose.yml` instead of local disk — `documents.service.js` no
+  longer touches the filesystem at all. Downloads stream through the
+  existing authenticated `/api/*/download` routes rather than handing out
+  presigned MinIO URLs, so auth stays server-side. `pdf_path`/`docx_path`
+  DB columns now hold MinIO object keys (e.g. `proposals/{id}.pdf`) instead
+  of local relative paths — same column, no migration needed, since it was
+  always just an opaque string identifying "where the file lives."
+  `uploads/` still exists with old dev-era files in it (gitignored,
+  harmless, not read by anything anymore).
+
 ## Explicitly not built yet
 
 The other ~15+ specialized agents (Sales, Legal, Support, Recruitment,
-etc.), MinIO file storage wiring (documents still save to local disk),
-payroll processing, resume screening/interview scheduling, WhatsApp/Gmail/
-Calendar integrations, actual n8n workflow definitions (infrastructure is
-up, workflows aren't built), wake-word always-listening voice activation,
-multi-agent orchestration beyond the single-turn action router, real TLS/
-backup/zero-downtime production ops. These are Phase 6+ — see
-`agents/README.md`, `workflows/README.md`, `deployment/README.md` for
+etc.), payroll processing, resume screening/interview scheduling,
+WhatsApp/Gmail/Calendar integrations, actual n8n workflow definitions
+(infrastructure is up, workflows aren't built), wake-word always-listening
+voice activation, multi-agent orchestration beyond the single-turn action
+router, real TLS/backup/zero-downtime production ops. These are Phase 7+ —
+see `agents/README.md`, `workflows/README.md`, `deployment/README.md` for
 where each will land.

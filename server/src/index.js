@@ -5,6 +5,7 @@ import { initSockets } from './sockets/index.js';
 import { connectRedis } from './config/redis.js';
 import { pool } from './config/db.js';
 import { startWhisperServer, stopWhisperServer } from './services/voice.service.js';
+import { ensureBucket } from './services/storage.service.js';
 
 async function main() {
   await pool.query('SELECT 1');
@@ -12,6 +13,8 @@ async function main() {
 
   await connectRedis();
   console.log('[redis] connected');
+
+  await ensureBucket();
 
   await startWhisperServer();
 

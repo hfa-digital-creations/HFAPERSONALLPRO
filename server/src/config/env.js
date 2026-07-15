@@ -32,6 +32,14 @@ export const env = {
     port: Number(process.env.REDIS_PORT || 6379),
   },
 
+  minio: {
+    endPoint: process.env.MINIO_ENDPOINT || 'localhost',
+    port: Number(process.env.MINIO_PORT || 9000),
+    accessKey: process.env.MINIO_ROOT_USER || 'hfa_admin',
+    secretKey: process.env.MINIO_ROOT_PASSWORD || 'hfa_dev_password',
+    bucket: process.env.MINIO_BUCKET || 'hfa-os',
+  },
+
   jwt: {
     accessSecret: required('JWT_ACCESS_SECRET', 'dev_access_secret_change_me'),
     refreshSecret: required('JWT_REFRESH_SECRET', 'dev_refresh_secret_change_me'),

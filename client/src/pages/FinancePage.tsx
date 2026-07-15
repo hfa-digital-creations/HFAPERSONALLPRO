@@ -97,11 +97,11 @@ export function FinancePage() {
           <h2 className="mb-3 text-sm font-semibold text-slate-200">Expenses by category</h2>
           <ResponsiveContainer width="100%" height={220}>
             <BarChart data={chartData}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#1f2634" />
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--color-chart-grid)" />
               <XAxis dataKey="category" stroke="#64748b" fontSize={12} />
               <YAxis stroke="#64748b" fontSize={12} />
-              <Tooltip contentStyle={{ background: '#11151f', border: '1px solid #1f2634', borderRadius: 8 }} />
-              <Bar dataKey="total" fill="#6366f1" radius={[4, 4, 0, 0]} />
+              <Tooltip contentStyle={{ background: 'var(--color-chart-tooltip-bg)', border: '1px solid var(--color-chart-tooltip-border)', borderRadius: 8 }} />
+              <Bar dataKey="total" fill="#f97316" radius={[4, 4, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </Card>

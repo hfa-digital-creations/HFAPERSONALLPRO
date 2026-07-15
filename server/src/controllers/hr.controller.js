@@ -1,7 +1,7 @@
-import path from 'node:path';
 import { z } from 'zod';
 import { query } from '../config/db.js';
-import { generateOfferLetterFiles, UPLOADS_DIR } from '../services/documents.service.js';
+import { generateOfferLetterFiles } from '../services/documents.service.js';
+import { streamObjectToResponse } from '../services/storage.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 
@@ -39,8 +39,10 @@ export const generateOfferLetter = asyncHandler(async (req, res) => {
 });
 
 export const downloadOfferLetter = asyncHandler(async (req, res) => {
-  const relativePath = path.join('hr', `offer-${req.params.id}.pdf`);
-  res.download(path.join(UPLOADS_DIR, relativePath));
+  await streamObjectToResponse(`hr/offer-${req.params.id}.pdf`, res, {
+    filename: `offer-letter-${req.params.id}.pdf`,
+    contentType: 'application/pdf',
+  });
 });
 
 export const checkIn = asyncHandler(async (req, res) => {

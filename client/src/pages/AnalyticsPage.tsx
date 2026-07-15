@@ -15,7 +15,7 @@ import {
 import { api } from '@/lib/api';
 import { Card } from '@/components/ui/Card';
 
-const COLORS = ['#6366f1', '#f59e0b', '#10b981', '#ef4444', '#64748b', '#0ea5e9'];
+const COLORS = ['#f97316', '#f59e0b', '#ea580c', '#fdba74', '#ca8a04', '#b45309'];
 
 interface FinanceSummary {
   monthlyRevenue: { month: string; total: string }[];
@@ -71,11 +71,11 @@ export function AnalyticsPage() {
         ) : (
           <ResponsiveContainer width="100%" height={240}>
             <LineChart data={revenueData}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#1f2634" />
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--color-chart-grid)" />
               <XAxis dataKey="month" stroke="#64748b" fontSize={12} />
               <YAxis stroke="#64748b" fontSize={12} />
-              <Tooltip contentStyle={{ background: '#11151f', border: '1px solid #1f2634', borderRadius: 8 }} />
-              <Line type="monotone" dataKey="revenue" stroke="#6366f1" strokeWidth={2} dot={{ r: 3 }} />
+              <Tooltip contentStyle={{ background: 'var(--color-chart-tooltip-bg)', border: '1px solid var(--color-chart-tooltip-border)', borderRadius: 8 }} />
+              <Line type="monotone" dataKey="revenue" stroke="#f97316" strokeWidth={2} dot={{ r: 3 }} />
             </LineChart>
           </ResponsiveContainer>
         )}
@@ -95,7 +95,7 @@ export function AnalyticsPage() {
                   ))}
                 </Pie>
                 <Legend />
-                <Tooltip contentStyle={{ background: '#11151f', border: '1px solid #1f2634', borderRadius: 8 }} />
+                <Tooltip contentStyle={{ background: 'var(--color-chart-tooltip-bg)', border: '1px solid var(--color-chart-tooltip-border)', borderRadius: 8 }} />
               </PieChart>
             </ResponsiveContainer>
           )}
@@ -114,7 +114,7 @@ export function AnalyticsPage() {
                   ))}
                 </Pie>
                 <Legend />
-                <Tooltip contentStyle={{ background: '#11151f', border: '1px solid #1f2634', borderRadius: 8 }} />
+                <Tooltip contentStyle={{ background: 'var(--color-chart-tooltip-bg)', border: '1px solid var(--color-chart-tooltip-border)', borderRadius: 8 }} />
               </PieChart>
             </ResponsiveContainer>
           )}

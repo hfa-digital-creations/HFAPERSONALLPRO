@@ -1,0 +1,46 @@
+import { minioClient } from '../config/minioClient.js';
+import { env } from '../config/env.js';
+import { ApiError } from '../utils/apiError.js';
+
+export async function ensureBucket() {
+  const exists = await minioClient.bucketExists(env.minio.bucket).catch(() => false);
+  if (!exists) {
+    await minioClient.makeBucket(env.minio.bucket);
+    console.log(`[storage] created MinIO bucket "${env.minio.bucket}"`);
+  } else {
+    console.log(`[storage] MinIO bucket "${env.minio.bucket}" ready`);
+  }
+}
+
+export async function uploadBuffer(objectKey, buffer, contentType) {
+  await minioClient.putObject(env.minio.bucket, objectKey, buffer, buffer.length, {
+    'Content-Type': contentType,
+  });
+  return objectKey;
+}
+
+/**
+ * Streams an object straight into the Express response — keeps downloads
+ * behind our own auth middleware instead of handing out presigned MinIO
+ * URLs, and lets us set a friendly Content-Disposition filename.
+ */
+export async function streamObjectToResponse(objectKey, res, { filename, contentType } = {}) {
+  let stream;
+  try {
+    stream = await minioClient.getObject(env.minio.bucket, objectKey);
+  } catch (err) {
+    if (err.code === 'NoSuchKey' || err.code === 'NotFound') {
+      throw new ApiError(404, 'File not found in storage');
+    }
+    throw err;
+  }
+
+  if (contentType) res.set('Content-Type', contentType);
+  if (filename) res.set('Content-Disposition', `attachment; filename="${filename}"`);
+
+  await new Promise((resolve, reject) => {
+    stream.on('error', reject);
+    stream.on('end', resolve);
+    stream.pipe(res);
+  });
+}

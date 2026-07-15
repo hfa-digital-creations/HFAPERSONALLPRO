@@ -17,7 +17,7 @@ HFA-OS/
 ├── deployment/      Production docker-compose stack + deploy notes
 ├── docs/           Roadmap and architecture notes
 ├── scripts/        Dev helper scripts
-├── uploads/        Local file storage (gitignored contents)
+├── uploads/        Unused since Phase 6 (MinIO) — old dev files, gitignored
 └── backups/        DB backups (gitignored contents)
 ```
 
@@ -135,6 +135,16 @@ docker compose -f deployment/docker-compose.prod.yml exec server node src/db/mig
 
 Voice doesn't carry over to this image (Windows-only vendored binaries) —
 see `docker/README.md`.
+
+## File storage (MinIO)
+
+Proposals, invoices, and HR offer letters generate straight to the MinIO
+bucket brought up by `npm run db:up` (`MINIO_BUCKET` in `.env`, default
+`hfa-os`) — the server creates the bucket on startup if it doesn't exist.
+Downloads still go through the app's own authenticated `/api/*/download`
+routes (streamed server-side), not presigned MinIO URLs. Browse the bucket
+directly at the MinIO console: http://localhost:9001
+(`MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD` from `.env`).
 
 ## Resetting the database
 
