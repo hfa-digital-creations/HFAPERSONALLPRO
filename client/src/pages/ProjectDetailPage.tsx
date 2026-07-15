@@ -1,7 +1,7 @@
 import { type FormEvent, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Plus, CalendarClock, Wallet, KanbanSquare, List, Calendar as CalendarIcon, Zap, BookOpen, Clock, Layers, GanttChartSquare } from 'lucide-react';
+import { ArrowLeft, Plus, CalendarClock, Wallet, KanbanSquare, List, Calendar as CalendarIcon, Zap, BookOpen, Clock, Layers, GanttChartSquare, MessageSquare } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -15,6 +15,7 @@ import { ProjectDocsView } from '@/components/projects/ProjectDocsView';
 import { TimesheetView } from '@/components/projects/TimesheetView';
 import { SprintsView } from '@/components/projects/SprintsView';
 import { TimelineView } from '@/components/projects/TimelineView';
+import { ChatView } from '@/components/projects/ChatView';
 import type { Task } from '@/components/projects/taskTypes';
 
 interface Project {
@@ -38,6 +39,7 @@ const VIEWS = [
   { key: 'timesheet' as const, label: 'Timesheet', icon: Clock },
   { key: 'sprints' as const, label: 'Sprints', icon: Layers },
   { key: 'timeline' as const, label: 'Timeline', icon: GanttChartSquare },
+  { key: 'chat' as const, label: 'Chat', icon: MessageSquare },
 ];
 
 function money(value: string | null) {
@@ -51,7 +53,7 @@ export function ProjectDetailPage() {
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [view, setView] = useState<
-    'board' | 'list' | 'calendar' | 'automations' | 'docs' | 'timesheet' | 'sprints' | 'timeline'
+    'board' | 'list' | 'calendar' | 'automations' | 'docs' | 'timesheet' | 'sprints' | 'timeline' | 'chat'
   >('board');
 
   const { data: project } = useQuery<{ project: Project }>({
@@ -180,6 +182,7 @@ export function ProjectDetailPage() {
       {view === 'timesheet' && id && <TimesheetView projectId={id} />}
       {view === 'sprints' && id && <SprintsView projectId={id} />}
       {view === 'timeline' && id && <TimelineView projectId={id} />}
+      {view === 'chat' && id && <ChatView projectId={id} />}
 
       {selectedTaskId && <TaskDrawer taskId={selectedTaskId} onClose={() => setSelectedTaskId(null)} />}
     </div>

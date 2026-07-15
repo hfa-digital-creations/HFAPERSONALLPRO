@@ -33,6 +33,7 @@ import {
   deleteProjectDoc,
   listProjectDocVersions,
 } from '../controllers/projectDocs.controller.js';
+import { listChatMessages, sendChatMessage } from '../controllers/projectChat.controller.js';
 import {
   getRunningTimer,
   startTimer,
@@ -91,6 +92,9 @@ projectsRouter.patch('/automation-rules/:ruleId', toggleAutomationRule);
 projectsRouter.delete('/automation-rules/:ruleId', deleteAutomationRule);
 projectsRouter.get('/:projectId/automation-runs', listAutomationRuns);
 projectsRouter.get('/:projectId/timeline', getProjectTimeline);
+
+projectsRouter.get('/:projectId/chat', listChatMessages);
+projectsRouter.post('/:projectId/chat', sendChatMessage);
 
 projectsRouter.get('/:projectId/docs', listProjectDocs);
 projectsRouter.post('/:projectId/docs', createProjectDoc);

@@ -29,7 +29,8 @@ unmaintainable monolith.
 | **Phase 21** | Timeline/Gantt-lite view with real dependency-conflict detection | ✅ Built |
 | **Phase 22** | Timesheet CSV/PDF export | ✅ Built |
 | **Phase 23** | Billable time → invoice conversion | ✅ Built |
-| **Phase 24** | Real burndown chart (task status history log) | ✅ Built (this commit) |
+| **Phase 24** | Real burndown chart (task status history log) | ✅ Built |
+| **Phase 25** | Project Chat (realtime, Socket.IO) | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -764,22 +765,52 @@ mistake in a future letter body can't crash the request again.
   chart. Flagged in a code comment for whoever revisits reopened-task
   handling.
 
+## What "Phase 25 built" means concretely
+
+- **Project Chat, genuinely realtime** (migration 023:
+  `project_chat_messages`): a flat channel per project — distinct from
+  the per-task comment threads (Phase 14), which stay tied to one task.
+  Not the original spec's full workspace/multi-channel/thread system;
+  that's a separate, larger feature. New "Chat" tab in `ProjectDetailPage`.
+- **Fixed a structural gap that predates this phase**: `initSockets()` has
+  returned a configured Socket.IO server since Phase 1, but its only
+  caller (`server/src/index.js`) discarded the return value — nothing
+  outside `sockets/index.js` had any way to reach `io` and emit an event.
+  The realtime layer was wired but unreachable from every REST
+  controller. Fixed with a module-level singleton (`getIo()`), which is
+  what makes this phase (and any future realtime feature) possible.
+  Sockets now also handle `project:join`/`project:leave`, so a socket only
+  receives a project's messages while its owner is actually looking at
+  that project's Chat tab, not for every project it can access.
+  `sendChatMessage` writes the row and broadcasts it to
+  `project:${id}` — including back to the sender's own socket — and the
+  client renders messages *only* from that broadcast, never from the
+  POST's own response, so there's one source of truth instead of two
+  paths that could double up or drift.
+- **Verified the full realtime path twice**: once with a raw
+  `socket.io-client` script (connect with a real JWT, join the room, POST
+  a message via REST, confirm the socket delivers the broadcast within
+  seconds — proving the pipeline end-to-end outside the UI), then again
+  with two separate Playwright browser contexts open to the same
+  project's Chat tab simultaneously — sender types and sends, and the
+  second context (never reloaded, no polling) shows the message appear
+  live.
+
 ## Explicitly not built yet
 
-Payroll (12), Support Tickets (13), and the Work OS module (14–24:
+Payroll (12), Support Tickets (13), and the Work OS module (14–25:
 rich tasks, List/Calendar views, AI project actions, automation rules,
 Docs/Wiki, Time Tracking, Sprints/Epics, Timeline, timesheet export,
-billable time → invoice, real burndown) are done. Still not built,
-and why:
+billable time → invoice, real burndown, Project Chat) are done. Still
+not built, and why:
 
 **Achievable in this stack, just not scheduled yet:**
 - **Whiteboard / Mind Map**: infinite-canvas drawing — a real, substantial
   feature (its own rendering/interaction model), not an extension of any
   existing view.
-- **Chat channels/threads**: workspace- or project-level realtime chat,
-  distinct from the task comment threads already built (Phase 14) — would
-  reuse the Socket.IO connection that's wired but not yet emitting real
-  events.
+- **Multi-channel/threaded chat**: Phase 25 built one flat channel per
+  project; the original spec's full workspace-level, multi-channel,
+  threaded system (like Slack) is a larger, separate feature on top of it.
 
 **Structurally blocked — need something this environment doesn't have:**
 - **Resume screening / interview scheduling, Legal/Recruitment "agents"**:
