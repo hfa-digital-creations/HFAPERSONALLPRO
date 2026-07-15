@@ -26,7 +26,8 @@ unmaintainable monolith.
 | **Phase 18** | Project Docs/Wiki (nested pages, markdown, version history, knowledge search integration) | ✅ Built |
 | **Phase 19** | Time Tracking (timer, manual entries, per-task log, project timesheet) | ✅ Built |
 | **Phase 20** | Sprints/Epics (backlog, sprint board, story points) | ✅ Built |
-| **Phase 21** | Timeline/Gantt-lite view with real dependency-conflict detection | ✅ Built (this commit) |
+| **Phase 21** | Timeline/Gantt-lite view with real dependency-conflict detection | ✅ Built |
+| **Phase 22** | Timesheet CSV/PDF export | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -684,12 +685,26 @@ mistake in a future letter body can't crash the request again.
   Time Tracking addition (Phase 19). See "Explicitly not built yet" below
   for what's left from the original Work OS spec, and why.
 
+## What "Phase 22 built" means concretely
+
+- **Timesheet CSV/PDF export**: `GET /projects/:projectId/timesheet/export.csv`
+  streams a real per-entry CSV (date, task, team member, minutes,
+  billable, note — properly quote-escaped, verified with a note
+  containing a literal comma), and `.../export.pdf` renders a per-user
+  summary using the same `pdf-lib` renderer as invoices/payslips
+  (`generateTimesheetPdfBuffer` in `documents.service.js`). Both are
+  generated on-the-fly, not persisted — a timesheet report is
+  regenerable from live data, not a document someone re-downloads later
+  the way an invoice PDF is. New CSV/PDF buttons on the Timesheet tab.
+  Verified by actually triggering the browser's download event (not just
+  checking the API response) and reading back both downloaded files.
+
 ## Explicitly not built yet
 
-Payroll (12), Support Tickets (13), and the Work OS module (14–21:
+Payroll (12), Support Tickets (13), and the Work OS module (14–22:
 rich tasks, List/Calendar views, AI project actions, automation rules,
-Docs/Wiki, Time Tracking, Sprints/Epics, Timeline) are done. Still not
-built, and why:
+Docs/Wiki, Time Tracking, Sprints/Epics, Timeline, timesheet export)
+are done. Still not built, and why:
 
 **Achievable in this stack, just not scheduled yet:**
 - **Whiteboard / Mind Map**: infinite-canvas drawing — a real, substantial
@@ -699,8 +714,6 @@ built, and why:
   distinct from the task comment threads already built (Phase 14) — would
   reuse the Socket.IO connection that's wired but not yet emitting real
   events.
-- **CSV/PDF timesheet export**: the data exists (Phase 19); exporting it
-  is a real but separate feature.
 - **Billable time → invoice line items**: real Finance integration, but
   deciding how/when tracked hours become billing is a business-process
   question, not just data plumbing — deferred deliberately (Phase 19

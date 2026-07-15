@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { query } from '../config/db.js';
+import { generateTimesheetPdfBuffer } from '../services/documents.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 
@@ -103,4 +104,66 @@ export const getProjectTimesheet = asyncHandler(async (req, res) => {
     [req.params.projectId]
   );
   res.json({ timesheet: rows });
+});
+
+function csvField(value) {
+  const str = value === null || value === undefined ? '' : String(value);
+  return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+}
+
+export const exportTimesheetCsv = asyncHandler(async (req, res) => {
+  const { rows: project } = await query('SELECT name FROM projects WHERE id = $1', [req.params.projectId]);
+  const { rows } = await query(
+    `SELECT t.title AS task_title, u.name AS user_name, te.started_at, te.duration_minutes, te.is_billable, te.note
+     FROM time_entries te
+     JOIN tasks t ON t.id = te.task_id
+     JOIN users u ON u.id = te.user_id
+     WHERE te.project_id = $1 AND te.ended_at IS NOT NULL
+     ORDER BY te.started_at ASC`,
+    [req.params.projectId]
+  );
+
+  const header = ['Date', 'Task', 'Team Member', 'Minutes', 'Billable', 'Note'];
+  const lines = [header.join(',')];
+  for (const r of rows) {
+    lines.push(
+      [
+        csvField(new Date(r.started_at).toISOString().slice(0, 10)),
+        csvField(r.task_title),
+        csvField(r.user_name),
+        csvField(r.duration_minutes),
+        csvField(r.is_billable ? 'yes' : 'no'),
+        csvField(r.note),
+      ].join(',')
+    );
+  }
+
+  const filename = `timesheet-${(project[0]?.name || 'project').replace(/[^a-z0-9]+/gi, '-')}.csv`;
+  res.setHeader('Content-Type', 'text/csv');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.send(lines.join('\n'));
+});
+
+export const exportTimesheetPdf = asyncHandler(async (req, res) => {
+  const { rows: projectRows } = await query('SELECT name FROM projects WHERE id = $1', [req.params.projectId]);
+  const project = projectRows[0];
+  if (!project) throw new ApiError(404, 'Project not found');
+
+  const { rows: summary } = await query(
+    `SELECT u.name AS user_name,
+       COALESCE(SUM(te.duration_minutes), 0)::int AS total_minutes,
+       COALESCE(SUM(te.duration_minutes) FILTER (WHERE te.is_billable), 0)::int AS billable_minutes
+     FROM time_entries te
+     JOIN users u ON u.id = te.user_id
+     WHERE te.project_id = $1 AND te.ended_at IS NOT NULL
+     GROUP BY u.id, u.name
+     ORDER BY total_minutes DESC`,
+    [req.params.projectId]
+  );
+
+  const pdfBuffer = await generateTimesheetPdfBuffer(project.name, summary);
+  const filename = `timesheet-${project.name.replace(/[^a-z0-9]+/gi, '-')}.pdf`;
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.send(pdfBuffer);
 });

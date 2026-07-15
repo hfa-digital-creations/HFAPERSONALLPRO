@@ -1,7 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
-import { Clock } from 'lucide-react';
+import { Clock, Download, FileText } from 'lucide-react';
 import { api } from '@/lib/api';
+import { downloadFile } from '@/lib/download';
 import { Card } from '@/components/ui/Card';
+import { Button } from '@/components/ui/Button';
 
 interface TimesheetRow {
   user_id: string;
@@ -33,6 +35,23 @@ export function TimesheetView({ projectId }: TimesheetViewProps) {
 
   return (
     <div className="space-y-4">
+      <div className="flex justify-end gap-2">
+        <Button
+          variant="outline"
+          onClick={() => downloadFile(`/projects/${projectId}/timesheet/export.csv`, 'timesheet.csv')}
+          disabled={rows.length === 0}
+        >
+          <Download size={14} /> CSV
+        </Button>
+        <Button
+          variant="outline"
+          onClick={() => downloadFile(`/projects/${projectId}/timesheet/export.pdf`, 'timesheet.pdf')}
+          disabled={rows.length === 0}
+        >
+          <FileText size={14} /> PDF
+        </Button>
+      </div>
+
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Card className="flex items-center gap-3">
           <div className="rounded-lg bg-accent/15 p-2 text-accent-hover">

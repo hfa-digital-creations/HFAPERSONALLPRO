@@ -320,4 +320,59 @@ export async function generatePayslipFiles(payslip, employee, periodLabel) {
   return { pdfPath };
 }
 
+function formatDuration(minutes) {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return `${h}h ${m}m`;
+}
+
+export async function generateTimesheetPdfBuffer(projectName, rows) {
+  const pdfDoc = await PDFDocument.create();
+  const page = pdfDoc.addPage([595.28, 841.89]); // A4
+  const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const boldFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+
+  const margin = 50;
+  let y = 792;
+
+  const draw = (text, { size = 11, bold = false, color = rgb(0.1, 0.1, 0.12), x = margin } = {}) => {
+    page.drawText(text, { x, y, size, font: bold ? boldFont : font, color });
+    y -= size + 8;
+  };
+
+  draw(COMPANY_NAME, { size: 20, bold: true });
+  draw(`Timesheet — ${projectName}`, { size: 14, bold: true });
+  draw(`Generated ${new Date().toLocaleDateString('en-IN')}`, { size: 10, color: rgb(0.4, 0.4, 0.45) });
+  y -= 10;
+
+  const cols = { name: margin, total: 340, billable: 460 };
+  page.drawText('Team Member', { x: cols.name, y, size: 10, font: boldFont });
+  page.drawText('Total', { x: cols.total, y, size: 10, font: boldFont });
+  page.drawText('Billable', { x: cols.billable, y, size: 10, font: boldFont });
+  y -= 8;
+  page.drawLine({ start: { x: margin, y }, end: { x: 545, y }, thickness: 0.5, color: rgb(0.7, 0.7, 0.75) });
+  y -= 16;
+
+  let totalAll = 0;
+  let billableAll = 0;
+  for (const r of rows) {
+    page.drawText(String(r.user_name).slice(0, 40), { x: cols.name, y, size: 10, font });
+    page.drawText(formatDuration(r.total_minutes), { x: cols.total, y, size: 10, font });
+    page.drawText(formatDuration(r.billable_minutes), { x: cols.billable, y, size: 10, font });
+    totalAll += r.total_minutes;
+    billableAll += r.billable_minutes;
+    y -= 20;
+  }
+
+  y -= 6;
+  page.drawLine({ start: { x: 300, y }, end: { x: 545, y }, thickness: 0.5, color: rgb(0.7, 0.7, 0.75) });
+  y -= 18;
+
+  page.drawText('Total', { x: cols.name, y, size: 12, font: boldFont });
+  page.drawText(formatDuration(totalAll), { x: cols.total, y, size: 12, font: boldFont });
+  page.drawText(formatDuration(billableAll), { x: cols.billable, y, size: 12, font: boldFont });
+
+  return Buffer.from(await pdfDoc.save());
+}
+
 export { computeTotals };

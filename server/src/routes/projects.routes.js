@@ -41,6 +41,8 @@ import {
   listTaskTimeEntries,
   deleteTimeEntry,
   getProjectTimesheet,
+  exportTimesheetCsv,
+  exportTimesheetPdf,
 } from '../controllers/timeTracking.controller.js';
 import {
   listEpics,
@@ -101,6 +103,8 @@ projectsRouter.post('/tasks/:id/time/manual', addManualEntry);
 projectsRouter.get('/tasks/:id/time', listTaskTimeEntries);
 projectsRouter.delete('/time/:entryId', deleteTimeEntry);
 projectsRouter.get('/:projectId/timesheet', getProjectTimesheet);
+projectsRouter.get('/:projectId/timesheet/export.csv', exportTimesheetCsv);
+projectsRouter.get('/:projectId/timesheet/export.pdf', exportTimesheetPdf);
 
 projectsRouter.get('/:projectId/epics', listEpics);
 projectsRouter.post('/:projectId/epics', createEpic);
