@@ -14,6 +14,7 @@ import { hrRouter } from './hr.routes.js';
 import { systemRouter } from './system.routes.js';
 import { voiceRouter } from './voice.routes.js';
 import { dealsRouter } from './deals.routes.js';
+import { supportRouter } from './support.routes.js';
 
 export const apiRouter = Router();
 
@@ -34,3 +35,4 @@ apiRouter.use('/finance', financeRouter);
 apiRouter.use('/hr', hrRouter);
 apiRouter.use('/system', systemRouter);
 apiRouter.use('/voice', voiceRouter);
+apiRouter.use('/support', supportRouter);

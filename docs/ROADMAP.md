@@ -17,7 +17,8 @@ unmaintainable monolith.
 | **Phase 9** | Quotation → Invoice conversion | ✅ Built |
 | **Phase 10** | Deal → Proposal generation | ✅ Built |
 | **Phase 11** | AI Assistant voice/chat actions for Deals + Phase 9/10 conversions | ✅ Built |
-| **Phase 12** | Payroll (payroll runs, payslip PDFs, Finance integration) | ✅ Built (this commit) |
+| **Phase 12** | Payroll (payroll runs, payslip PDFs, Finance integration) | ✅ Built |
+| **Phase 13** | Support Tickets (new sidebar module) | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -414,16 +415,52 @@ mistake in a future letter body can't crash the request again.
   `/ai-assistant` (fixed in Phase 11) and was extended to actually exercise
   new tabs added this phase rather than just checking the page loads.
 
+## What "Phase 13 built" means concretely
+
+- **Support Tickets** (migration 015: `support_tickets`, `ticket_comments`):
+  the first of the "other specialized agents (Sales, Legal, Support,
+  Recruitment, etc.)" the roadmap had listed as not built. Scoped to what's
+  real without a customer-facing portal: internal ticket tracking against
+  existing clients (optional link, not required), priority
+  (low/medium/high/urgent) and status (open/in_progress/resolved/closed),
+  assignment, and a comment timeline — no SLAs, no email-in, no
+  customer-facing reply channel, since building a real one of those needs
+  either a mail server integration or a public-facing auth surface this
+  project doesn't have yet. New "Support" item in the sidebar (between CRM
+  and Projects), with status filters, inline expand-to-view comments, and
+  status/priority editing without leaving the list. Verified end-to-end
+  in-browser: created a ticket, added a comment, changed its status and
+  priority, confirmed all three persisted and rendered correctly, then
+  cleaned up the test rows.
+
 ## Explicitly not built yet
 
-The other ~15+ specialized agents (Sales, Legal, Support, Recruitment,
-etc.), payroll processing, resume screening/interview scheduling,
-WhatsApp/Gmail/Calendar integrations, actual n8n workflow definitions
-(infrastructure is up, workflows aren't built), multi-agent orchestration
-beyond the single-turn action router, real TLS/backup/zero-downtime
-production ops, and the large remainder of the enterprise-CRM spec
-(multi-tenant billing, workflow builder, support tickets, marketing
-campaigns, customer/vendor/partner portals, Stripe/Razorpay/WhatsApp/Meta
-live integrations). These are Phase 9+ — see `agents/README.md`,
-`workflows/README.md`, `deployment/README.md` for
-where each will land.
+Payroll (Phase 12) and Support Tickets (Phase 13) are done. Still not
+built, and why:
+
+- **Resume screening / interview scheduling, Legal/Recruitment "agents"**:
+  no real scope has been defined for these beyond the original spec's
+  one-line mentions — building them would mean inventing requirements
+  rather than implementing agreed ones.
+- **WhatsApp/Gmail/Calendar integrations, Stripe/Razorpay live payments**:
+  need real third-party API credentials and business accounts (Meta
+  Business verification, a payment gateway merchant account) that don't
+  exist in this environment and shouldn't be fabricated or stubbed as if
+  real.
+- **Actual n8n workflow definitions**: the n8n *infrastructure* is up
+  (Phase 3), but building real workflows (e.g. "invoice paid → email
+  receipt") needs working SMTP credentials to verify against — building
+  one untested would be exactly the kind of unverified claim this project
+  has avoided everywhere else.
+- **Multi-tenant SaaS billing, Kubernetes, a workflow builder,
+  customer/vendor/partner portals**: this is a different product
+  architecture (see the Phase 8 note on the enterprise-CRM spec vs. this
+  app's actual Vite/Express/Postgres stack) — a from-scratch rewrite, not
+  an incremental phase.
+- **Real TLS/backup/zero-downtime production ops**: needs an actual VPS to
+  configure against (Phase 5 built the Docker/nginx scaffolding but
+  deliberately didn't fake a live deployment).
+- **Multi-agent orchestration** beyond the single-turn regex action router
+  (Phase 2/11): real intent parsing via Ollama function-calling, multi-turn
+  slot filling. A genuine upgrade, not a blocker — the current router
+  covers every voice/chat action the app supports today.

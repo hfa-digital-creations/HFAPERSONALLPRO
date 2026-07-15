@@ -15,12 +15,14 @@ import {
   Settings,
   Search,
   UserSquare2,
+  LifeBuoy,
 } from 'lucide-react';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/ai-assistant', label: 'AI Assistant', icon: Bot },
   { to: '/crm', label: 'CRM', icon: Users },
+  { to: '/support', label: 'Support', icon: LifeBuoy },
   { to: '/projects', label: 'Projects', icon: KanbanSquare },
   { to: '/finance', label: 'Finance', icon: Wallet },
   { to: '/hr', label: 'HR', icon: UserSquare2 },
