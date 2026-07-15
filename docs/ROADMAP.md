@@ -25,7 +25,8 @@ unmaintainable monolith.
 | **Phase 17** | Automation rules engine (trigger → action) + real Dashboard notifications | ✅ Built |
 | **Phase 18** | Project Docs/Wiki (nested pages, markdown, version history, knowledge search integration) | ✅ Built |
 | **Phase 19** | Time Tracking (timer, manual entries, per-task log, project timesheet) | ✅ Built |
-| **Phase 20** | Sprints/Epics (backlog, sprint board, story points) | ✅ Built (this commit) |
+| **Phase 20** | Sprints/Epics (backlog, sprint board, story points) | ✅ Built |
+| **Phase 21** | Timeline/Gantt-lite view with real dependency-conflict detection | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -652,6 +653,36 @@ mistake in a future letter body can't crash the request again.
   hallucinating competitor data without a real search key. A real
   burndown is a legitimate future phase once task status changes are
   logged with timestamps.
+
+## What "Phase 21 built" means concretely
+
+- **Timeline/Gantt-lite view** (8th and final tab in this Work OS build-
+  out): a real horizontal schedule using data that already existed —
+  `start_date`/`due_date` (Phase 14) and `task_dependencies` (Phase 14) —
+  rather than a decorative chart. New `GET /api/projects/:projectId/timeline`
+  returns scheduled tasks plus their dependency edges in one call. Plain
+  CSS Grid (`gridTemplateColumns`/`gridColumn` per bar), no charting
+  library, consistent with List/Calendar (Phase 15) staying dependency-
+  free. Tasks missing a start or due date can't be plotted on an axis —
+  shown in a separate "Not Scheduled" list instead of being silently
+  dropped.
+- **Real, computed conflict detection**, not decoration: a task is flagged
+  if it starts before a task it depends on has finished — genuinely
+  derived from the dependency graph, so it catches an actual scheduling
+  problem (e.g. "Build" starting before "Design" is due) rather than just
+  visualizing dates. Verified with three tasks (one clean 2-step
+  dependency chain plus one deliberately-conflicting pair) and confirmed
+  only the genuinely conflicting task got flagged.
+- **Bug caught in the first verification screenshot, fixed before
+  shipping**: CSS Grid's auto-placement algorithm didn't reliably keep
+  each task's label and bar on the same row — with only column position
+  set explicitly, labels and bars from different tasks visually collided.
+  Fixed by explicitly assigning `gridRow` per task instead of relying on
+  auto-placement.
+- **This closes out the three items explicitly planned after Phase 17**
+  (Docs/Wiki, Sprints/Epics, Timeline), plus the unplanned but logical
+  Time Tracking addition (Phase 19). See "Explicitly not built yet" below
+  for what's left from the original Work OS spec, and why.
 
 ## Explicitly not built yet
 

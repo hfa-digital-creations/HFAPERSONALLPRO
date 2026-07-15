@@ -23,6 +23,7 @@ import {
   toggleAutomationRule,
   deleteAutomationRule,
   listAutomationRuns,
+  getProjectTimeline,
 } from '../controllers/projects.controller.js';
 import {
   listProjectDocs,
@@ -84,6 +85,7 @@ projectsRouter.post('/:projectId/automation-rules', createAutomationRule);
 projectsRouter.patch('/automation-rules/:ruleId', toggleAutomationRule);
 projectsRouter.delete('/automation-rules/:ruleId', deleteAutomationRule);
 projectsRouter.get('/:projectId/automation-runs', listAutomationRuns);
+projectsRouter.get('/:projectId/timeline', getProjectTimeline);
 
 projectsRouter.get('/:projectId/docs', listProjectDocs);
 projectsRouter.post('/:projectId/docs', createProjectDoc);

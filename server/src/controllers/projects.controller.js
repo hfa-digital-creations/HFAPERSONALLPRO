@@ -393,3 +393,25 @@ export const listAutomationRuns = asyncHandler(async (req, res) => {
   );
   res.json({ runs: rows });
 });
+
+export const getProjectTimeline = asyncHandler(async (req, res) => {
+  const [tasks, dependencies] = await Promise.all([
+    query(
+      `SELECT t.id, t.title, t.status, t.priority, t.start_date, t.due_date, u.name AS assignee_name
+       FROM tasks t
+       LEFT JOIN users u ON u.id = t.assignee_id
+       WHERE t.project_id = $1 AND t.parent_task_id IS NULL
+       ORDER BY t.start_date ASC NULLS LAST, t.due_date ASC NULLS LAST`,
+      [req.params.projectId]
+    ),
+    query(
+      `SELECT td.task_id, td.depends_on_task_id
+       FROM task_dependencies td
+       JOIN tasks t ON t.id = td.task_id
+       WHERE t.project_id = $1`,
+      [req.params.projectId]
+    ),
+  ]);
+
+  res.json({ tasks: tasks.rows, dependencies: dependencies.rows });
+});

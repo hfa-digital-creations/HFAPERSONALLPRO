@@ -1,7 +1,7 @@
 import { type FormEvent, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Plus, CalendarClock, Wallet, KanbanSquare, List, Calendar as CalendarIcon, Zap, BookOpen, Clock, Layers } from 'lucide-react';
+import { ArrowLeft, Plus, CalendarClock, Wallet, KanbanSquare, List, Calendar as CalendarIcon, Zap, BookOpen, Clock, Layers, GanttChartSquare } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -14,6 +14,7 @@ import { AutomationRulesView } from '@/components/projects/AutomationRulesView';
 import { ProjectDocsView } from '@/components/projects/ProjectDocsView';
 import { TimesheetView } from '@/components/projects/TimesheetView';
 import { SprintsView } from '@/components/projects/SprintsView';
+import { TimelineView } from '@/components/projects/TimelineView';
 import type { Task } from '@/components/projects/taskTypes';
 
 interface Project {
@@ -36,6 +37,7 @@ const VIEWS = [
   { key: 'docs' as const, label: 'Docs', icon: BookOpen },
   { key: 'timesheet' as const, label: 'Timesheet', icon: Clock },
   { key: 'sprints' as const, label: 'Sprints', icon: Layers },
+  { key: 'timeline' as const, label: 'Timeline', icon: GanttChartSquare },
 ];
 
 function money(value: string | null) {
@@ -48,7 +50,9 @@ export function ProjectDetailPage() {
   const queryClient = useQueryClient();
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
-  const [view, setView] = useState<'board' | 'list' | 'calendar' | 'automations' | 'docs' | 'timesheet' | 'sprints'>('board');
+  const [view, setView] = useState<
+    'board' | 'list' | 'calendar' | 'automations' | 'docs' | 'timesheet' | 'sprints' | 'timeline'
+  >('board');
 
   const { data: project } = useQuery<{ project: Project }>({
     queryKey: ['project', id],
@@ -175,6 +179,7 @@ export function ProjectDetailPage() {
       {view === 'docs' && id && <ProjectDocsView projectId={id} />}
       {view === 'timesheet' && id && <TimesheetView projectId={id} />}
       {view === 'sprints' && id && <SprintsView projectId={id} />}
+      {view === 'timeline' && id && <TimelineView projectId={id} />}
 
       {selectedTaskId && <TaskDrawer taskId={selectedTaskId} onClose={() => setSelectedTaskId(null)} />}
     </div>
