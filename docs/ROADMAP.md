@@ -23,7 +23,8 @@ unmaintainable monolith.
 | **Phase 15** | Task List (sortable/filterable) and Calendar views | ✅ Built |
 | **Phase 16** | AI Assistant project/task actions (create project/task, overdue tasks, progress summary) | ✅ Built |
 | **Phase 17** | Automation rules engine (trigger → action) + real Dashboard notifications | ✅ Built |
-| **Phase 18** | Project Docs/Wiki (nested pages, markdown, version history, knowledge search integration) | ✅ Built (this commit) |
+| **Phase 18** | Project Docs/Wiki (nested pages, markdown, version history, knowledge search integration) | ✅ Built |
+| **Phase 19** | Time Tracking (timer, manual entries, per-task log, project timesheet) | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -591,6 +592,36 @@ mistake in a future letter body can't crash the request again.
   the embedding call took longer than that) and fixed by awaiting the
   re-index inside the request instead of backgrounding it — confirmed
   fixed with zero delay between three consecutive saves.
+
+## What "Phase 19 built" means concretely
+
+- **Time Tracking** (migration 019: `time_entries`): the "Time Tracking:
+  Manual, Timer, Timesheets, Billable" line from the Work OS spec. A
+  running timer is just a row with `ended_at IS NULL`; a partial unique
+  index (`WHERE ended_at IS NULL`) enforces one running timer per user —
+  a person can't genuinely track two tasks at once, so the app doesn't
+  pretend otherwise, and starting a second timer 409s with a clear message
+  naming which task is already running. Manual entries (a duration typed
+  in directly, with a note and a billable/non-billable flag) use the same
+  table and the same "completed entry" shape, so timesheet aggregation
+  doesn't need to special-case them.
+- **Task Detail Drawer** gained a Time Tracking section: Start/Stop with a
+  live-ticking elapsed display while running, a manual-entry form, and a
+  per-task log with a running total. **New "Timesheet" tab** (6th view) in
+  `ProjectDetailPage`: per-team-member totals (total vs. billable minutes,
+  entry count) for the whole project.
+- **Bug caught before it shipped**: the task's time-entries list query had
+  no filter on `ended_at`, so the currently-running timer showed up twice
+  — once in the "Running" banner, once again in the completed-entries list
+  as a confusing "Ashek — 0m" line (duration is null until stopped).
+  Caught visually in the first verification screenshot, fixed by filtering
+  the completed-entries view to `ended_at IS NOT NULL` entries only.
+- **Deliberately not built**: converting billable time into an actual
+  invoice line item (real Finance integration, but a separate, larger
+  feature — deciding how/when billable hours become billing is a business
+  process question, not just a data-plumbing one) and CSV/PDF timesheet
+  export (the spec's "Reports > Export PDF/Excel/CSV" — a real feature,
+  just not in this slice).
 
 ## Explicitly not built yet
 

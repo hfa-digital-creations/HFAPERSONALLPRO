@@ -32,6 +32,15 @@ import {
   deleteProjectDoc,
   listProjectDocVersions,
 } from '../controllers/projectDocs.controller.js';
+import {
+  getRunningTimer,
+  startTimer,
+  stopTimer,
+  addManualEntry,
+  listTaskTimeEntries,
+  deleteTimeEntry,
+  getProjectTimesheet,
+} from '../controllers/timeTracking.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
@@ -70,3 +79,11 @@ projectsRouter.get('/docs/:id', getProjectDoc);
 projectsRouter.patch('/docs/:id', updateProjectDoc);
 projectsRouter.delete('/docs/:id', deleteProjectDoc);
 projectsRouter.get('/docs/:id/versions', listProjectDocVersions);
+
+projectsRouter.get('/time/running', getRunningTimer);
+projectsRouter.post('/tasks/:id/time/start', startTimer);
+projectsRouter.post('/tasks/:id/time/stop', stopTimer);
+projectsRouter.post('/tasks/:id/time/manual', addManualEntry);
+projectsRouter.get('/tasks/:id/time', listTaskTimeEntries);
+projectsRouter.delete('/time/:entryId', deleteTimeEntry);
+projectsRouter.get('/:projectId/timesheet', getProjectTimesheet);

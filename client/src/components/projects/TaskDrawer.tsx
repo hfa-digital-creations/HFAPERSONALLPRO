@@ -1,4 +1,4 @@
-import { type FormEvent, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   X,
@@ -8,6 +8,9 @@ import {
   Link2,
   Trash2,
   CheckSquare,
+  Timer,
+  Play,
+  Square,
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
@@ -57,6 +60,22 @@ interface Comment {
   body: string;
   author_name: string | null;
   created_at: string;
+}
+
+interface TimeEntry {
+  id: string;
+  user_name: string | null;
+  duration_minutes: number | null;
+  is_billable: boolean;
+  note: string | null;
+  ended_at: string | null;
+}
+
+interface RunningTimer {
+  id: string;
+  task_id: string;
+  task_title: string;
+  started_at: string;
 }
 
 interface Attachment {
@@ -116,6 +135,10 @@ export function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   const [newChecklistTitle, setNewChecklistTitle] = useState('');
   const [newItemText, setNewItemText] = useState<Record<string, string>>({});
   const [depTaskId, setDepTaskId] = useState('');
+  const [manualMinutes, setManualMinutes] = useState('');
+  const [manualNote, setManualNote] = useState('');
+  const [manualBillable, setManualBillable] = useState(true);
+  const [nowTick, setNowTick] = useState(() => Date.now());
 
   const { data, isLoading } = useQuery<TaskDetail>({
     queryKey: ['task-detail', taskId],
@@ -132,6 +155,24 @@ export function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
     queryFn: async () => (await api.get(`/projects/${data!.task.project_id}/tasks`)).data,
     enabled: !!data?.task.project_id,
   });
+
+  const { data: timeEntriesData } = useQuery<{ entries: TimeEntry[] }>({
+    queryKey: ['task-time-entries', taskId],
+    queryFn: async () => (await api.get(`/projects/tasks/${taskId}/time`)).data,
+  });
+
+  const { data: runningTimerData } = useQuery<{ timer: RunningTimer | null }>({
+    queryKey: ['running-timer'],
+    queryFn: async () => (await api.get('/projects/time/running')).data,
+    refetchInterval: 30000,
+  });
+
+  const timerRunningOnThisTask = runningTimerData?.timer?.task_id === taskId;
+  useEffect(() => {
+    if (!timerRunningOnThisTask) return;
+    const interval = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, [timerRunningOnThisTask]);
 
   function invalidate() {
     queryClient.invalidateQueries({ queryKey: ['task-detail', taskId] });
@@ -213,6 +254,42 @@ export function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
     onSuccess: invalidate,
   });
 
+  function invalidateTime() {
+    queryClient.invalidateQueries({ queryKey: ['task-time-entries', taskId] });
+    queryClient.invalidateQueries({ queryKey: ['running-timer'] });
+  }
+
+  const startTimer = useMutation({
+    mutationFn: async () => (await api.post(`/projects/tasks/${taskId}/time/start`)).data,
+    onSuccess: invalidateTime,
+  });
+
+  const stopTimer = useMutation({
+    mutationFn: async () => (await api.post(`/projects/tasks/${taskId}/time/stop`)).data,
+    onSuccess: invalidateTime,
+  });
+
+  const addManualTime = useMutation({
+    mutationFn: async () =>
+      (
+        await api.post(`/projects/tasks/${taskId}/time/manual`, {
+          durationMinutes: Number(manualMinutes),
+          note: manualNote || undefined,
+          isBillable: manualBillable,
+        })
+      ).data,
+    onSuccess: () => {
+      setManualMinutes('');
+      setManualNote('');
+      invalidateTime();
+    },
+  });
+
+  const deleteTimeEntry = useMutation({
+    mutationFn: async (entryId: string) => api.delete(`/projects/time/${entryId}`),
+    onSuccess: invalidateTime,
+  });
+
   if (isLoading || !data) {
     return (
       <div className="fixed inset-y-0 right-0 z-50 w-full max-w-lg border-l border-surface-border bg-surface p-6 shadow-2xl">
@@ -222,6 +299,10 @@ export function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   }
 
   const t = data.task;
+  // The currently-running entry (ended_at: null) is already shown in the
+  // "Running" banner above — listing it again here would show a
+  // confusing "0m" line for time that hasn't finished being tracked yet.
+  const completedTimeEntries = timeEntriesData?.entries.filter((e) => e.ended_at) ?? [];
 
   return (
     <>
@@ -428,6 +509,91 @@ export function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
               />
               <Button type="submit" variant="outline" disabled={createChecklist.isPending}>
                 <Plus size={14} />
+              </Button>
+            </form>
+          </div>
+
+          {/* Time Tracking */}
+          <div>
+            <p className="mb-2 flex items-center gap-1 text-xs font-semibold uppercase text-slate-500">
+              <Timer size={12} /> Time Tracking
+            </p>
+
+            {timerRunningOnThisTask && runningTimerData?.timer ? (
+              <div className="mb-2 flex items-center justify-between rounded-lg border border-accent/30 bg-accent/5 px-3 py-2">
+                <span className="text-xs text-accent-hover">
+                  Running — {formatEstimate(Math.max(1, Math.round((nowTick - new Date(runningTimerData.timer.started_at).getTime()) / 60000)))}
+                </span>
+                <Button variant="outline" onClick={() => stopTimer.mutate()} disabled={stopTimer.isPending}>
+                  <Square size={12} /> Stop
+                </Button>
+              </div>
+            ) : (
+              <Button
+                type="button"
+                variant="outline"
+                className="mb-2"
+                onClick={() => startTimer.mutate()}
+                disabled={startTimer.isPending || !!runningTimerData?.timer}
+              >
+                <Play size={12} />
+                {runningTimerData?.timer ? `Timer running on "${runningTimerData.timer.task_title}"` : 'Start Timer'}
+              </Button>
+            )}
+
+            <div className="space-y-1.5">
+              {completedTimeEntries.map((e) => (
+                <div key={e.id} className="flex items-center justify-between text-xs">
+                  <span className="text-slate-400">
+                    {e.user_name || 'Unknown'} — {formatEstimate(e.duration_minutes) || '0m'}
+                    {!e.is_billable && <span className="ml-1 text-slate-600">(non-billable)</span>}
+                    {e.note && <span className="ml-1 text-slate-600">— {e.note}</span>}
+                  </span>
+                  <button onClick={() => deleteTimeEntry.mutate(e.id)} className="text-slate-600 hover:text-red-400">
+                    <Trash2 size={11} />
+                  </button>
+                </div>
+              ))}
+              {completedTimeEntries.length === 0 && <p className="text-xs text-slate-600">No time logged yet.</p>}
+              {completedTimeEntries.length > 0 && (
+                <p className="pt-1 text-xs font-medium text-slate-400">
+                  Total: {formatEstimate(completedTimeEntries.reduce((sum, e) => sum + (e.duration_minutes || 0), 0))}
+                </p>
+              )}
+            </div>
+
+            <form
+              onSubmit={(e: FormEvent) => {
+                e.preventDefault();
+                if (!manualMinutes || Number(manualMinutes) <= 0) return;
+                addManualTime.mutate();
+              }}
+              className="mt-2 flex flex-wrap items-center gap-2"
+            >
+              <Input
+                type="number"
+                placeholder="Minutes"
+                value={manualMinutes}
+                onChange={(e) => setManualMinutes(e.target.value)}
+                className="w-24"
+              />
+              <Input
+                placeholder="Note (optional)"
+                value={manualNote}
+                onChange={(e) => setManualNote(e.target.value)}
+                className="flex-1"
+              />
+              <label className="flex items-center gap-1 text-xs text-slate-400">
+                <input
+                  type="checkbox"
+                  checked={manualBillable}
+                  onChange={(e) => setManualBillable(e.target.checked)}
+                  className="rounded"
+                />
+                Billable
+              </label>
+              <Button type="submit" variant="outline" disabled={addManualTime.isPending}>
+                <Plus size={14} /> Log
               </Button>
             </form>
           </div>
