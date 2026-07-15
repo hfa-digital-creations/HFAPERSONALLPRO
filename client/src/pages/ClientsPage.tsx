@@ -84,10 +84,7 @@ export function ClientsPage() {
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold text-slate-100">CRM</h1>
-          <p className="text-sm text-slate-500">Every client, project, and follow-up in one place.</p>
-        </div>
+        <p className="text-sm text-slate-500">Every client, project, and follow-up in one place.</p>
         <Button onClick={() => setShowForm((v) => !v)}>
           <Plus size={16} /> New Client
         </Button>

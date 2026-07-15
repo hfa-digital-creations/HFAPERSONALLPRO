@@ -12,7 +12,8 @@ unmaintainable monolith.
 | **Phase 4** | Finance, HR, analytics, reporting, server monitoring | ✅ Built |
 | **Phase 5** | Proactive recommendations, full voice control, production deploy | ✅ Built |
 | **Phase 6** | Bug fixes from code review, MinIO file storage wiring | ✅ Built |
-| **Phase 7** | Full CRM (activity timeline, pipeline), AI chat persistence fix, wake-word voice | ✅ Built (this commit) |
+| **Phase 7** | Full CRM (activity timeline, pipeline), AI chat persistence fix, wake-word voice | ✅ Built |
+| **Phase 8** | Currency/wake-word/UX fixes, Projects creation+task kanban, Deals/Sales Pipeline | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -251,6 +252,45 @@ mistake in a future letter body can't crash the request again.
   Fixed by reading those callbacks through refs instead, so the effect only
   depends on the `enabled` flag.
 
+## What "Phase 8 built" means concretely
+
+- **Fixes from user-reported issues**: the LLM was writing `$` in free-form
+  text (CEO digest, general chat) because nothing told it which currency to
+  use, even though the underlying data was already in rupees — fixed by
+  adding explicit currency instructions to the CEO Agent system prompt and
+  the digest prompt. PDF/DOCX generation deliberately still uses "Rs." —
+  pdf-lib's standard font can't render the ₹ glyph without an embedded
+  Unicode font. Wake word gained visible "Last heard: ..." feedback and
+  surfaced mic-permission errors instead of failing silently, plus
+  punctuation-tolerant matching, since real mic input isn't as clean as the
+  synthesized audio it was verified against. The AI Assistant header's
+  History/New Chat/Voice/Wake-word buttons now wrap as a group instead of
+  each button's label wrapping mid-word on narrower viewports.
+- **Projects was read-only** — a kanban board with no way to create a
+  project, open one, or manage its tasks, despite the backend already
+  supporting all of that since Phase 1. Added the missing
+  `GET /projects/:id` endpoint and built out project creation, drag-and-drop
+  between status columns, a project detail page, and a per-project task
+  kanban (todo/in_progress/review/done) with drag-and-drop and inline task
+  creation.
+- **Deals / Sales Pipeline** (migration 012: `pipelines`, `pipeline_stages`,
+  `deals`): a real CRM primitive distinct from a client's own lead/active/
+  paused/churned status (the relationship) and distinct from a proposal
+  (a document) — a deal is the opportunity itself, at a value, at a stage,
+  with a probability. Seeded with one default 5-stage pipeline
+  (Qualification 10% → Proposal Sent 35% → Negotiation 65% → Closed Won
+  100% / Closed Lost 0%). New "Deals" tab alongside "Contacts" inside the
+  CRM menu (`CrmPage.tsx` wraps both) with a kanban board, drag-and-drop
+  stage changes, and real computed pipeline metrics — open pipeline value,
+  weighted forecast (`Σ value × stage probability`), won value, win rate —
+  verified against hand-calculated numbers, not just "renders without
+  crashing." This was scoped deliberately narrow out of a much larger
+  enterprise-CRM spec (multi-tenant SaaS, 50+ modules, Stripe/Razorpay/
+  WhatsApp/Meta live integrations, Kubernetes) that isn't achievable as a
+  single build — see the conversation history for the full reasoning on
+  why, and `agents/README.md`/`docs/ROADMAP.md` for where the rest could
+  land incrementally if pursued.
+
 ## Explicitly not built yet
 
 The other ~15+ specialized agents (Sales, Legal, Support, Recruitment,
@@ -258,6 +298,9 @@ etc.), payroll processing, resume screening/interview scheduling,
 WhatsApp/Gmail/Calendar integrations, actual n8n workflow definitions
 (infrastructure is up, workflows aren't built), multi-agent orchestration
 beyond the single-turn action router, real TLS/backup/zero-downtime
-production ops. These are Phase 8+ — see `agents/README.md`,
+production ops, and the large remainder of the enterprise-CRM spec
+(multi-tenant billing, workflow builder, support tickets, marketing
+campaigns, customer/vendor/partner portals, Stripe/Razorpay/WhatsApp/Meta
+live integrations). These are Phase 9+ — see `agents/README.md`,
 `workflows/README.md`, `deployment/README.md` for
 where each will land.

@@ -5,7 +5,7 @@ import { LoginPage } from '@/pages/LoginPage';
 import { RegisterPage } from '@/pages/RegisterPage';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { AiAssistantPage } from '@/pages/AiAssistantPage';
-import { ClientsPage } from '@/pages/ClientsPage';
+import { CrmPage } from '@/pages/CrmPage';
 import { ClientDetailPage } from '@/pages/ClientDetailPage';
 import { ProjectsPage } from '@/pages/ProjectsPage';
 import { ProjectDetailPage } from '@/pages/ProjectDetailPage';
@@ -31,7 +31,7 @@ export default function App() {
         <Route element={<AppShell />}>
           <Route path="/" element={<DashboardPage />} />
           <Route path="/ai-assistant" element={<AiAssistantPage />} />
-          <Route path="/crm" element={<ClientsPage />} />
+          <Route path="/crm" element={<CrmPage />} />
           <Route path="/crm/:id" element={<ClientDetailPage />} />
           <Route path="/projects" element={<ProjectsPage />} />
           <Route path="/projects/:id" element={<ProjectDetailPage />} />

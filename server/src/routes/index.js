@@ -13,6 +13,7 @@ import { financeRouter } from './finance.routes.js';
 import { hrRouter } from './hr.routes.js';
 import { systemRouter } from './system.routes.js';
 import { voiceRouter } from './voice.routes.js';
+import { dealsRouter } from './deals.routes.js';
 
 export const apiRouter = Router();
 
@@ -20,6 +21,7 @@ apiRouter.get('/health', (req, res) => res.json({ status: 'ok', time: new Date()
 
 apiRouter.use('/auth', authRouter);
 apiRouter.use('/clients', clientsRouter);
+apiRouter.use('/deals', dealsRouter);
 apiRouter.use('/projects', projectsRouter);
 apiRouter.use('/dashboard', dashboardRouter);
 apiRouter.use('/ai', aiRouter);
