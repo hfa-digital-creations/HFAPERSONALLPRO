@@ -149,4 +149,46 @@ export const hrTools = [
       };
     },
   },
+  {
+    name: 'get_employee_attendance_summary',
+    module: 'hr',
+    description: "Report an employee's attendance: how many days present and how many late check-ins over a recent window.",
+    destructive: false,
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Employee name or partial name' },
+        days: { type: 'number', description: 'Look-back window in days, default 30' },
+      },
+      required: ['name'],
+    },
+    handler: async (args) => {
+      const employee = await findEmployeeByName(args.name);
+      if (!employee) return { content: `I couldn't find an employee matching "${args.name}".` };
+
+      const days = args.days || 30;
+      // is_late computed in SQL (::time), not JS Date.getHours() — the
+      // latter reinterprets the timestamp using Node's local timezone
+      // rather than Postgres's, which can silently disagree with the
+      // timezone the check-in was stored under (see getAttendanceReport's
+      // comment in hr.controller.js for the live bug this avoids).
+      const { rows } = await query(
+        `SELECT a.check_in,
+           CASE WHEN s.start_time < s.end_time AND a.check_in IS NOT NULL
+                THEN (a.check_in::time > s.start_time) END AS is_late
+         FROM attendance a
+         LEFT JOIN shifts s ON s.id = $2
+         WHERE a.employee_id = $1 AND a.work_date >= CURRENT_DATE - $3::int`,
+        [employee.id, employee.shift_id, days]
+      );
+
+      const present = rows.filter((r) => r.check_in).length;
+      const late = rows.filter((r) => r.is_late).length;
+
+      return {
+        content: `${employee.name} was present ${present} of the last ${days} days, with ${late} late check-in(s).`,
+        meta: { kind: 'attendance_summary', employeeId: employee.id, present, late, days },
+      };
+    },
+  },
 ];

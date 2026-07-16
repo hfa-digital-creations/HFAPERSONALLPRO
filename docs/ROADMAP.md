@@ -41,7 +41,8 @@ unmaintainable monolith.
 | **Phase 33** | Continuous hands-free voice session (VAD-gated multi-command listening, barge-in, session timeout) | ✅ Built |
 | **Phase 34** | Streaming voice pipeline: token-by-token replies, sentence-pipelined TTS, Ollama cold-start fix | ✅ Built |
 | **Phase 35** | Enterprise HRMS, part 1: employee master & org structure (departments/branches/designations, full profile, documents, org chart, timeline) | ✅ Built |
-| **Phase 36** | Enterprise HRMS, part 2: leave management overhaul (leave types, computed balances, holiday calendar, leave calendar view) | ✅ Built (this commit) |
+| **Phase 36** | Enterprise HRMS, part 2: leave management overhaul (leave types, computed balances, holiday calendar, leave calendar view) | ✅ Built |
+| **Phase 37** | Enterprise HRMS, part 3: attendance & shift management (shift assignment, geolocation capture, correction requests, attendance reports) | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -1382,6 +1383,71 @@ mistake in a future letter body can't crash the request again.
   management, salary structure components, recruitment/onboarding,
   performance reviews, asset management, HR help desk, HR analytics
   dashboard. See `soft-cuddling-aurora.md` for the Phase 37-43 breakdown.
+
+## What "Phase 37 built" means concretely
+
+- **Shift assignment, not shift rotation.** New `shifts` table (editable
+  Morning/Evening/Night/Flexible presets, same "admin adjusts to actual
+  hours" stance as every other seeded lookup in this module) and
+  `employees.shift_id`. Deliberately scoped to one active shift per
+  employee, changeable anytime — a rotating weekly schedule calendar is
+  separate interaction-design work, same reasoning as Phase 35's
+  read-only org chart vs. a drag-and-drop editor.
+- **Geolocation capture, not geofence validation.** Check-in/check-out
+  now accept optional `lat`/`lng` (browser `navigator.geolocation`,
+  best-effort — denied permission or an unsupported browser just omits
+  the columns, never blocks the punch). GPS/IP restriction against an
+  office location was **not** built: there's no office-location data in
+  this system to validate against, and inventing a geofence radius would
+  be fabricating a business rule, not implementing one.
+- **Attendance corrections** (`attendance_corrections`) reuse leaves'
+  exact request → pending → approve/reject shape from Phase 36, kept
+  symmetric across HR sub-modules. Approving writes into `attendance` via
+  the same `ON CONFLICT` upsert `checkIn` already used — a correction can
+  create a missed day's record from scratch, not just adjust an existing
+  one (covers the spec's "manual entry" case).
+- **A real timezone bug, caught by looking at the actual data, not
+  assumed away**: the first version of the attendance report computed
+  "is late"/"is early" by pulling `check_in`/`check_out` into JavaScript
+  and calling `.getHours()` — which reads the timestamp using the *Node
+  process's* local timezone. The correction-approval endpoint stores
+  those same timestamps via Postgres `DATE + TIME` arithmetic, evaluated
+  in the *database session's* timezone. The two disagreed: a 17:00
+  check-out against an 18:00 shift end came back `isEarly: false` when
+  it should have been `true`. Fixed by moving the entire comparison into
+  SQL (`check_in::time > shift.start_time`) so it's evaluated once, in
+  one timezone context, on both the write and read side — verified with
+  the same scenario re-run, now correctly `true`. The same bug existed
+  in the AI tool's attendance-summary handler and got the same fix.
+- **A second real bug, caught by reading the actual screenshot, not
+  just checking for console errors**: the attendance Report card fetched
+  once on mount and never refreshed — checking in, checking out, or
+  approving a correction didn't invalidate its TanStack Query cache, so
+  it kept showing "No attendance records" after data that should have
+  appeared. Fixed by having `checkIn`/`checkOut`/correction-approval all
+  invalidate the `attendance-report` query key too; re-verified live,
+  the Report card now updates immediately with the correct present/late/
+  early counts.
+- **Lateness is only computed for same-day shifts** (`start_time <
+  end_time`) — the seeded Night shift wraps past midnight, and rather
+  than getting that wraparound math wrong, `isLate`/`isEarly` come back
+  `null` for it. Verified live: a corrected Night-shift day returns
+  `null`/`null` as designed, not a silently incorrect flag.
+- **Report endpoint returns day-level rows**, not just aggregates —
+  deliberately shaped so Phase 43's heatmap chart can consume it directly
+  without a new endpoint; the visual chart itself is Phase 43's job (the
+  dedicated dashboard/analytics phase), building one here would duplicate
+  that work.
+- **AI tool registry gained `get_employee_attendance_summary`** — the
+  spec's "AI Attendance Anomaly Detection" ask, delivered at the honest
+  level this app can support: real present/late counts over a look-back
+  window, not a fabricated anomaly-detection model.
+- **Not built in this phase**: kiosk mode, QR attendance, face
+  verification (all hardware/deployment-dependent, same reasoning as
+  Phase 32's noted wake-word/VAD hardware limits), IP restriction, a
+  shift rotation calendar. Salary structure, recruitment, performance
+  reviews, assets, help desk, and the analytics dashboard remain Phase
+  38-43 per the roadmap.
 
 ## Explicitly not built yet
 

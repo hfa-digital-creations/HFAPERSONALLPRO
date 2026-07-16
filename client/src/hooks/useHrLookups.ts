@@ -37,6 +37,13 @@ export interface Holiday {
   region: string | null;
 }
 
+export interface Shift {
+  id: string;
+  name: string;
+  start_time: string;
+  end_time: string;
+}
+
 // Small, low-churn admin setup lists shared between the employee
 // create/edit form and the profile drawer — fetched once per lookup via
 // TanStack Query's cache rather than duplicated per component.
@@ -79,5 +86,12 @@ export function useHolidays() {
   return useQuery<{ holidays: Holiday[] }>({
     queryKey: ['hr-holidays'],
     queryFn: async () => (await api.get('/hr/holidays')).data,
+  });
+}
+
+export function useShifts() {
+  return useQuery<{ shifts: Shift[] }>({
+    queryKey: ['hr-shifts'],
+    queryFn: async () => (await api.get('/hr/shifts')).data,
   });
 }

@@ -20,6 +20,7 @@ const EMPLOYEE_SELECT = `
     des.title AS designation_title,
     et.name AS employment_type_name,
     m.name AS reporting_manager_name,
+    s.name AS shift_name,
     (SELECT COUNT(*)::int FROM employees r WHERE r.reporting_manager_id = e.id) AS direct_report_count
   FROM employees e
   LEFT JOIN departments d ON d.id = e.department_id
@@ -27,6 +28,7 @@ const EMPLOYEE_SELECT = `
   LEFT JOIN designations des ON des.id = e.designation_id
   LEFT JOIN employment_types et ON et.id = e.employment_type_id
   LEFT JOIN employees m ON m.id = e.reporting_manager_id
+  LEFT JOIN shifts s ON s.id = e.shift_id
 `;
 
 const employeeFields = {
@@ -37,6 +39,7 @@ const employeeFields = {
   designationId: z.string().uuid().optional().nullable(),
   employmentTypeId: z.string().uuid().optional().nullable(),
   reportingManagerId: z.string().uuid().optional().nullable(),
+  shiftId: z.string().uuid().optional().nullable(),
   monthlySalary: z.number().positive().optional().nullable(),
   joinedOn: z.string().optional(),
   status: z.enum(['active', 'probation', 'notice_period', 'on_leave', 'offboarded', 'terminated', 'retired']).optional(),
@@ -69,6 +72,7 @@ const EMPLOYEE_COLUMN_MAP = {
   designationId: 'designation_id',
   employmentTypeId: 'employment_type_id',
   reportingManagerId: 'reporting_manager_id',
+  shiftId: 'shift_id',
   monthlySalary: 'monthly_salary',
   joinedOn: 'joined_on',
   status: 'status',
@@ -231,21 +235,29 @@ export const downloadOfferLetter = asyncHandler(async (req, res) => {
   });
 });
 
+const geoSchema = z.object({ lat: z.number().optional(), lng: z.number().optional() });
+
 export const checkIn = asyncHandler(async (req, res) => {
+  const { lat, lng } = geoSchema.parse(req.body);
   const { rows } = await query(
-    `INSERT INTO attendance (employee_id, work_date, check_in)
-     VALUES ($1, CURRENT_DATE, now())
-     ON CONFLICT (employee_id, work_date) DO UPDATE SET check_in = COALESCE(attendance.check_in, now())
+    `INSERT INTO attendance (employee_id, work_date, check_in, check_in_lat, check_in_lng)
+     VALUES ($1, CURRENT_DATE, now(), $2, $3)
+     ON CONFLICT (employee_id, work_date) DO UPDATE SET
+       check_in = COALESCE(attendance.check_in, now()),
+       check_in_lat = COALESCE(attendance.check_in_lat, $2),
+       check_in_lng = COALESCE(attendance.check_in_lng, $3)
      RETURNING *`,
-    [req.params.id]
+    [req.params.id, lat ?? null, lng ?? null]
   );
   res.json({ attendance: rows[0] });
 });
 
 export const checkOut = asyncHandler(async (req, res) => {
+  const { lat, lng } = geoSchema.parse(req.body);
   const { rows } = await query(
-    `UPDATE attendance SET check_out = now() WHERE employee_id = $1 AND work_date = CURRENT_DATE RETURNING *`,
-    [req.params.id]
+    `UPDATE attendance SET check_out = now(), check_out_lat = $2, check_out_lng = $3
+     WHERE employee_id = $1 AND work_date = CURRENT_DATE RETURNING *`,
+    [req.params.id, lat ?? null, lng ?? null]
   );
   if (!rows[0]) throw new ApiError(404, 'No check-in found for today');
   res.json({ attendance: rows[0] });
@@ -632,4 +644,155 @@ export const getEmployeeLeaveBalance = asyncHandler(async (req, res) => {
     countsTowardsBalance: r.counts_towards_balance,
   }));
   res.json({ balances });
+});
+
+// --- Shifts ---
+
+export const listShifts = asyncHandler(async (req, res) => {
+  const { rows } = await query('SELECT * FROM shifts ORDER BY name ASC');
+  res.json({ shifts: rows });
+});
+
+export const createShift = asyncHandler(async (req, res) => {
+  const body = z
+    .object({ name: z.string().min(1).max(50), startTime: z.string(), endTime: z.string() })
+    .parse(req.body);
+  const { rows } = await query(
+    'INSERT INTO shifts (name, start_time, end_time) VALUES ($1, $2, $3) RETURNING *',
+    [body.name, body.startTime, body.endTime]
+  );
+  res.status(201).json({ shift: rows[0] });
+});
+
+// --- Attendance corrections ---
+// Same request -> pending -> approve/reject shape as leaves (029), kept
+// symmetric across HR sub-modules rather than inventing a different flow.
+
+const correctionSchema = z.object({
+  employeeId: z.string().uuid(),
+  workDate: z.string(),
+  requestedCheckIn: z.string().optional(),
+  requestedCheckOut: z.string().optional(),
+  reason: z.string().min(1),
+});
+
+export const requestAttendanceCorrection = asyncHandler(async (req, res) => {
+  const body = correctionSchema.parse(req.body);
+  const { rows } = await query(
+    `INSERT INTO attendance_corrections (employee_id, work_date, requested_check_in, requested_check_out, reason, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+    [
+      body.employeeId,
+      body.workDate,
+      body.requestedCheckIn || null,
+      body.requestedCheckOut || null,
+      body.reason,
+      req.user.id,
+    ]
+  );
+  res.status(201).json({ correction: rows[0] });
+});
+
+export const listAttendanceCorrections = asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    `SELECT c.*, e.name AS employee_name FROM attendance_corrections c
+     JOIN employees e ON e.id = c.employee_id
+     ORDER BY c.created_at DESC`
+  );
+  res.json({ corrections: rows });
+});
+
+export const updateAttendanceCorrectionStatus = asyncHandler(async (req, res) => {
+  const { status } = z.object({ status: z.enum(['approved', 'rejected']) }).parse(req.body);
+
+  const { rows: existing } = await query('SELECT * FROM attendance_corrections WHERE id = $1', [req.params.id]);
+  const correction = existing[0];
+  if (!correction) throw new ApiError(404, 'Correction request not found');
+  if (correction.status !== 'pending') throw new ApiError(409, 'This request has already been resolved.');
+
+  const updated = await withTransaction(async (client) => {
+    const { rows } = await client.query(
+      'UPDATE attendance_corrections SET status = $2, resolved_at = now() WHERE id = $1 RETURNING *',
+      [req.params.id, status]
+    );
+    const updated = rows[0];
+
+    if (status === 'approved') {
+      // Same ON CONFLICT upsert shape checkIn uses — a correction can
+      // create the day's attendance row if none exists yet (the point of
+      // "manual entry" for a missed punch), not just adjust an existing one.
+      await client.query(
+        `INSERT INTO attendance (employee_id, work_date, check_in, check_out)
+         VALUES ($1, $2, $3::date + $4::time, $3::date + $5::time)
+         ON CONFLICT (employee_id, work_date) DO UPDATE SET
+           check_in = COALESCE($3::date + $4::time, attendance.check_in),
+           check_out = COALESCE($3::date + $5::time, attendance.check_out)`,
+        [updated.employee_id, updated.work_date, updated.work_date, updated.requested_check_in, updated.requested_check_out]
+      );
+    }
+    return updated;
+  });
+
+  res.json({ correction: updated });
+});
+
+// --- Attendance report ---
+// Returns day-level rows (not just aggregates) so the same endpoint can
+// feed Phase 43's heatmap chart later without changing shape. Lateness is
+// only computed for shifts where start_time < end_time — the seeded Night
+// shift wraps past midnight, and getting that wraparound math wrong would
+// be worse than just not flagging it (documented limitation).
+
+export const getAttendanceReport = asyncHandler(async (req, res) => {
+  const { startDate, endDate, employeeId } = z
+    .object({ startDate: z.string(), endDate: z.string(), employeeId: z.string().uuid().optional() })
+    .parse(req.query);
+
+  // is_late/is_early computed entirely in SQL (::time extraction), not by
+  // pulling check_in/check_out into JS and calling .getHours() — that
+  // reinterprets the same instant using the Node process's local
+  // timezone instead of Postgres's, and the two can disagree (caught live:
+  // a 17:00 checkout against an 18:00 shift end came back "not early"
+  // because the server's local zone shifted the extracted hour). Keeping
+  // the comparison inside the same Postgres session as the data avoids
+  // that entirely, regardless of what timezone either side runs in.
+  const { rows } = await query(
+    `SELECT a.id, a.employee_id, e.name AS employee_name, a.work_date, a.check_in, a.check_out,
+       s.name AS shift_name,
+       CASE WHEN s.start_time < s.end_time AND a.check_in IS NOT NULL
+            THEN (a.check_in::time > s.start_time) END AS is_late,
+       CASE WHEN s.start_time < s.end_time AND a.check_out IS NOT NULL
+            THEN (a.check_out::time < s.end_time) END AS is_early
+     FROM attendance a
+     JOIN employees e ON e.id = a.employee_id
+     LEFT JOIN shifts s ON s.id = e.shift_id
+     WHERE a.work_date BETWEEN $1 AND $2 AND ($3::uuid IS NULL OR a.employee_id = $3)
+     ORDER BY a.work_date DESC, e.name ASC`,
+    [startDate, endDate, employeeId || null]
+  );
+
+  const days = rows.map((r) => ({
+    id: r.id,
+    employeeId: r.employee_id,
+    employeeName: r.employee_name,
+    workDate: r.work_date,
+    checkIn: r.check_in,
+    checkOut: r.check_out,
+    shiftName: r.shift_name,
+    isLate: r.is_late,
+    isEarly: r.is_early,
+  }));
+
+  const summaryByEmployee = new Map();
+  for (const d of days) {
+    if (!summaryByEmployee.has(d.employeeId)) {
+      summaryByEmployee.set(d.employeeId, { employeeId: d.employeeId, employeeName: d.employeeName, present: 0, late: 0, early: 0 });
+    }
+    const s = summaryByEmployee.get(d.employeeId);
+    if (d.checkIn) s.present += 1;
+    if (d.isLate) s.late += 1;
+    if (d.isEarly) s.early += 1;
+  }
+
+  res.json({ days, summary: Array.from(summaryByEmployee.values()) });
 });

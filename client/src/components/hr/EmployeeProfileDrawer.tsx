@@ -6,7 +6,7 @@ import { downloadFile } from '@/lib/download';
 import { confirmAction } from '@/store/confirm.store';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
-import { useDepartments, useBranches, useDesignations, useEmploymentTypes } from '@/hooks/useHrLookups';
+import { useDepartments, useBranches, useDesignations, useEmploymentTypes, useShifts } from '@/hooks/useHrLookups';
 
 interface EmployeeProfile {
   id: string;
@@ -20,6 +20,7 @@ interface EmployeeProfile {
   branch_id: string | null;
   designation_id: string | null;
   employment_type_id: string | null;
+  shift_id: string | null;
   reporting_manager_id: string | null;
   reporting_manager_name: string | null;
   direct_report_count: number;
@@ -95,6 +96,7 @@ export function EmployeeProfileDrawer({ employeeId, onClose }: { employeeId: str
   const { data: branches } = useBranches();
   const { data: designations } = useDesignations();
   const { data: employmentTypes } = useEmploymentTypes();
+  const { data: shifts } = useShifts();
 
   const [form, setForm] = useState<Record<string, string>>({});
 
@@ -106,6 +108,7 @@ export function EmployeeProfileDrawer({ employeeId, onClose }: { employeeId: str
       branchId: employee.branch_id || '',
       designationId: employee.designation_id || '',
       employmentTypeId: employee.employment_type_id || '',
+      shiftId: employee.shift_id || '',
       monthlySalary: employee.monthly_salary || '',
       dob: employee.dob?.slice(0, 10) || '',
       gender: employee.gender || '',
@@ -189,7 +192,7 @@ export function EmployeeProfileDrawer({ employeeId, onClose }: { employeeId: str
 
   function handleEmploymentSubmit(e: FormEvent) {
     e.preventDefault();
-    saveSection(['dob', 'gender', 'phone', 'address', 'probationEndDate', 'confirmationDate']);
+    saveSection(['dob', 'gender', 'phone', 'address', 'probationEndDate', 'confirmationDate', 'shiftId']);
   }
 
   function handleBankSubmit(e: FormEvent) {
@@ -361,6 +364,20 @@ export function EmployeeProfileDrawer({ employeeId, onClose }: { employeeId: str
 
                   <label className="block text-xs uppercase text-slate-500">Address</label>
                   <Input value={form.address || ''} onChange={(e) => setForm((f) => ({ ...f, address: e.target.value }))} />
+
+                  <label className="block text-xs uppercase text-slate-500">Shift</label>
+                  <select
+                    value={form.shiftId || ''}
+                    onChange={(e) => setForm((f) => ({ ...f, shiftId: e.target.value }))}
+                    className="w-full rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-accent"
+                  >
+                    <option value="">—</option>
+                    {shifts?.shifts.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.start_time.slice(0, 5)}–{s.end_time.slice(0, 5)})
+                      </option>
+                    ))}
+                  </select>
 
                   <label className="block text-xs uppercase text-slate-500">Probation End Date</label>
                   <Input

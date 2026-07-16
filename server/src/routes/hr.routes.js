@@ -39,6 +39,12 @@ import {
   createHoliday,
   deleteHoliday,
   getEmployeeLeaveBalance,
+  listShifts,
+  createShift,
+  requestAttendanceCorrection,
+  listAttendanceCorrections,
+  updateAttendanceCorrectionStatus,
+  getAttendanceReport,
 } from '../controllers/hr.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 
@@ -83,7 +89,14 @@ hrRouter.delete('/holidays/:id', deleteHoliday);
 
 hrRouter.get('/employees/:id/leave-balance', getEmployeeLeaveBalance);
 
+hrRouter.get('/shifts', listShifts);
+hrRouter.post('/shifts', createShift);
+
 hrRouter.get('/attendance', listAttendance);
+hrRouter.get('/attendance/report', getAttendanceReport);
+hrRouter.get('/attendance/corrections', listAttendanceCorrections);
+hrRouter.post('/attendance/corrections', requestAttendanceCorrection);
+hrRouter.patch('/attendance/corrections/:id/status', updateAttendanceCorrectionStatus);
 hrRouter.get('/leaves', listLeaves);
 hrRouter.post('/leaves', requestLeave);
 hrRouter.patch('/leaves/:id/status', updateLeaveStatus);

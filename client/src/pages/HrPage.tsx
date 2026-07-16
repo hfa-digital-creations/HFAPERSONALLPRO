@@ -263,6 +263,23 @@ function EmployeesTab() {
   );
 }
 
+// Best-effort location capture — resolves to null (never rejects) on
+// missing permission, unsupported API, or timeout, so a punch never blocks
+// on geolocation.
+function getGeolocation(): Promise<{ lat: number; lng: number } | null> {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) {
+      resolve(null);
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+      () => resolve(null),
+      { timeout: 3000 }
+    );
+  });
+}
+
 function AttendanceTab() {
   const queryClient = useQueryClient();
   const { data: employees } = useEmployees();
@@ -271,13 +288,24 @@ function AttendanceTab() {
     queryFn: async () => (await api.get('/hr/attendance')).data,
   });
 
+  function invalidateAttendance() {
+    queryClient.invalidateQueries({ queryKey: ['attendance'] });
+    queryClient.invalidateQueries({ queryKey: ['attendance-report'] });
+  }
+
   const checkIn = useMutation({
-    mutationFn: async (id: string) => api.post(`/hr/employees/${id}/check-in`),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['attendance'] }),
+    mutationFn: async (id: string) => {
+      const geo = await getGeolocation();
+      return api.post(`/hr/employees/${id}/check-in`, geo || {});
+    },
+    onSuccess: invalidateAttendance,
   });
   const checkOut = useMutation({
-    mutationFn: async (id: string) => api.post(`/hr/employees/${id}/check-out`),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['attendance'] }),
+    mutationFn: async (id: string) => {
+      const geo = await getGeolocation();
+      return api.post(`/hr/employees/${id}/check-out`, geo || {});
+    },
+    onSuccess: invalidateAttendance,
   });
 
   return (
@@ -352,7 +380,205 @@ function AttendanceTab() {
           </tbody>
         </table>
       </Card>
+
+      <AttendanceCorrectionsCard />
+      <AttendanceReportCard />
     </div>
+  );
+}
+
+interface CorrectionRow {
+  id: string;
+  employee_name: string;
+  work_date: string;
+  requested_check_in: string | null;
+  requested_check_out: string | null;
+  reason: string;
+  status: 'pending' | 'approved' | 'rejected';
+}
+
+function AttendanceCorrectionsCard() {
+  const queryClient = useQueryClient();
+  const { data: employees } = useEmployees();
+  const { data, isLoading } = useQuery<{ corrections: CorrectionRow[] }>({
+    queryKey: ['attendance-corrections'],
+    queryFn: async () => (await api.get('/hr/attendance/corrections')).data,
+  });
+
+  const [employeeId, setEmployeeId] = useState('');
+  const [workDate, setWorkDate] = useState('');
+  const [requestedCheckIn, setRequestedCheckIn] = useState('');
+  const [requestedCheckOut, setRequestedCheckOut] = useState('');
+  const [reason, setReason] = useState('');
+
+  const requestCorrection = useMutation({
+    mutationFn: async () =>
+      (
+        await api.post('/hr/attendance/corrections', {
+          employeeId,
+          workDate,
+          requestedCheckIn: requestedCheckIn || undefined,
+          requestedCheckOut: requestedCheckOut || undefined,
+          reason,
+        })
+      ).data,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['attendance-corrections'] });
+      setEmployeeId('');
+      setWorkDate('');
+      setRequestedCheckIn('');
+      setRequestedCheckOut('');
+      setReason('');
+    },
+  });
+
+  const resolveCorrection = useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: 'approved' | 'rejected' }) =>
+      api.patch(`/hr/attendance/corrections/${id}/status`, { status }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['attendance-corrections'] });
+      queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      queryClient.invalidateQueries({ queryKey: ['attendance-report'] });
+    },
+  });
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!employeeId || !workDate || !reason.trim()) return;
+    requestCorrection.mutate();
+  }
+
+  const pending = data?.corrections.filter((c) => c.status === 'pending') || [];
+
+  return (
+    <Card>
+      <p className="mb-3 text-sm font-medium text-slate-200">Correction Requests</p>
+      <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-3 sm:grid-cols-6">
+        <select
+          value={employeeId}
+          onChange={(e) => setEmployeeId(e.target.value)}
+          className="rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-accent"
+          required
+        >
+          <option value="">Employee</option>
+          {employees?.employees.map((emp) => (
+            <option key={emp.id} value={emp.id}>
+              {emp.name}
+            </option>
+          ))}
+        </select>
+        <Input type="date" value={workDate} onChange={(e) => setWorkDate(e.target.value)} required />
+        <Input type="time" placeholder="Check in" value={requestedCheckIn} onChange={(e) => setRequestedCheckIn(e.target.value)} />
+        <Input type="time" placeholder="Check out" value={requestedCheckOut} onChange={(e) => setRequestedCheckOut(e.target.value)} />
+        <Input placeholder="Reason" value={reason} onChange={(e) => setReason(e.target.value)} required />
+        <Button type="submit" disabled={requestCorrection.isPending}>
+          Submit
+        </Button>
+      </form>
+
+      <div className="mt-4 space-y-2">
+        {isLoading && <p className="text-xs text-slate-500">Loading…</p>}
+        {!isLoading && pending.length === 0 && <p className="text-xs text-slate-500">No pending correction requests.</p>}
+        {pending.map((c) => (
+          <div key={c.id} className="flex items-center justify-between rounded-lg border border-surface-border px-3 py-2 text-sm">
+            <div>
+              <span className="text-slate-200">{c.employee_name}</span>
+              <span className="text-slate-500">
+                {' '}
+                — {new Date(c.work_date).toLocaleDateString('en-IN')}: {c.requested_check_in || '—'} to{' '}
+                {c.requested_check_out || '—'} ({c.reason})
+              </span>
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={() => resolveCorrection.mutate({ id: c.id, status: 'approved' })}
+                className="text-xs text-emerald-400 hover:underline"
+              >
+                Approve
+              </button>
+              <button
+                onClick={() => resolveCorrection.mutate({ id: c.id, status: 'rejected' })}
+                className="text-xs text-red-400 hover:underline"
+              >
+                Reject
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+interface AttendanceSummaryRow {
+  employeeId: string;
+  employeeName: string;
+  present: number;
+  late: number;
+  early: number;
+}
+
+function AttendanceReportCard() {
+  const today = new Date().toISOString().slice(0, 10);
+  const monthAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const [startDate, setStartDate] = useState(monthAgo);
+  const [endDate, setEndDate] = useState(today);
+
+  const { data, isLoading } = useQuery<{ summary: AttendanceSummaryRow[] }>({
+    queryKey: ['attendance-report', startDate, endDate],
+    queryFn: async () => (await api.get('/hr/attendance/report', { params: { startDate, endDate } })).data,
+  });
+
+  return (
+    <Card>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-medium text-slate-200">Report</p>
+        <div className="flex items-center gap-2">
+          <div className="w-36">
+            <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+          </div>
+          <span className="text-xs text-slate-500">to</span>
+          <div className="w-36">
+            <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+          </div>
+        </div>
+      </div>
+
+      <table className="w-full text-left text-sm">
+        <thead className="border-b border-surface-border text-xs uppercase text-slate-500">
+          <tr>
+            <th className="px-2 py-2">Employee</th>
+            <th className="px-2 py-2">Present</th>
+            <th className="px-2 py-2">Late</th>
+            <th className="px-2 py-2">Early</th>
+          </tr>
+        </thead>
+        <tbody>
+          {isLoading && (
+            <tr>
+              <td className="px-2 py-3 text-slate-500" colSpan={4}>
+                Loading…
+              </td>
+            </tr>
+          )}
+          {!isLoading && data?.summary.length === 0 && (
+            <tr>
+              <td className="px-2 py-3 text-slate-500" colSpan={4}>
+                No attendance records in this range.
+              </td>
+            </tr>
+          )}
+          {data?.summary.map((s) => (
+            <tr key={s.employeeId} className="border-b border-surface-border last:border-0">
+              <td className="px-2 py-2 text-slate-200">{s.employeeName}</td>
+              <td className="px-2 py-2 text-slate-400">{s.present}</td>
+              <td className="px-2 py-2 text-amber-400">{s.late}</td>
+              <td className="px-2 py-2 text-amber-400">{s.early}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Card>
   );
 }
 
