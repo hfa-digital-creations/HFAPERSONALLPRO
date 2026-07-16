@@ -1,19 +1,23 @@
 import { Fragment, type FormEvent, type MouseEvent, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, FileText, LogIn, LogOut, Users, Calendar, Wallet, Download, Trash2 } from 'lucide-react';
+import { Plus, FileText, LogIn, LogOut, Users, Calendar, Wallet, Download, Trash2, Network } from 'lucide-react';
 import { api } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { confirmAction } from '@/store/confirm.store';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { useDepartments, useDesignations } from '@/hooks/useHrLookups';
+import { EmployeeProfileDrawer } from '@/components/hr/EmployeeProfileDrawer';
+import { OrgChartTab } from '@/components/hr/OrgChartTab';
 
 interface Employee {
   id: string;
+  employee_code: string | null;
   name: string;
   email: string | null;
-  role_title: string | null;
-  department: string | null;
+  designation_title: string | null;
+  department_name: string | null;
   monthly_salary: string | null;
   status: string;
 }
@@ -72,10 +76,13 @@ function useEmployees() {
 function EmployeesTab() {
   const queryClient = useQueryClient();
   const { data, isLoading } = useEmployees();
+  const { data: departments } = useDepartments();
+  const { data: designations } = useDesignations();
   const [showForm, setShowForm] = useState(false);
+  const [openEmployeeId, setOpenEmployeeId] = useState<string | null>(null);
   const [name, setName] = useState('');
-  const [roleTitle, setRoleTitle] = useState('');
-  const [department, setDepartment] = useState('');
+  const [designationId, setDesignationId] = useState('');
+  const [departmentId, setDepartmentId] = useState('');
   const [salary, setSalary] = useState('');
 
   const createEmployee = useMutation({
@@ -83,16 +90,16 @@ function EmployeesTab() {
       (
         await api.post('/hr/employees', {
           name,
-          roleTitle,
-          department,
+          designationId: designationId || undefined,
+          departmentId: departmentId || undefined,
           monthlySalary: salary ? Number(salary) : undefined,
         })
       ).data,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['employees'] });
       setName('');
-      setRoleTitle('');
-      setDepartment('');
+      setDesignationId('');
+      setDepartmentId('');
       setSalary('');
       setShowForm(false);
     },
@@ -132,7 +139,7 @@ function EmployeesTab() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <p className="text-sm text-slate-500">Team roster, roles, and offer letter generation.</p>
+        <p className="text-sm text-slate-500">Team roster, roles, and offer letter generation. Click a row to open the full profile.</p>
         <Button onClick={() => setShowForm((v) => !v)}>
           <Plus size={16} /> New Employee
         </Button>
@@ -142,8 +149,30 @@ function EmployeesTab() {
         <Card>
           <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-3 sm:grid-cols-4">
             <Input placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} required />
-            <Input placeholder="Role title" value={roleTitle} onChange={(e) => setRoleTitle(e.target.value)} />
-            <Input placeholder="Department" value={department} onChange={(e) => setDepartment(e.target.value)} />
+            <select
+              value={designationId}
+              onChange={(e) => setDesignationId(e.target.value)}
+              className="rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-accent"
+            >
+              <option value="">Designation</option>
+              {designations?.designations.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.title}
+                </option>
+              ))}
+            </select>
+            <select
+              value={departmentId}
+              onChange={(e) => setDepartmentId(e.target.value)}
+              className="rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-accent"
+            >
+              <option value="">Department</option>
+              {departments?.departments.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
             <Input
               type="number"
               placeholder="Monthly salary"
@@ -161,8 +190,9 @@ function EmployeesTab() {
         <table className="w-full text-left text-sm">
           <thead className="border-b border-surface-border text-xs uppercase text-slate-500">
             <tr>
+              <th className="px-4 py-3">Code</th>
               <th className="px-4 py-3">Name</th>
-              <th className="px-4 py-3">Role</th>
+              <th className="px-4 py-3">Designation</th>
               <th className="px-4 py-3">Department</th>
               <th className="px-4 py-3">Status</th>
               <th className="px-4 py-3">Offer Letter</th>
@@ -172,23 +202,28 @@ function EmployeesTab() {
           <tbody>
             {isLoading && (
               <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={6}>
+                <td className="px-4 py-4 text-slate-500" colSpan={7}>
                   Loading…
                 </td>
               </tr>
             )}
             {!isLoading && data?.employees.length === 0 && (
               <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={6}>
+                <td className="px-4 py-4 text-slate-500" colSpan={7}>
                   No employees yet.
                 </td>
               </tr>
             )}
             {data?.employees.map((emp) => (
-              <tr key={emp.id} className="border-b border-surface-border last:border-0">
+              <tr
+                key={emp.id}
+                onClick={() => setOpenEmployeeId(emp.id)}
+                className="cursor-pointer border-b border-surface-border last:border-0 hover:bg-surface"
+              >
+                <td className="px-4 py-3 text-slate-500">{emp.employee_code || '—'}</td>
                 <td className="px-4 py-3 text-slate-200">{emp.name}</td>
-                <td className="px-4 py-3 text-slate-400">{emp.role_title || '—'}</td>
-                <td className="px-4 py-3 text-slate-400">{emp.department || '—'}</td>
+                <td className="px-4 py-3 text-slate-400">{emp.designation_title || '—'}</td>
+                <td className="px-4 py-3 text-slate-400">{emp.department_name || '—'}</td>
                 <td className="px-4 py-3">
                   <span className="rounded-full bg-emerald-500/15 px-2 py-1 text-xs text-emerald-400">
                     {emp.status}
@@ -196,7 +231,10 @@ function EmployeesTab() {
                 </td>
                 <td className="px-4 py-3">
                   <button
-                    onClick={() => generateOffer.mutate(emp.id)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      generateOffer.mutate(emp.id);
+                    }}
                     className="flex items-center gap-1 text-xs text-accent-hover hover:underline"
                   >
                     <FileText size={12} /> Generate
@@ -216,6 +254,8 @@ function EmployeesTab() {
           </tbody>
         </table>
       </Card>
+
+      {openEmployeeId && <EmployeeProfileDrawer employeeId={openEmployeeId} onClose={() => setOpenEmployeeId(null)} />}
     </div>
   );
 }
@@ -631,9 +671,10 @@ function PayrollTab() {
 }
 
 export function HrPage() {
-  const [tab, setTab] = useState<'employees' | 'attendance' | 'leaves' | 'payroll'>('employees');
+  const [tab, setTab] = useState<'employees' | 'orgchart' | 'attendance' | 'leaves' | 'payroll'>('employees');
   const TABS = [
     { key: 'employees' as const, label: 'Employees', icon: Users },
+    { key: 'orgchart' as const, label: 'Org Chart', icon: Network },
     { key: 'attendance' as const, label: 'Attendance', icon: LogIn },
     { key: 'leaves' as const, label: 'Leaves', icon: Calendar },
     { key: 'payroll' as const, label: 'Payroll', icon: Wallet },
@@ -662,6 +703,7 @@ export function HrPage() {
       </div>
 
       {tab === 'employees' && <EmployeesTab />}
+      {tab === 'orgchart' && <OrgChartTab />}
       {tab === 'attendance' && <AttendanceTab />}
       {tab === 'leaves' && <LeavesTab />}
       {tab === 'payroll' && <PayrollTab />}

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { query, withTransaction } from '../config/db.js';
 import { generateOfferLetterFiles, generatePayslipFiles } from '../services/documents.service.js';
-import { streamObjectToResponse, deleteObject } from '../services/storage.service.js';
+import { streamObjectToResponse, deleteObject, uploadBuffer } from '../services/storage.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 
@@ -10,50 +10,213 @@ const MONTH_NAMES = [
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
 
-const employeeSchema = z.object({
+// Selects every employee column plus the joined names a profile view/table
+// needs — one shared fragment so listEmployees/getEmployee never drift
+// out of sync on what "the employee shape" includes.
+const EMPLOYEE_SELECT = `
+  SELECT e.*,
+    d.name AS department_name,
+    b.name AS branch_name,
+    des.title AS designation_title,
+    et.name AS employment_type_name,
+    m.name AS reporting_manager_name,
+    (SELECT COUNT(*)::int FROM employees r WHERE r.reporting_manager_id = e.id) AS direct_report_count
+  FROM employees e
+  LEFT JOIN departments d ON d.id = e.department_id
+  LEFT JOIN branches b ON b.id = e.branch_id
+  LEFT JOIN designations des ON des.id = e.designation_id
+  LEFT JOIN employment_types et ON et.id = e.employment_type_id
+  LEFT JOIN employees m ON m.id = e.reporting_manager_id
+`;
+
+const employeeFields = {
   name: z.string().min(1).max(150),
   email: z.string().email().optional().or(z.literal('')),
-  roleTitle: z.string().max(100).optional(),
-  department: z.string().max(100).optional(),
-  monthlySalary: z.number().positive().optional(),
+  departmentId: z.string().uuid().optional().nullable(),
+  branchId: z.string().uuid().optional().nullable(),
+  designationId: z.string().uuid().optional().nullable(),
+  employmentTypeId: z.string().uuid().optional().nullable(),
+  reportingManagerId: z.string().uuid().optional().nullable(),
+  monthlySalary: z.number().positive().optional().nullable(),
   joinedOn: z.string().optional(),
-});
+  status: z.enum(['active', 'probation', 'notice_period', 'on_leave', 'offboarded', 'terminated', 'retired']).optional(),
+  dob: z.string().optional().nullable(),
+  gender: z.string().max(20).optional().nullable(),
+  phone: z.string().max(20).optional().nullable(),
+  address: z.string().optional().nullable(),
+  emergencyContactName: z.string().max(150).optional().nullable(),
+  emergencyContactPhone: z.string().max(20).optional().nullable(),
+  emergencyContactRelation: z.string().max(50).optional().nullable(),
+  bankName: z.string().max(100).optional().nullable(),
+  bankAccountNumber: z.string().max(50).optional().nullable(),
+  bankIfsc: z.string().max(20).optional().nullable(),
+  panNumber: z.string().max(20).optional().nullable(),
+  aadhaarNumber: z.string().max(20).optional().nullable(),
+  probationEndDate: z.string().optional().nullable(),
+  confirmationDate: z.string().optional().nullable(),
+};
+
+const createEmployeeSchema = z.object(employeeFields);
+const updateEmployeeSchema = z.object(employeeFields).partial();
+
+// camelCase body key -> snake_case column, shared by create/update so a
+// field only needs to be added here once.
+const EMPLOYEE_COLUMN_MAP = {
+  name: 'name',
+  email: 'email',
+  departmentId: 'department_id',
+  branchId: 'branch_id',
+  designationId: 'designation_id',
+  employmentTypeId: 'employment_type_id',
+  reportingManagerId: 'reporting_manager_id',
+  monthlySalary: 'monthly_salary',
+  joinedOn: 'joined_on',
+  status: 'status',
+  dob: 'dob',
+  gender: 'gender',
+  phone: 'phone',
+  address: 'address',
+  emergencyContactName: 'emergency_contact_name',
+  emergencyContactPhone: 'emergency_contact_phone',
+  emergencyContactRelation: 'emergency_contact_relation',
+  bankName: 'bank_name',
+  bankAccountNumber: 'bank_account_number',
+  bankIfsc: 'bank_ifsc',
+  panNumber: 'pan_number',
+  aadhaarNumber: 'aadhaar_number',
+  probationEndDate: 'probation_end_date',
+  confirmationDate: 'confirmation_date',
+};
+
+async function logEmployeeEvent(client, employeeId, eventType, description, userId) {
+  await client.query(
+    `INSERT INTO employee_events (employee_id, event_type, description, created_by) VALUES ($1, $2, $3, $4)`,
+    [employeeId, eventType, description, userId || null]
+  );
+}
 
 export const listEmployees = asyncHandler(async (req, res) => {
-  const { rows } = await query('SELECT * FROM employees ORDER BY created_at DESC');
+  const { rows } = await query(`${EMPLOYEE_SELECT} ORDER BY e.created_at DESC`);
   res.json({ employees: rows });
 });
 
+export const getEmployee = asyncHandler(async (req, res) => {
+  const { rows } = await query(`${EMPLOYEE_SELECT} WHERE e.id = $1`, [req.params.id]);
+  if (!rows[0]) throw new ApiError(404, 'Employee not found');
+  res.json({ employee: rows[0] });
+});
+
 export const createEmployee = asyncHandler(async (req, res) => {
-  const body = employeeSchema.parse(req.body);
-  const { rows } = await query(
-    `INSERT INTO employees (name, email, role_title, department, monthly_salary, joined_on)
-     VALUES ($1, $2, $3, $4, $5, COALESCE($6, CURRENT_DATE)) RETURNING *`,
-    [body.name, body.email || null, body.roleTitle || null, body.department || null, body.monthlySalary || null, body.joinedOn || null]
-  );
+  const body = createEmployeeSchema.parse(req.body);
+
+  const employee = await withTransaction(async (client) => {
+    // Sequential, zero-padded, DB-generated — not something the client
+    // can supply, so two concurrent creates can never collide.
+    const { rows: codeRows } = await client.query(
+      `SELECT 'EMP-' || LPAD(nextval('employee_code_seq')::text, 4, '0') AS code`
+    );
+
+    // Built from whatever the caller actually sent (same column-map-driven
+    // approach as updateEmployee) so every field in employeeFields is
+    // settable on create, not just the handful the first version of this
+    // endpoint happened to hard-code.
+    const fields = Object.keys(body).filter((f) => f !== 'joinedOn');
+    const columns = ['employee_code', 'joined_on', ...fields.map((f) => EMPLOYEE_COLUMN_MAP[f])];
+    const placeholders = ['$1', 'COALESCE($2, CURRENT_DATE)', ...fields.map((_, i) => `$${i + 3}`)];
+    const values = [codeRows[0].code, body.joinedOn || null, ...fields.map((f) => body[f])];
+
+    const { rows } = await client.query(
+      `INSERT INTO employees (${columns.join(', ')}) VALUES (${placeholders.join(', ')}) RETURNING *`,
+      values
+    );
+    const employee = rows[0];
+    await logEmployeeEvent(client, employee.id, 'joined', `${employee.name} joined the company.`, req.user.id);
+    return employee;
+  });
+
+  const { rows } = await query(`${EMPLOYEE_SELECT} WHERE e.id = $1`, [employee.id]);
   res.status(201).json({ employee: rows[0] });
+});
+
+export const updateEmployee = asyncHandler(async (req, res) => {
+  const body = updateEmployeeSchema.parse(req.body);
+  const fields = Object.keys(body);
+  if (fields.length === 0) throw new ApiError(400, 'No fields to update');
+
+  const { rows: beforeRows } = await query(
+    'SELECT status, monthly_salary, confirmation_date FROM employees WHERE id = $1',
+    [req.params.id]
+  );
+  if (!beforeRows[0]) throw new ApiError(404, 'Employee not found');
+  const before = beforeRows[0];
+
+  const setClause = fields.map((f, i) => `${EMPLOYEE_COLUMN_MAP[f]} = $${i + 2}`).join(', ');
+  const values = fields.map((f) => body[f]);
+
+  const employee = await withTransaction(async (client) => {
+    const { rows } = await client.query(
+      `UPDATE employees SET ${setClause} WHERE id = $1 RETURNING *`,
+      [req.params.id, ...values]
+    );
+    const employee = rows[0];
+
+    // Timeline entries come from real field transitions, not a fabricated
+    // log — only fires when the new value actually differs from before.
+    if ('status' in body && employee.status !== before.status) {
+      await logEmployeeEvent(
+        client, employee.id, 'status_changed',
+        `Status changed from ${before.status} to ${employee.status}.`, req.user.id
+      );
+    }
+    if ('monthlySalary' in body && String(employee.monthly_salary) !== String(before.monthly_salary)) {
+      await logEmployeeEvent(
+        client, employee.id, 'salary_revised',
+        `Monthly salary revised to ₹${Number(employee.monthly_salary).toLocaleString('en-IN')}.`, req.user.id
+      );
+    }
+    if ('confirmationDate' in body && employee.confirmation_date && !before.confirmation_date) {
+      await logEmployeeEvent(
+        client, employee.id, 'confirmed',
+        `Employment confirmed on ${new Date(employee.confirmation_date).toLocaleDateString('en-IN')}.`, req.user.id
+      );
+    }
+    return employee;
+  });
+
+  const { rows } = await query(`${EMPLOYEE_SELECT} WHERE e.id = $1`, [employee.id]);
+  res.json({ employee: rows[0] });
 });
 
 export const deleteEmployee = asyncHandler(async (req, res) => {
   const { rows } = await query('SELECT id FROM employees WHERE id = $1', [req.params.id]);
   if (!rows[0]) throw new ApiError(404, 'Employee not found');
 
-  // attendance/leaves/payslips all cascade via FK (employee_id ON DELETE
-  // CASCADE, 009_finance_hr.sql / 014_payroll.sql). Payslip PDFs and the
-  // offer letter live in MinIO and need explicit cleanup.
+  // attendance/leaves/payslips/employee_documents/employee_events all
+  // cascade via FK (employee_id ON DELETE CASCADE). Payslip PDFs, the
+  // offer letter, and uploaded documents live in MinIO and need explicit
+  // cleanup — the DB row disappearing doesn't free the object.
   const { rows: payslips } = await query('SELECT pdf_path FROM payslips WHERE employee_id = $1', [req.params.id]);
+  const { rows: docs } = await query('SELECT object_key FROM employee_documents WHERE employee_id = $1', [req.params.id]);
 
   await query('DELETE FROM employees WHERE id = $1', [req.params.id]);
   await Promise.all([
     deleteObject(`hr/offer-${req.params.id}.pdf`),
     ...payslips.map((p) => deleteObject(p.pdf_path)),
+    ...docs.map((d) => deleteObject(d.object_key)),
   ]);
 
   res.status(204).send();
 });
 
 export const generateOfferLetter = asyncHandler(async (req, res) => {
-  const { rows } = await query('SELECT * FROM employees WHERE id = $1', [req.params.id]);
+  const { rows } = await query(
+    `SELECT e.*, des.title AS role_title, d.name AS department
+     FROM employees e
+     LEFT JOIN designations des ON des.id = e.designation_id
+     LEFT JOIN departments d ON d.id = e.department_id
+     WHERE e.id = $1`,
+    [req.params.id]
+  );
   const employee = rows[0];
   if (!employee) throw new ApiError(404, 'Employee not found');
 
@@ -152,8 +315,10 @@ export const getPayrollRun = asyncHandler(async (req, res) => {
   if (!run) throw new ApiError(404, 'Payroll run not found');
 
   const { rows: payslips } = await query(
-    `SELECT p.*, e.name AS employee_name, e.role_title
-     FROM payslips p JOIN employees e ON e.id = p.employee_id
+    `SELECT p.*, e.name AS employee_name, d.title AS role_title
+     FROM payslips p
+     JOIN employees e ON e.id = p.employee_id
+     LEFT JOIN designations d ON d.id = e.designation_id
      WHERE p.payroll_run_id = $1 ORDER BY e.name ASC`,
     [req.params.id]
   );
@@ -258,4 +423,133 @@ export const downloadPayslip = asyncHandler(async (req, res) => {
     filename: `payslip-${payslip.employee_name}-${payslip.id.slice(0, 8)}.pdf`,
     contentType: 'application/pdf',
   });
+});
+
+// --- Org structure: departments/branches/designations/employment types ---
+// Deliberately list+create only — these are small admin setup lists (a
+// handful of rows), not high-churn records needing update/delete in v1.
+
+export const listDepartments = asyncHandler(async (req, res) => {
+  const { rows } = await query('SELECT * FROM departments ORDER BY name ASC');
+  res.json({ departments: rows });
+});
+
+export const createDepartment = asyncHandler(async (req, res) => {
+  const { name, description } = z.object({ name: z.string().min(1).max(100), description: z.string().optional() }).parse(req.body);
+  const { rows } = await query(
+    'INSERT INTO departments (name, description) VALUES ($1, $2) RETURNING *',
+    [name, description || null]
+  );
+  res.status(201).json({ department: rows[0] });
+});
+
+export const listBranches = asyncHandler(async (req, res) => {
+  const { rows } = await query('SELECT * FROM branches ORDER BY name ASC');
+  res.json({ branches: rows });
+});
+
+export const createBranch = asyncHandler(async (req, res) => {
+  const { name, address, city } = z
+    .object({ name: z.string().min(1).max(100), address: z.string().optional(), city: z.string().max(100).optional() })
+    .parse(req.body);
+  const { rows } = await query(
+    'INSERT INTO branches (name, address, city) VALUES ($1, $2, $3) RETURNING *',
+    [name, address || null, city || null]
+  );
+  res.status(201).json({ branch: rows[0] });
+});
+
+export const listDesignations = asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    `SELECT des.*, d.name AS department_name FROM designations des
+     LEFT JOIN departments d ON d.id = des.department_id ORDER BY des.title ASC`
+  );
+  res.json({ designations: rows });
+});
+
+export const createDesignation = asyncHandler(async (req, res) => {
+  const { title, departmentId } = z.object({ title: z.string().min(1).max(100), departmentId: z.string().uuid().optional() }).parse(req.body);
+  const { rows } = await query(
+    'INSERT INTO designations (title, department_id) VALUES ($1, $2) RETURNING *',
+    [title, departmentId || null]
+  );
+  res.status(201).json({ designation: rows[0] });
+});
+
+export const listEmploymentTypes = asyncHandler(async (req, res) => {
+  const { rows } = await query('SELECT * FROM employment_types ORDER BY name ASC');
+  res.json({ employmentTypes: rows });
+});
+
+// --- Employee documents (MinIO-backed, mirrors uploadTaskAttachment in
+// projects.controller.js) ---
+
+export const listEmployeeDocuments = asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    'SELECT * FROM employee_documents WHERE employee_id = $1 ORDER BY uploaded_at DESC',
+    [req.params.id]
+  );
+  res.json({ documents: rows });
+});
+
+export const uploadEmployeeDocument = asyncHandler(async (req, res) => {
+  if (!req.file) throw new ApiError(400, 'No file uploaded');
+  const { docType } = z.object({ docType: z.string().max(50).optional() }).parse(req.body);
+
+  const objectKey = `hr/employees/${req.params.id}/${Date.now()}-${req.file.originalname}`;
+  await uploadBuffer(objectKey, req.file.buffer, req.file.mimetype);
+
+  const { rows } = await query(
+    `INSERT INTO employee_documents (employee_id, doc_type, file_name, object_key, mime_type, file_size, uploaded_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+    [req.params.id, docType || 'other', req.file.originalname, objectKey, req.file.mimetype, req.file.size, req.user.id]
+  );
+  res.status(201).json({ document: rows[0] });
+});
+
+export const downloadEmployeeDocument = asyncHandler(async (req, res) => {
+  const { rows } = await query('SELECT * FROM employee_documents WHERE id = $1', [req.params.docId]);
+  const doc = rows[0];
+  if (!doc) throw new ApiError(404, 'Document not found');
+
+  await streamObjectToResponse(doc.object_key, res, {
+    filename: doc.file_name,
+    contentType: doc.mime_type || 'application/octet-stream',
+  });
+});
+
+export const deleteEmployeeDocument = asyncHandler(async (req, res) => {
+  const { rows } = await query('SELECT object_key FROM employee_documents WHERE id = $1', [req.params.docId]);
+  if (!rows[0]) throw new ApiError(404, 'Document not found');
+
+  await query('DELETE FROM employee_documents WHERE id = $1', [req.params.docId]);
+  await deleteObject(rows[0].object_key);
+  res.status(204).send();
+});
+
+// --- Employee timeline ---
+
+export const listEmployeeEvents = asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    'SELECT * FROM employee_events WHERE employee_id = $1 ORDER BY event_date DESC, created_at DESC',
+    [req.params.id]
+  );
+  res.json({ events: rows });
+});
+
+// --- Org chart ---
+// Flat list of active-ish employees with just enough shape for the client
+// to build a reporting-hierarchy tree itself (grouping by
+// reporting_manager_id) — no graph library on either side.
+
+export const getOrgChart = asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    `SELECT e.id, e.name, e.reporting_manager_id, e.status, des.title AS designation_title, d.name AS department_name
+     FROM employees e
+     LEFT JOIN designations des ON des.id = e.designation_id
+     LEFT JOIN departments d ON d.id = e.department_id
+     WHERE e.status NOT IN ('offboarded', 'terminated', 'retired')
+     ORDER BY e.name ASC`
+  );
+  res.json({ employees: rows });
 });

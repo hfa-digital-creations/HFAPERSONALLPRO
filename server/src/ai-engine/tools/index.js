@@ -3,8 +3,9 @@ import { crmTools } from './crm.tools.js';
 import { financeTools } from './finance.tools.js';
 import { navigationTools } from './navigation.tools.js';
 import { searchTools } from './search.tools.js';
+import { hrTools } from './hr.tools.js';
 
-const ALL_TOOLS = [...projectsTools, ...crmTools, ...financeTools, ...navigationTools, ...searchTools];
+const ALL_TOOLS = [...projectsTools, ...crmTools, ...financeTools, ...navigationTools, ...searchTools, ...hrTools];
 
 const TOOLS_BY_NAME = new Map(ALL_TOOLS.map((t) => [t.name, t]));
 

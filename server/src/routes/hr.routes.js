@@ -1,7 +1,10 @@
 import { Router } from 'express';
+import multer from 'multer';
 import {
   listEmployees,
+  getEmployee,
   createEmployee,
+  updateEmployee,
   deleteEmployee,
   generateOfferLetter,
   downloadOfferLetter,
@@ -17,19 +20,55 @@ import {
   createPayrollRun,
   deletePayrollRun,
   downloadPayslip,
+  listDepartments,
+  createDepartment,
+  listBranches,
+  createBranch,
+  listDesignations,
+  createDesignation,
+  listEmploymentTypes,
+  listEmployeeDocuments,
+  uploadEmployeeDocument,
+  downloadEmployeeDocument,
+  deleteEmployeeDocument,
+  listEmployeeEvents,
+  getOrgChart,
 } from '../controllers/hr.controller.js';
 import { requireAuth } from '../middleware/auth.js';
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
 
 export const hrRouter = Router();
 
 hrRouter.use(requireAuth);
+
+hrRouter.get('/departments', listDepartments);
+hrRouter.post('/departments', createDepartment);
+hrRouter.get('/branches', listBranches);
+hrRouter.post('/branches', createBranch);
+hrRouter.get('/designations', listDesignations);
+hrRouter.post('/designations', createDesignation);
+hrRouter.get('/employment-types', listEmploymentTypes);
+
+hrRouter.get('/org-chart', getOrgChart);
+
 hrRouter.get('/employees', listEmployees);
 hrRouter.post('/employees', createEmployee);
+hrRouter.get('/employees/:id', getEmployee);
+hrRouter.patch('/employees/:id', updateEmployee);
 hrRouter.delete('/employees/:id', deleteEmployee);
 hrRouter.post('/employees/:id/offer-letter', generateOfferLetter);
 hrRouter.get('/employees/:id/offer-letter', downloadOfferLetter);
 hrRouter.post('/employees/:id/check-in', checkIn);
 hrRouter.post('/employees/:id/check-out', checkOut);
+
+hrRouter.get('/employees/:id/documents', listEmployeeDocuments);
+hrRouter.post('/employees/:id/documents', upload.single('file'), uploadEmployeeDocument);
+hrRouter.get('/employees/documents/:docId/download', downloadEmployeeDocument);
+hrRouter.delete('/employees/documents/:docId', deleteEmployeeDocument);
+
+hrRouter.get('/employees/:id/events', listEmployeeEvents);
+
 hrRouter.get('/attendance', listAttendance);
 hrRouter.get('/leaves', listLeaves);
 hrRouter.post('/leaves', requestLeave);

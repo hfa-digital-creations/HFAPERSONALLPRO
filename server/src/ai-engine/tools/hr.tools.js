@@ -1,0 +1,111 @@
+import { query } from '../../config/db.js';
+
+async function findEmployeeByName(name) {
+  const { rows } = await query(
+    `SELECT e.*, des.title AS designation_title, d.name AS department_name, m.name AS reporting_manager_name
+     FROM employees e
+     LEFT JOIN designations des ON des.id = e.designation_id
+     LEFT JOIN departments d ON d.id = e.department_id
+     LEFT JOIN employees m ON m.id = e.reporting_manager_id
+     WHERE e.name ILIKE $1 ORDER BY e.created_at DESC LIMIT 1`,
+    [`%${name}%`]
+  );
+  return rows[0];
+}
+
+/** @type {import('./types.js').ToolDefinition[]} */
+export const hrTools = [
+  {
+    name: 'get_employee_profile',
+    module: 'hr',
+    description: 'Look up an employee\'s profile by name — role, department, manager, status, and join date.',
+    destructive: false,
+    parameters: {
+      type: 'object',
+      properties: { name: { type: 'string', description: 'Employee name or partial name' } },
+      required: ['name'],
+    },
+    handler: async (args) => {
+      const employee = await findEmployeeByName(args.name);
+      if (!employee) return { content: `I couldn't find an employee matching "${args.name}".` };
+      const parts = [
+        `${employee.name} (${employee.employee_code || 'no code'})`,
+        employee.designation_title ? `${employee.designation_title}` : null,
+        employee.department_name ? `in ${employee.department_name}` : null,
+        employee.reporting_manager_name ? `reporting to ${employee.reporting_manager_name}` : null,
+      ].filter(Boolean);
+      return {
+        content: `${parts.join(', ')}. Status: ${employee.status}. Joined ${new Date(employee.joined_on).toLocaleDateString('en-IN')}.`,
+        meta: { kind: 'employee_profile', navigate: '/hr', employee },
+      };
+    },
+  },
+  {
+    name: 'list_employees_by_department',
+    module: 'hr',
+    description: 'List all employees in a given department.',
+    destructive: false,
+    parameters: {
+      type: 'object',
+      properties: { department: { type: 'string', description: 'Department name or partial name' } },
+      required: ['department'],
+    },
+    handler: async (args) => {
+      const { rows } = await query(
+        `SELECT e.name, des.title AS designation_title FROM employees e
+         JOIN departments d ON d.id = e.department_id
+         LEFT JOIN designations des ON des.id = e.designation_id
+         WHERE d.name ILIKE $1 AND e.status NOT IN ('offboarded', 'terminated', 'retired')
+         ORDER BY e.name ASC`,
+        [`%${args.department}%`]
+      );
+      if (rows.length === 0) return { content: `No employees found in a department matching "${args.department}".` };
+      const lines = rows.map((r) => `- ${r.name}${r.designation_title ? ` (${r.designation_title})` : ''}`).join('\n');
+      return { content: `${rows.length} employee(s):\n${lines}`, meta: { kind: 'employee_list', employees: rows } };
+    },
+  },
+  {
+    name: 'list_employees_on_probation_ending',
+    module: 'hr',
+    description: 'List employees whose probation period ends within a given number of days (defaults to 30, i.e. "this month").',
+    destructive: false,
+    parameters: {
+      type: 'object',
+      properties: { withinDays: { type: 'number', description: 'Look-ahead window in days, default 30' } },
+    },
+    handler: async (args) => {
+      const days = args.withinDays || 30;
+      const { rows } = await query(
+        `SELECT name, probation_end_date FROM employees
+         WHERE probation_end_date IS NOT NULL
+           AND probation_end_date BETWEEN CURRENT_DATE AND CURRENT_DATE + $1::int
+           AND status = 'probation'
+         ORDER BY probation_end_date ASC`,
+        [days]
+      );
+      if (rows.length === 0) return { content: `No employees have probation ending in the next ${days} days.` };
+      const lines = rows
+        .map((r) => `- ${r.name} (ends ${new Date(r.probation_end_date).toLocaleDateString('en-IN')})`)
+        .join('\n');
+      return { content: `${rows.length} employee(s) with probation ending soon:\n${lines}`, meta: { kind: 'employee_list', employees: rows } };
+    },
+  },
+  {
+    name: 'list_employees_on_leave_today',
+    module: 'hr',
+    description: 'List employees who are on approved leave today.',
+    destructive: false,
+    parameters: { type: 'object', properties: {} },
+    handler: async () => {
+      const { rows } = await query(
+        `SELECT e.name, l.start_date, l.end_date, l.reason FROM leaves l
+         JOIN employees e ON e.id = l.employee_id
+         WHERE l.status = 'approved' AND CURRENT_DATE BETWEEN l.start_date AND l.end_date
+         ORDER BY e.name ASC`
+      );
+      if (rows.length === 0) return { content: 'No employees are on leave today.' };
+      const lines = rows.map((r) => `- ${r.name}${r.reason ? ` (${r.reason})` : ''}`).join('\n');
+      return { content: `${rows.length} employee(s) on leave today:\n${lines}`, meta: { kind: 'employee_list', employees: rows } };
+    },
+  },
+];

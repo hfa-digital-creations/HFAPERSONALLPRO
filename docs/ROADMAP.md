@@ -39,7 +39,8 @@ unmaintainable monolith.
 | **Phase 31** | AI CEO Voice OS, part 5: smart UI result cards + live "thinking" status | ✅ Built |
 | **Phase 32** | AI CEO Voice OS, part 6: language handling + optional multilingual voice input | ✅ Built |
 | **Phase 33** | Continuous hands-free voice session (VAD-gated multi-command listening, barge-in, session timeout) | ✅ Built |
-| **Phase 34** | Streaming voice pipeline: token-by-token replies, sentence-pipelined TTS, Ollama cold-start fix | ✅ Built (this commit) |
+| **Phase 34** | Streaming voice pipeline: token-by-token replies, sentence-pipelined TTS, Ollama cold-start fix | ✅ Built |
+| **Phase 35** | Enterprise HRMS, part 1: employee master & org structure (departments/branches/designations, full profile, documents, org chart, timeline) | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -1240,6 +1241,93 @@ mistake in a future letter body can't crash the request again.
   deeper Redis use (neither addresses a compute-bound LLM/STT/TTS
   cost), and broader tool coverage (a separate, real follow-up, not a
   latency concern).
+
+## What "Phase 35 built" means concretely
+
+- **The ask vs. the plan.** The user asked for a complete enterprise HRMS
+  (Workday/BambooHR/Keka/Darwinbox-class — recruitment, LMS, performance
+  reviews, asset management, a helpdesk, a statutory payroll compliance
+  engine, 15+ AI features) built on Next.js 16/React 19/Prisma/BullMQ/
+  CQRS/DDD — a different tech stack than this app runs anywhere else. Two
+  decisions were resolved with the user via AskUserQuestion before any
+  code: extend the existing Vite/React 18/Express/raw-SQL stack (not
+  introduce a parallel one), and build a phased roadmap starting with the
+  highest-value slice rather than attempt the whole spec at once (see
+  `soft-cuddling-aurora.md`'s Phase 35-43 roadmap). Phase 35 is that first
+  slice — Employee Master & Org Structure — the data model every later HR
+  phase (leave, attendance, payroll, recruitment, performance, assets,
+  helpdesk, analytics) will build on.
+- **Org structure normalized out of free text.** `employees.department`
+  and `.role_title` were free-text columns with zero real employee data
+  in any environment (confirmed before touching anything). New
+  `departments`/`branches`/`designations`/`employment_types` tables
+  replace them via `department_id`/`branch_id`/`designation_id`/
+  `employment_type_id` FKs — normalized enough for org-chart queries and
+  department roll-ups, not over-engineered into a generic taxonomy
+  system. The legacy text columns were dropped outright (migration 028)
+  rather than kept as unused dead columns, since nothing referenced them
+  and no data existed to migrate.
+- **A real missing endpoint, fixed.** `hr.controller.js` had employee
+  create/list/delete but **no update endpoint at all** — editing a
+  mistyped name or revising a salary was structurally impossible before
+  this phase. `PATCH /hr/employees/:id` now exists, built on the same
+  dynamic column-map pattern already used by `projects.controller.js`'s
+  `updateTask`.
+- **Employee profile depth**: reporting-manager hierarchy, employee-code
+  auto-generation (`EMP-0001`, sequence-backed so concurrent creates
+  can't collide), DOB/gender/phone/address, emergency contact, bank
+  details, PAN/Aadhaar, probation/confirmation dates, and a documents
+  tab backed by MinIO (mirrors `uploadTaskAttachment`'s exact multer →
+  `uploadBuffer` → DB-row pattern). A real bug was caught during curl
+  verification, not assumed away: `createEmployee`'s INSERT hard-coded a
+  fixed column list that silently dropped `status`/`probationEndDate`
+  (and every other new field) even though the zod schema accepted them —
+  fixed by rebuilding the insert dynamically from whatever fields the
+  caller actually sent, same approach as `updateEmployee`.
+- **Employee timeline** (`employee_events`) is populated from real field
+  transitions during `updateEmployee` — a status change, a salary
+  revision, a newly-set confirmation date each write one row — not a
+  fabricated activity feed. Verified live: PATCHing an employee's status
+  and salary produced exactly the matching timeline entries, in order.
+- **Org chart**: a plain CSS flexbox hierarchy tree (`OrgChartTab.tsx`),
+  grouping a flat employee list client-side by `reporting_manager_id` —
+  no React Flow or `@dnd-kit`, neither of which are dependencies today.
+  Matches the Whiteboard phase's established preference for a plain-CSS/
+  SVG first version over pulling in a canvas/graph library; this is a
+  read-only hierarchy view, not a drag-and-drop editor.
+- **AI tool registry gained `hr.tools.js`**: `get_employee_profile`,
+  `list_employees_by_department`, `list_employees_on_probation_ending`,
+  `list_employees_on_leave_today` — registered into the existing
+  orchestrator with zero orchestrator changes (Phase 28's registry
+  pattern). Verified live through `POST /ai/chat`, matching the spec's
+  own example commands almost verbatim: "Open Arun's employee profile",
+  "List employees whose probation ends this month", "List employees in
+  the Engineering department" all resolved to the correct tool with
+  correct data grounding.
+- **Verified with real data, not just "no errors"**: curl-created a
+  department/branch/designation pair, a manager, and a direct report;
+  confirmed joined names resolve correctly, confirmed the update-driven
+  timeline, did a full document upload/download/delete round-trip
+  through MinIO, confirmed the org chart returns a correctly nested
+  2-level hierarchy. Regression-tested unchanged: check-in/out,
+  attendance listing, leave request/list, offer-letter PDF generation
+  (now sourced through a joined-column alias so `documents.service.js`
+  didn't need to change at all), and payroll run creation. Browser: created
+  an employee through the UI, opened the profile drawer, edited a field
+  on the Employment tab and confirmed it persisted, confirmed the
+  Timeline tab shows the "joined" event, confirmed the Org Chart tab
+  renders multiple roots correctly — zero console errors. All test data
+  (employees, department/branch/designation rows, documents, payroll
+  runs) was deleted afterward, including a direct SQL cleanup of the
+  lookup rows since Phase 35 deliberately has no delete endpoint for them.
+- **Not built in this phase** (scoped to Phase 36 onward per the
+  roadmap): leave types/balances, shift management, salary structure
+  components, recruitment/onboarding, performance reviews, asset
+  management, a dedicated HR help desk, and the HR analytics dashboard.
+  See `soft-cuddling-aurora.md` for the full Phase 35-43 breakdown and
+  what's explicitly deferred (LMS, face-verification/kiosk hardware,
+  background-verification APIs, drag-and-drop org-chart editing, AI
+  salary benchmarking, a literal PF/ESI/income-tax compliance engine).
 
 ## Explicitly not built yet
 
