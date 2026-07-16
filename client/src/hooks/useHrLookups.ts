@@ -22,6 +22,21 @@ export interface EmploymentType {
   name: string;
 }
 
+export interface LeaveType {
+  id: string;
+  name: string;
+  annual_quota_days: string | null;
+  is_paid: boolean;
+  counts_towards_balance: boolean;
+}
+
+export interface Holiday {
+  id: string;
+  name: string;
+  holiday_date: string;
+  region: string | null;
+}
+
 // Small, low-churn admin setup lists shared between the employee
 // create/edit form and the profile drawer — fetched once per lookup via
 // TanStack Query's cache rather than duplicated per component.
@@ -50,5 +65,19 @@ export function useEmploymentTypes() {
   return useQuery<{ employmentTypes: EmploymentType[] }>({
     queryKey: ['hr-employment-types'],
     queryFn: async () => (await api.get('/hr/employment-types')).data,
+  });
+}
+
+export function useLeaveTypes() {
+  return useQuery<{ leaveTypes: LeaveType[] }>({
+    queryKey: ['hr-leave-types'],
+    queryFn: async () => (await api.get('/hr/leave-types')).data,
+  });
+}
+
+export function useHolidays() {
+  return useQuery<{ holidays: Holiday[] }>({
+    queryKey: ['hr-holidays'],
+    queryFn: async () => (await api.get('/hr/holidays')).data,
   });
 }

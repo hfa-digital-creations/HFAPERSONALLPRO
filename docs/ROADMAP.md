@@ -40,7 +40,8 @@ unmaintainable monolith.
 | **Phase 32** | AI CEO Voice OS, part 6: language handling + optional multilingual voice input | ✅ Built |
 | **Phase 33** | Continuous hands-free voice session (VAD-gated multi-command listening, barge-in, session timeout) | ✅ Built |
 | **Phase 34** | Streaming voice pipeline: token-by-token replies, sentence-pipelined TTS, Ollama cold-start fix | ✅ Built |
-| **Phase 35** | Enterprise HRMS, part 1: employee master & org structure (departments/branches/designations, full profile, documents, org chart, timeline) | ✅ Built (this commit) |
+| **Phase 35** | Enterprise HRMS, part 1: employee master & org structure (departments/branches/designations, full profile, documents, org chart, timeline) | ✅ Built |
+| **Phase 36** | Enterprise HRMS, part 2: leave management overhaul (leave types, computed balances, holiday calendar, leave calendar view) | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -1328,6 +1329,59 @@ mistake in a future letter body can't crash the request again.
   what's explicitly deferred (LMS, face-verification/kiosk hardware,
   background-verification APIs, drag-and-drop org-chart editing, AI
   salary benchmarking, a literal PF/ESI/income-tax compliance engine).
+
+## What "Phase 36 built" means concretely
+
+- **Leave types replace a bare status log.** Before this phase, `leaves`
+  had no concept of *what kind* of leave was being taken — every request
+  looked identical regardless of whether it was Annual Leave or Loss of
+  Pay. New `leave_types` table (Annual/Casual/Sick/Maternity/Paternity/
+  Comp Off/Loss of Pay/Work From Home) with an `annual_quota_days`,
+  `is_paid`, and `counts_towards_balance` per type. The seeded quotas are
+  explicitly **editable defaults**, not a verified statutory entitlement
+  table — same stance as Phase 35's `employment_types` seed and the
+  existing payroll module's refusal to hardcode PF/ESI/tax law.
+- **Leave balance is computed, not stored.** Rather than a
+  manually-accrued `leave_balances` table that can silently drift out of
+  sync with reality, `getEmployeeLeaveBalance` derives `allocated`/
+  `used`/`remaining` directly from approved `leaves` rows every time it's
+  read — a half-day request counts as 0.5 days, a full request as its
+  inclusive date span, and only `status = 'approved'` rows count (a
+  still-pending request doesn't touch the balance). Verified with a real
+  scenario, not just inspection: a 3-day approved leave + a 0.5-day
+  approved leave + a third *pending* leave produced exactly `used: 3.5`
+  — the pending one correctly excluded.
+- **A real inconsistency caught during browser verification, not
+  assumed away**: the AI tool (`get_employee_leave_balance`) filtered out
+  leave types with `counts_towards_balance = false` (Loss of Pay, Work
+  From Home — types that by design shouldn't count against a balance),
+  but the REST endpoint powering the profile drawer's balance panel
+  didn't apply the same filter, so the UI was showing "Loss of Pay: 0
+  used" as if it were a tracked entitlement. Caught by actually looking
+  at the drawer screenshot, not just checking for absence of errors —
+  fixed by adding the matching `WHERE counts_towards_balance = true` to
+  the REST handler so both surfaces agree.
+- **Holiday calendar ships empty**, admin-populated via `holidays`
+  (name/date/optional region) — deliberately not seeded with a
+  hardcoded Indian national holiday list, which would be presenting
+  unverified real-world dates as fact.
+- **Leave Calendar tab** reuses `TaskCalendarView.tsx`'s exact plain-CSS
+  month-grid pattern (`client/src/components/hr/LeaveCalendarTab.tsx`) —
+  no FullCalendar, consistent with Phase 35's org chart and the
+  Whiteboard phase's "no new dependency for a first version" precedent.
+  Approved leaves and holidays render overlaid on the same grid;
+  verified live that both an added holiday and an approved leave
+  render on the correct day, color-coded.
+- **AI tool registry gained `get_employee_leave_balance`** — the spec's
+  "AI Leave Trend Analysis" ask, delivered at the level this app can
+  honestly support: real computed balance data grounded in actual leave
+  records, not a fabricated trend or prediction model. Verified live
+  through `POST /ai/chat` ("What is X's leave balance?") returning
+  correct per-type numbers matching the REST endpoint.
+- **Not built in this phase** (still ahead per the roadmap): shift
+  management, salary structure components, recruitment/onboarding,
+  performance reviews, asset management, HR help desk, HR analytics
+  dashboard. See `soft-cuddling-aurora.md` for the Phase 37-43 breakdown.
 
 ## Explicitly not built yet
 

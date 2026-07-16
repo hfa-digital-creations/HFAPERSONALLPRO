@@ -108,4 +108,45 @@ export const hrTools = [
       return { content: `${rows.length} employee(s) on leave today:\n${lines}`, meta: { kind: 'employee_list', employees: rows } };
     },
   },
+  {
+    name: 'get_employee_leave_balance',
+    module: 'hr',
+    description: "Look up an employee's leave balance (allocated, used, and remaining days) by leave type for the current year.",
+    destructive: false,
+    parameters: {
+      type: 'object',
+      properties: { name: { type: 'string', description: 'Employee name or partial name' } },
+      required: ['name'],
+    },
+    handler: async (args) => {
+      const employee = await findEmployeeByName(args.name);
+      if (!employee) return { content: `I couldn't find an employee matching "${args.name}".` };
+
+      const { rows } = await query(
+        `SELECT lt.name, lt.annual_quota_days,
+           COALESCE((
+             SELECT SUM(CASE WHEN l.is_half_day THEN 0.5 ELSE (l.end_date - l.start_date + 1) END)
+             FROM leaves l
+             WHERE l.employee_id = $1 AND l.leave_type_id = lt.id AND l.status = 'approved'
+               AND EXTRACT(YEAR FROM l.start_date) = EXTRACT(YEAR FROM CURRENT_DATE)
+           ), 0) AS used_days
+         FROM leave_types lt
+         WHERE lt.counts_towards_balance = true
+         ORDER BY lt.name ASC`,
+        [employee.id]
+      );
+      if (rows.length === 0) return { content: `${employee.name} has no trackable leave types configured.` };
+
+      const lines = rows.map((r) => {
+        const allocated = r.annual_quota_days === null ? null : Number(r.annual_quota_days);
+        const used = Number(r.used_days);
+        const remaining = allocated === null ? null : allocated - used;
+        return `- ${r.name}: ${allocated === null ? `${used} used (no fixed quota)` : `${remaining} of ${allocated} days remaining`}`;
+      });
+      return {
+        content: `${employee.name}'s leave balance this year:\n${lines.join('\n')}`,
+        meta: { kind: 'leave_balance', employeeId: employee.id, balances: rows },
+      };
+    },
+  },
 ];

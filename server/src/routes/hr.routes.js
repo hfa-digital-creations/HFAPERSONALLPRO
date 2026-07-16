@@ -33,6 +33,12 @@ import {
   deleteEmployeeDocument,
   listEmployeeEvents,
   getOrgChart,
+  listLeaveTypes,
+  createLeaveType,
+  listHolidays,
+  createHoliday,
+  deleteHoliday,
+  getEmployeeLeaveBalance,
 } from '../controllers/hr.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 
@@ -68,6 +74,14 @@ hrRouter.get('/employees/documents/:docId/download', downloadEmployeeDocument);
 hrRouter.delete('/employees/documents/:docId', deleteEmployeeDocument);
 
 hrRouter.get('/employees/:id/events', listEmployeeEvents);
+
+hrRouter.get('/leave-types', listLeaveTypes);
+hrRouter.post('/leave-types', createLeaveType);
+hrRouter.get('/holidays', listHolidays);
+hrRouter.post('/holidays', createHoliday);
+hrRouter.delete('/holidays/:id', deleteHoliday);
+
+hrRouter.get('/employees/:id/leave-balance', getEmployeeLeaveBalance);
 
 hrRouter.get('/attendance', listAttendance);
 hrRouter.get('/leaves', listLeaves);

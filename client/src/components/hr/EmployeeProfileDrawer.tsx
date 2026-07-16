@@ -53,6 +53,14 @@ interface EmployeeEvent {
   event_date: string;
 }
 
+interface LeaveBalance {
+  leaveTypeId: string;
+  name: string;
+  allocated: number | null;
+  used: number;
+  remaining: number | null;
+}
+
 const STATUS_OPTIONS = ['active', 'probation', 'notice_period', 'on_leave', 'offboarded', 'terminated', 'retired'];
 
 const TABS = [
@@ -168,6 +176,12 @@ export function EmployeeProfileDrawer({ employeeId, onClose }: { employeeId: str
     enabled: tab === 'timeline',
   });
 
+  const { data: leaveBalanceData } = useQuery<{ balances: LeaveBalance[] }>({
+    queryKey: ['hr-employee-leave-balance', employeeId],
+    queryFn: async () => (await api.get(`/hr/employees/${employeeId}/leave-balance`)).data,
+    enabled: tab === 'overview',
+  });
+
   function handleOverviewSubmit(e: FormEvent) {
     e.preventDefault();
     saveSection(['status', 'departmentId', 'branchId', 'designationId', 'employmentTypeId', 'monthlySalary']);
@@ -235,6 +249,22 @@ export function EmployeeProfileDrawer({ employeeId, onClose }: { employeeId: str
                     {field('Joined On', new Date(employee.joined_on).toLocaleDateString('en-IN'))}
                     {field('Direct Reports', String(employee.direct_report_count))}
                   </div>
+
+                  {leaveBalanceData && leaveBalanceData.balances.length > 0 && (
+                    <div>
+                      <p className="mb-1 text-xs uppercase text-slate-500">Leave Balance ({new Date().getFullYear()})</p>
+                      <div className="space-y-1 rounded-lg border border-surface-border p-2">
+                        {leaveBalanceData.balances.map((b) => (
+                          <div key={b.leaveTypeId} className="flex items-center justify-between text-xs">
+                            <span className="text-slate-300">{b.name}</span>
+                            <span className="text-slate-500">
+                              {b.allocated === null ? `${b.used} used` : `${b.remaining} of ${b.allocated} left`}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   <label className="block text-xs uppercase text-slate-500">Status</label>
                   <select

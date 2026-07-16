@@ -262,24 +262,28 @@ export const listAttendance = asyncHandler(async (req, res) => {
 
 const leaveSchema = z.object({
   employeeId: z.string().uuid(),
+  leaveTypeId: z.string().uuid(),
   startDate: z.string(),
   endDate: z.string(),
   reason: z.string().optional(),
+  isHalfDay: z.boolean().optional(),
 });
 
 export const requestLeave = asyncHandler(async (req, res) => {
   const body = leaveSchema.parse(req.body);
   const { rows } = await query(
-    `INSERT INTO leaves (employee_id, start_date, end_date, reason) VALUES ($1, $2, $3, $4) RETURNING *`,
-    [body.employeeId, body.startDate, body.endDate, body.reason || null]
+    `INSERT INTO leaves (employee_id, leave_type_id, start_date, end_date, reason, is_half_day)
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+    [body.employeeId, body.leaveTypeId, body.startDate, body.endDate, body.reason || null, body.isHalfDay || false]
   );
   res.status(201).json({ leave: rows[0] });
 });
 
 export const listLeaves = asyncHandler(async (req, res) => {
   const { rows } = await query(
-    `SELECT l.*, e.name AS employee_name FROM leaves l
+    `SELECT l.*, e.name AS employee_name, lt.name AS leave_type_name FROM leaves l
      JOIN employees e ON e.id = l.employee_id
+     LEFT JOIN leave_types lt ON lt.id = l.leave_type_id
      ORDER BY l.created_at DESC`
   );
   res.json({ leaves: rows });
@@ -552,4 +556,80 @@ export const getOrgChart = asyncHandler(async (req, res) => {
      ORDER BY e.name ASC`
   );
   res.json({ employees: rows });
+});
+
+// --- Leave types / holidays / balances ---
+
+export const listLeaveTypes = asyncHandler(async (req, res) => {
+  const { rows } = await query('SELECT * FROM leave_types ORDER BY name ASC');
+  res.json({ leaveTypes: rows });
+});
+
+export const createLeaveType = asyncHandler(async (req, res) => {
+  const body = z
+    .object({
+      name: z.string().min(1).max(50),
+      annualQuotaDays: z.number().nonnegative().optional().nullable(),
+      isPaid: z.boolean().optional(),
+      countsTowardsBalance: z.boolean().optional(),
+    })
+    .parse(req.body);
+  const { rows } = await query(
+    `INSERT INTO leave_types (name, annual_quota_days, is_paid, counts_towards_balance)
+     VALUES ($1, $2, COALESCE($3, true), COALESCE($4, true)) RETURNING *`,
+    [body.name, body.annualQuotaDays ?? null, body.isPaid, body.countsTowardsBalance]
+  );
+  res.status(201).json({ leaveType: rows[0] });
+});
+
+export const listHolidays = asyncHandler(async (req, res) => {
+  const { rows } = await query('SELECT * FROM holidays ORDER BY holiday_date ASC');
+  res.json({ holidays: rows });
+});
+
+export const createHoliday = asyncHandler(async (req, res) => {
+  const body = z
+    .object({ name: z.string().min(1).max(150), holidayDate: z.string(), region: z.string().max(100).optional() })
+    .parse(req.body);
+  const { rows } = await query(
+    'INSERT INTO holidays (name, holiday_date, region) VALUES ($1, $2, $3) RETURNING *',
+    [body.name, body.holidayDate, body.region || null]
+  );
+  res.status(201).json({ holiday: rows[0] });
+});
+
+export const deleteHoliday = asyncHandler(async (req, res) => {
+  const { rowCount } = await query('DELETE FROM holidays WHERE id = $1', [req.params.id]);
+  if (!rowCount) throw new ApiError(404, 'Holiday not found');
+  res.status(204).send();
+});
+
+// Computed from approved leaves at read time rather than a stored/accrued
+// balance table — see 029_hr_leave_management.sql's comment. A leave
+// counts against the current calendar year it starts in; half-day
+// requests count as 0.5 days, full requests as their inclusive day-span.
+export const getEmployeeLeaveBalance = asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    `SELECT lt.id, lt.name, lt.annual_quota_days, lt.is_paid, lt.counts_towards_balance,
+       COALESCE((
+         SELECT SUM(CASE WHEN l.is_half_day THEN 0.5 ELSE (l.end_date - l.start_date + 1) END)
+         FROM leaves l
+         WHERE l.employee_id = $1 AND l.leave_type_id = lt.id AND l.status = 'approved'
+           AND EXTRACT(YEAR FROM l.start_date) = EXTRACT(YEAR FROM CURRENT_DATE)
+       ), 0) AS used_days
+     FROM leave_types lt
+     WHERE lt.counts_towards_balance = true
+     ORDER BY lt.name ASC`,
+    [req.params.id]
+  );
+  const balances = rows.map((r) => ({
+    leaveTypeId: r.id,
+    name: r.name,
+    allocated: r.annual_quota_days === null ? null : Number(r.annual_quota_days),
+    used: Number(r.used_days),
+    remaining: r.annual_quota_days === null ? null : Number(r.annual_quota_days) - Number(r.used_days),
+    isPaid: r.is_paid,
+    countsTowardsBalance: r.counts_towards_balance,
+  }));
+  res.json({ balances });
 });

@@ -1,13 +1,14 @@
 import { Fragment, type FormEvent, type MouseEvent, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, FileText, LogIn, LogOut, Users, Calendar, Wallet, Download, Trash2, Network } from 'lucide-react';
+import { Plus, FileText, LogIn, LogOut, Users, Calendar, CalendarDays, Wallet, Download, Trash2, Network } from 'lucide-react';
 import { api } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { confirmAction } from '@/store/confirm.store';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
-import { useDepartments, useDesignations } from '@/hooks/useHrLookups';
+import { useDepartments, useDesignations, useLeaveTypes } from '@/hooks/useHrLookups';
+import { LeaveCalendarTab } from '@/components/hr/LeaveCalendarTab';
 import { EmployeeProfileDrawer } from '@/components/hr/EmployeeProfileDrawer';
 import { OrgChartTab } from '@/components/hr/OrgChartTab';
 
@@ -33,10 +34,12 @@ interface AttendanceRow {
 interface LeaveRow {
   id: string;
   employee_name: string;
+  leave_type_name: string | null;
   start_date: string;
   end_date: string;
   reason: string | null;
   status: 'pending' | 'approved' | 'rejected';
+  is_half_day: boolean;
 }
 
 interface PayrollRun {
@@ -356,24 +359,30 @@ function AttendanceTab() {
 function LeavesTab() {
   const queryClient = useQueryClient();
   const { data: employees } = useEmployees();
+  const { data: leaveTypes } = useLeaveTypes();
   const { data, isLoading } = useQuery<{ leaves: LeaveRow[] }>({
     queryKey: ['leaves'],
     queryFn: async () => (await api.get('/hr/leaves')).data,
   });
 
   const [employeeId, setEmployeeId] = useState('');
+  const [leaveTypeId, setLeaveTypeId] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [reason, setReason] = useState('');
+  const [isHalfDay, setIsHalfDay] = useState(false);
 
   const requestLeave = useMutation({
-    mutationFn: async () => (await api.post('/hr/leaves', { employeeId, startDate, endDate, reason })).data,
+    mutationFn: async () =>
+      (await api.post('/hr/leaves', { employeeId, leaveTypeId, startDate, endDate, reason, isHalfDay })).data,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['leaves'] });
       setEmployeeId('');
+      setLeaveTypeId('');
       setStartDate('');
       setEndDate('');
       setReason('');
+      setIsHalfDay(false);
     },
   });
 
@@ -401,14 +410,14 @@ function LeavesTab() {
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!employeeId || !startDate || !endDate) return;
+    if (!employeeId || !leaveTypeId || !startDate || !endDate) return;
     requestLeave.mutate();
   }
 
   return (
     <div className="space-y-4">
       <Card>
-        <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-3 sm:grid-cols-5">
+        <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-3 sm:grid-cols-6">
           <select
             value={employeeId}
             onChange={(e) => setEmployeeId(e.target.value)}
@@ -422,12 +431,29 @@ function LeavesTab() {
               </option>
             ))}
           </select>
+          <select
+            value={leaveTypeId}
+            onChange={(e) => setLeaveTypeId(e.target.value)}
+            className="rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-accent"
+            required
+          >
+            <option value="">Leave Type</option>
+            {leaveTypes?.leaveTypes.map((lt) => (
+              <option key={lt.id} value={lt.id}>
+                {lt.name}
+              </option>
+            ))}
+          </select>
           <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} required />
           <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} required />
           <Input placeholder="Reason" value={reason} onChange={(e) => setReason(e.target.value)} />
           <Button type="submit" disabled={requestLeave.isPending}>
             Request
           </Button>
+          <label className="flex items-center gap-2 text-xs text-slate-400 sm:col-span-6">
+            <input type="checkbox" checked={isHalfDay} onChange={(e) => setIsHalfDay(e.target.checked)} />
+            Half day
+          </label>
         </form>
       </Card>
 
@@ -436,6 +462,7 @@ function LeavesTab() {
           <thead className="border-b border-surface-border text-xs uppercase text-slate-500">
             <tr>
               <th className="px-4 py-3">Employee</th>
+              <th className="px-4 py-3">Type</th>
               <th className="px-4 py-3">Dates</th>
               <th className="px-4 py-3">Reason</th>
               <th className="px-4 py-3">Status</th>
@@ -445,14 +472,14 @@ function LeavesTab() {
           <tbody>
             {isLoading && (
               <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={5}>
+                <td className="px-4 py-4 text-slate-500" colSpan={6}>
                   Loading…
                 </td>
               </tr>
             )}
             {!isLoading && data?.leaves.length === 0 && (
               <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={5}>
+                <td className="px-4 py-4 text-slate-500" colSpan={6}>
                   No leave requests yet.
                 </td>
               </tr>
@@ -460,9 +487,11 @@ function LeavesTab() {
             {data?.leaves.map((l) => (
               <tr key={l.id} className="border-b border-surface-border last:border-0">
                 <td className="px-4 py-3 text-slate-200">{l.employee_name}</td>
+                <td className="px-4 py-3 text-slate-400">{l.leave_type_name || '—'}</td>
                 <td className="px-4 py-3 text-slate-400">
                   {new Date(l.start_date).toLocaleDateString('en-IN')} –{' '}
                   {new Date(l.end_date).toLocaleDateString('en-IN')}
+                  {l.is_half_day && <span className="ml-1 text-slate-500">(half day)</span>}
                 </td>
                 <td className="px-4 py-3 text-slate-400">{l.reason || '—'}</td>
                 <td className="px-4 py-3">
@@ -671,12 +700,15 @@ function PayrollTab() {
 }
 
 export function HrPage() {
-  const [tab, setTab] = useState<'employees' | 'orgchart' | 'attendance' | 'leaves' | 'payroll'>('employees');
+  const [tab, setTab] = useState<'employees' | 'orgchart' | 'attendance' | 'leaves' | 'leavecalendar' | 'payroll'>(
+    'employees'
+  );
   const TABS = [
     { key: 'employees' as const, label: 'Employees', icon: Users },
     { key: 'orgchart' as const, label: 'Org Chart', icon: Network },
     { key: 'attendance' as const, label: 'Attendance', icon: LogIn },
     { key: 'leaves' as const, label: 'Leaves', icon: Calendar },
+    { key: 'leavecalendar' as const, label: 'Leave Calendar', icon: CalendarDays },
     { key: 'payroll' as const, label: 'Payroll', icon: Wallet },
   ];
 
@@ -706,6 +738,7 @@ export function HrPage() {
       {tab === 'orgchart' && <OrgChartTab />}
       {tab === 'attendance' && <AttendanceTab />}
       {tab === 'leaves' && <LeavesTab />}
+      {tab === 'leavecalendar' && <LeaveCalendarTab />}
       {tab === 'payroll' && <PayrollTab />}
     </div>
   );
