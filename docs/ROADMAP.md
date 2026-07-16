@@ -38,7 +38,8 @@ unmaintainable monolith.
 | **Phase 30** | AI CEO Voice OS, part 4: RAG wiring fix (memory + knowledge recall into live chat) | ✅ Built |
 | **Phase 31** | AI CEO Voice OS, part 5: smart UI result cards + live "thinking" status | ✅ Built |
 | **Phase 32** | AI CEO Voice OS, part 6: language handling + optional multilingual voice input | ✅ Built |
-| **Phase 33** | Continuous hands-free voice session (VAD-gated multi-command listening, barge-in, session timeout) | ✅ Built (this commit) |
+| **Phase 33** | Continuous hands-free voice session (VAD-gated multi-command listening, barge-in, session timeout) | ✅ Built |
+| **Phase 34** | Streaming voice pipeline: token-by-token replies, sentence-pipelined TTS, Ollama cold-start fix | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -1153,6 +1154,92 @@ mistake in a future letter body can't crash the request again.
   a code constant, "configurable" at the source level per the spec's
   wording, not exposed as a user-facing preference) — a small, real
   follow-up if per-user tuning turns out to matter in practice.
+
+## What "Phase 34 built" means concretely
+
+- **The ask vs. the measured reality.** The spec requested a 300-800ms
+  Siri/Gemini-Live-style round trip. Direct measurement against this
+  exact stack showed: Ollama (qwen3, cold) 15.3s; Ollama (warm, no
+  tools) 2.5-3.0s; a tool-calling turn 10-30s (two sequential LLM
+  calls); whisper.cpp transcription ~2.5s; Piper TTS ~950ms. Best case
+  is 10-40x the requested budget, and it's compute-bound (local model
+  inference speed on this hardware) — no caching or transport change
+  closes that gap. Given a straight choice between chasing an
+  unreachable number and switching to a hosted low-latency API, the
+  user chose a third option: optimize *perceived* speed while staying
+  100% local. Phase 34 is that: the actual generation time is
+  unchanged; what changes is how much of it the user spends staring at
+  silence.
+- **Streaming replaces "wait for the whole reply."**
+  `ollama.provider.js` gained `chatStream({messages, tools}, onToken)`,
+  reading Ollama's NDJSON `stream:true` wire format directly via
+  Node's native `fetch`/`ReadableStream`. A live spike confirmed
+  `tool_calls` always arrives complete on the first chunk with empty
+  content — never token-by-token — so one method serves both the
+  silent tool-selection path (unchanged behavior, `onToken` simply
+  never fires) and the streamed final-reply path, with no fork needed
+  at the call site. `orchestrator.js`'s loop and
+  `executeConfirmedToolCall` both now call `chatStream` instead of
+  `chat`.
+- **Sentence-pipelined TTS**, not per-token. New
+  `ai-engine/streamingSpeaker.js` buffers streamed deltas and
+  extracts complete sentences as they close (`[^.!?]*[.!?]+` boundary
+  matching, tolerant of the odd "Mr."-style mis-split), synthesizing
+  and emitting each one over the socket (`ai:audio-chunk`, raw WAV
+  `Buffer` — Socket.io carries binary natively, no base64) as soon as
+  it's ready rather than waiting for the full reply. Syntheses are
+  chained sequentially (not fired concurrently) so overlapping Piper
+  subprocesses don't contend for CPU and slow down the very first
+  sentence, which would defeat the point.
+- **Real, previously-undiagnosed bug fixed: Ollama cold-start.**
+  Every request now sets `keep_alive: '30m'`. Proven, not assumed: a
+  model was forced cold via `keep_alive:0`, a raw call confirmed the
+  ~15s cold-load penalty, then two consecutive calls through the real
+  `/api/ai/chat` endpoint showed call 1 absorbing the reload (19.1s,
+  now paid once per idle gap instead of on every request) while call
+  2 immediately after was warm (3.3s) — this had been silently eating
+  15+ seconds repeatedly throughout the whole session's local testing.
+- **Client**: new `lib/audioQueue.ts` (plain closures, one `<audio>`
+  element auto-advancing via `onended` — no new dependency, matching
+  `vad.ts`'s and Whiteboard's established pattern) replaces the old
+  single-clip `audioRef`. `useAiSocketEvents.ts` gained `ai:token`
+  (appends to a live `streamingDraft` bubble in `aiChat.store.ts`) and
+  `ai:audio-chunk` (reconstructs a `Blob`, enqueues it) listeners.
+  Barge-in now calls `audioQueue.clear()` (drops the whole queue, not
+  just the currently-playing clip) instead of pausing one `<audio>`
+  tag. A per-turn `audioChunksThisTurnRef` counter drives a fallback
+  to the old one-shot `/voice/speak` call whenever streaming produced
+  zero audio (the `stub` provider has no streaming support; covers a
+  mid-stream Piper failure too), so voice output never silently
+  breaks depending on which AI provider is active.
+- **Verified with real measurements, not just "no errors"**: a raw
+  `socket.io-client` script timestamped a plain reply at 3339ms to
+  first token / 4600ms to first audio vs. 5441ms full completion, and
+  confirmed the streamed draft text matched the final REST reply
+  exactly; a tool-calling turn showed the tool-selection phase stays
+  silent (as designed) while `ai:thinking` fires, then the post-tool
+  reply streamed correctly. Regression-tested unchanged: destructive-
+  action confirm/decline, RAG-grounded recall, the stub-provider regex
+  fallback. Browser: a real logged-in session, text message sent,
+  streaming bubble observed live then correctly replaced by the final
+  message with zero console errors, and the widget's "speaking" glow
+  active several seconds after send confirming queued audio chunks
+  were actually playing (not silently dropped).
+- **Not live-tested, verified by code inspection instead**: barge-in's
+  full-queue clear (`audioQueue.clear()` empties the array, pauses the
+  current clip, revokes its object URL, and reports not-speaking, all
+  synchronously with no async gap that could leak a stale chunk) —
+  the underlying wake-word/VAD trigger mechanism itself was already
+  covered live in Phase 33 and is unchanged here; only what it calls
+  on barge-in changed.
+- **Explicitly out of scope** (latency was the ask, not these):
+  streaming/incremental ASR (whisper.cpp's server takes a complete
+  clip, not partial audio — a different engine or custom chunked-
+  decode would be needed), an OpenWakeWord/Silero VAD swap (not the
+  bottleneck — both already run in well under 100ms), Meilisearch or
+  deeper Redis use (neither addresses a compute-bound LLM/STT/TTS
+  cost), and broader tool coverage (a separate, real follow-up, not a
+  latency concern).
 
 ## Explicitly not built yet
 

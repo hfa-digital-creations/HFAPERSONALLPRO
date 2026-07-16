@@ -33,6 +33,14 @@ interface AiChatState {
   sending: boolean;
   transcribing: boolean;
   loadingHistory: boolean;
+  // The in-progress assistant reply, built up token-by-token from
+  // `ai:token` socket events while a request is in flight — shown as a
+  // live-updating bubble, then discarded once the REST response lands and
+  // the authoritative final message (with toolResults) is appended.
+  // Stays empty for tool-selection turns (nothing streams) and for the
+  // stub provider (no streaming support) — those just show the final
+  // reply appearing all at once, same as before this phase.
+  streamingDraft: string;
   setMessages: (messages: ChatMessage[]) => void;
   appendMessage: (message: ChatMessage) => void;
   setConversationId: (id: string | null) => void;
@@ -40,6 +48,8 @@ interface AiChatState {
   setSending: (sending: boolean) => void;
   setTranscribing: (transcribing: boolean) => void;
   setLoadingHistory: (loading: boolean) => void;
+  appendStreamingDraft: (delta: string) => void;
+  clearStreamingDraft: () => void;
   resetToNewChat: () => void;
 }
 
@@ -53,6 +63,7 @@ export const useAiChatStore = create<AiChatState>((set) => ({
   sending: false,
   transcribing: false,
   loadingHistory: true,
+  streamingDraft: '',
   setMessages: (messages) => set({ messages }),
   appendMessage: (message) => set((s) => ({ messages: [...s.messages, message] })),
   setConversationId: (conversationId) => set({ conversationId }),
@@ -60,5 +71,7 @@ export const useAiChatStore = create<AiChatState>((set) => ({
   setSending: (sending) => set({ sending }),
   setTranscribing: (transcribing) => set({ transcribing }),
   setLoadingHistory: (loadingHistory) => set({ loadingHistory }),
-  resetToNewChat: () => set({ conversationId: null, messages: [WELCOME_MESSAGE] }),
+  appendStreamingDraft: (delta) => set((s) => ({ streamingDraft: s.streamingDraft + delta })),
+  clearStreamingDraft: () => set({ streamingDraft: '' }),
+  resetToNewChat: () => set({ conversationId: null, messages: [WELCOME_MESSAGE], streamingDraft: '' }),
 }));

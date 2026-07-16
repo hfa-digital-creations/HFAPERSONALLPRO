@@ -43,7 +43,7 @@ function emitThinking(io, userId, conversationId, toolName) {
  * reason actions.js/actionLogic.js still exist rather than being replaced
  * outright by the tool registry.
  */
-export async function runOrchestrator({ userId, conversationId, systemPrompt, history, io }) {
+export async function runOrchestrator({ userId, conversationId, systemPrompt, history, io, onToken }) {
   const provider = getAiProvider();
 
   if (provider.name !== 'ollama') {
@@ -61,7 +61,12 @@ export async function runOrchestrator({ userId, conversationId, systemPrompt, hi
   const toolResults = [];
 
   for (let iteration = 0; iteration < MAX_ITERATIONS; iteration++) {
-    const message = await provider.chat({ messages, tools });
+    // onToken only ever actually streams anything on the iteration that
+    // turns out to be the final natural-language reply — tool_calls (if
+    // any) arrive whole on the first line with no content, so this same
+    // streaming call transparently covers both the silent tool-selection
+    // path and the streamed final-reply path (confirmed via a live spike).
+    const message = await provider.chatStream({ messages, tools }, onToken);
 
     if (!message.tool_calls || message.tool_calls.length === 0) {
       return { reply: message.content || '', toolResults };
@@ -109,7 +114,7 @@ export async function runOrchestrator({ userId, conversationId, systemPrompt, hi
  * token), then makes one more provider call so the final reply reads
  * naturally instead of echoing the tool's raw content.
  */
-export async function executeConfirmedToolCall({ userId, systemPrompt, history, toolName, toolArgs }) {
+export async function executeConfirmedToolCall({ userId, systemPrompt, history, toolName, toolArgs, onToken }) {
   const tool = getToolHandler(toolName);
   if (!tool) throw new Error(`Unknown tool "${toolName}"`);
 
@@ -122,7 +127,8 @@ export async function executeConfirmedToolCall({ userId, systemPrompt, history, 
     { role: 'assistant', content: '', tool_calls: [{ function: { name: toolName, arguments: toolArgs } }] },
     { role: 'tool', content: JSON.stringify({ content: result.content }) },
   ];
-  const message = await provider.chat({ messages });
+  const message =
+    provider.name === 'ollama' ? await provider.chatStream({ messages }, onToken) : await provider.chat({ messages });
 
   return {
     reply: message.content || result.content,

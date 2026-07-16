@@ -77,6 +77,7 @@ export function AiChatPanel({
   const sending = useAiChatStore((s) => s.sending);
   const transcribing = useAiChatStore((s) => s.transcribing);
   const loadingHistory = useAiChatStore((s) => s.loadingHistory);
+  const streamingDraft = useAiChatStore((s) => s.streamingDraft);
 
   const mode = useAiWidgetStore((s) => s.mode);
   const setMode = useAiWidgetStore((s) => s.setMode);
@@ -86,7 +87,7 @@ export function AiChatPanel({
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length]);
+  }, [messages.length, streamingDraft]);
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -233,6 +234,18 @@ export function AiChatPanel({
             </div>
           </div>
         ))}
+        {sending && streamingDraft && (
+          <div className="flex gap-2">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-surface-border text-slate-300">
+              <Bot size={14} />
+            </div>
+            <div className="max-w-[80%] rounded-xl bg-surface-border px-3 py-2 text-sm text-slate-200">
+              <div className="prose-chat">
+                <ReactMarkdown>{streamingDraft}</ReactMarkdown>
+              </div>
+            </div>
+          </div>
+        )}
         {transcribing && <p className="text-xs text-slate-500">Transcribing…</p>}
         {thinkingStatus && sending && (
           <p className="flex items-center gap-1.5 text-xs text-slate-500">

@@ -11,6 +11,7 @@ import { useWakeWordListener } from '@/hooks/useWakeWordListener';
 import { useAiWidgetShortcut } from '@/hooks/useAiWidgetShortcut';
 import { useAiContextRoute } from '@/hooks/useAiContextRoute';
 import { useAiSocketEvents } from '@/hooks/useAiSocketEvents';
+import { createAudioQueue } from '@/lib/audioQueue';
 import { AiWidgetBubble } from './AiWidgetBubble';
 import { AiChatPanel } from './AiChatPanel';
 
@@ -33,7 +34,6 @@ const MODE_CONTAINER_CLASS: Record<'compact' | 'fullscreen' | 'dock', string> = 
 export function AiWidget() {
   useAiWidgetShortcut();
   useAiContextRoute();
-  useAiSocketEvents();
   const navigate = useNavigate();
 
   const isOpen = useAiWidgetStore((s) => s.isOpen);
@@ -45,7 +45,6 @@ export function AiWidget() {
   const position = useAiWidgetStore((s) => s.position);
   const setThinkingStatus = useAiWidgetStore((s) => s.setThinkingStatus);
 
-  const messages = useAiChatStore((s) => s.messages);
   const conversationId = useAiChatStore((s) => s.conversationId);
   const sending = useAiChatStore((s) => s.sending);
   const transcribing = useAiChatStore((s) => s.transcribing);
@@ -56,14 +55,24 @@ export function AiWidget() {
   const setSending = useAiChatStore((s) => s.setSending);
   const setTranscribing = useAiChatStore((s) => s.setTranscribing);
   const setLoadingHistory = useAiChatStore((s) => s.setLoadingHistory);
+  const clearStreamingDraft = useAiChatStore((s) => s.clearStreamingDraft);
   const resetToNewChat = useAiChatStore((s) => s.resetToNewChat);
 
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus | null>(null);
   const [isSpeaking, setIsSpeaking] = useState(false);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
   const { isRecording, start, stop } = useVoiceRecorder();
   const user = useAuthStore((s) => s.user);
   const wakeWord = user?.wake_word || 'Hi Dude';
+
+  // Lazily-created once per mount — a stateful queue instance, not
+  // reactive data, so it lives in a ref rather than a store (mirrors how
+  // this codebase avoids putting non-serializable objects in Zustand).
+  const audioQueueRef = useRef(createAudioQueue(setIsSpeaking));
+  const audioChunksThisTurnRef = useRef(0);
+
+  useAiSocketEvents(audioQueueRef.current, () => {
+    audioChunksThisTurnRef.current += 1;
+  });
 
   useEffect(() => {
     api
@@ -105,18 +114,17 @@ export function AiWidget() {
     resetToNewChat();
   }
 
-  async function playReply(text: string) {
-    if (!speakReplies || !voiceStatus?.ttsAvailable) return;
+  // Fallback for turns that streamed no audio at all — the stub AI
+  // provider (no streaming support) and any turn where Piper synthesis
+  // failed mid-stream both land here. Reuses the same audio queue so
+  // playback/barge-in behavior stays identical either way; the common
+  // case (ollama provider, Piper healthy) never reaches this because
+  // streamingSpeaker.js already pushed every sentence during generation.
+  async function ensureSpoken(text: string, shouldSpeak: boolean) {
+    if (!shouldSpeak || audioChunksThisTurnRef.current > 0) return;
     try {
       const { data } = await api.post('/voice/speak', { text }, { responseType: 'blob' });
-      const url = URL.createObjectURL(data);
-      audioRef.current?.pause();
-      const audio = new Audio(url);
-      audioRef.current = audio;
-      audio.onplay = () => setIsSpeaking(true);
-      audio.onended = () => setIsSpeaking(false);
-      audio.onpause = () => setIsSpeaking(false);
-      audio.play();
+      audioQueueRef.current.enqueue(data as Blob);
     } catch {
       // Non-critical — chat still works without audio playback.
     }
@@ -132,34 +140,43 @@ export function AiWidget() {
   async function sendMessage(text: string) {
     appendMessage({ role: 'user', content: text });
     setSending(true);
+    clearStreamingDraft();
+    audioChunksThisTurnRef.current = 0;
+    const shouldSpeak = speakReplies && !!voiceStatus?.ttsAvailable;
 
     try {
       const { route, routeLabel, entity } = useAiContextStore.getState();
       const { data } = await api.post('/ai/chat', {
         conversationId,
         message: text,
+        speak: shouldSpeak,
         context: { route, routeLabel, entity },
       });
       const isNewConversation = !conversationId;
       setConversationId(data.conversationId);
 
       if (data.status === 'pending_confirmation') {
+        clearStreamingDraft();
         const approved = await confirmAction({
           title: 'Confirm action',
           message: data.summary,
           danger: true,
         });
+        audioChunksThisTurnRef.current = 0;
         const { data: confirmData } = await api.post('/ai/chat/confirm', {
           conversationId: data.conversationId,
           confirmationId: data.confirmationId,
           approved,
+          speak: shouldSpeak,
         });
+        clearStreamingDraft();
         appendMessage({ role: 'assistant', content: confirmData.reply, toolResults: confirmData.toolResults });
-        playReply(confirmData.reply);
+        await ensureSpoken(confirmData.reply, shouldSpeak);
         applyToolResults(confirmData.toolResults);
       } else {
+        clearStreamingDraft();
         appendMessage({ role: 'assistant', content: data.reply, toolResults: data.toolResults });
-        playReply(data.reply);
+        await ensureSpoken(data.reply, shouldSpeak);
         applyToolResults(data.toolResults);
       }
 
@@ -170,6 +187,7 @@ export function AiWidget() {
           .catch(() => {});
       }
     } catch {
+      clearStreamingDraft();
       appendMessage({ role: 'assistant', content: 'Something went wrong reaching the AI engine. Please try again.' });
     } finally {
       setSending(false);
@@ -181,7 +199,7 @@ export function AiWidget() {
     wakeWord,
     onWake: open,
     onCommand: (text) => sendMessage(text),
-    onBargeIn: () => audioRef.current?.pause(),
+    onBargeIn: () => audioQueueRef.current.clear(),
     isBusy: () => sending,
   });
 
