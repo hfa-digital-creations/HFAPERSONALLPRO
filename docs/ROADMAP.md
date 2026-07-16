@@ -42,7 +42,8 @@ unmaintainable monolith.
 | **Phase 34** | Streaming voice pipeline: token-by-token replies, sentence-pipelined TTS, Ollama cold-start fix | ✅ Built |
 | **Phase 35** | Enterprise HRMS, part 1: employee master & org structure (departments/branches/designations, full profile, documents, org chart, timeline) | ✅ Built |
 | **Phase 36** | Enterprise HRMS, part 2: leave management overhaul (leave types, computed balances, holiday calendar, leave calendar view) | ✅ Built |
-| **Phase 37** | Enterprise HRMS, part 3: attendance & shift management (shift assignment, geolocation capture, correction requests, attendance reports) | ✅ Built (this commit) |
+| **Phase 37** | Enterprise HRMS, part 3: attendance & shift management (shift assignment, geolocation capture, correction requests, attendance reports) | ✅ Built |
+| **Phase 38** | Enterprise HRMS, part 4: payroll & salary structure (configurable components, itemized payslips, reimbursements, bank transfer export) | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -1448,6 +1449,80 @@ mistake in a future letter body can't crash the request again.
   shift rotation calendar. Salary structure, recruitment, performance
   reviews, assets, help desk, and the analytics dashboard remain Phase
   38-43 per the roadmap.
+
+## What "Phase 38 built" means concretely
+
+- **A real, pre-existing bug found while reading this code, not
+  introduced by it**: `documents.service.js`'s payslip PDF renderer
+  reads `employee.role_title`/`.department`, both dropped from the
+  `employees` table back in Phase 35 (migration 028). `createPayrollRun`
+  fetched employees with a plain `SELECT *`, so those fields have been
+  `undefined` on every payroll run since Phase 35 shipped — every payslip
+  PDF has silently rendered "Team Member" with no department. Fixed by
+  joining `designations`/`departments` into the employee fetch (same
+  alias pattern `generateOfferLetter` already used) and verified by
+  reading the actual rendered PDF: an employee with a real designation
+  now shows it correctly instead of the generic fallback.
+- **Configurable salary components, not a tax calculator.** New
+  `salary_components` (editable Basic/HRA/allowances/deductions catalog,
+  same "admin adjusts to their actual policy" stance as every other
+  seeded lookup in this module) and `employee_salary_structure`.
+  `createPayrollRun` now computes gross/deductions/net component by
+  component when a structure is configured — `percent_of_basic`
+  components resolve against that employee's own Basic amount — and
+  **falls back to the exact pre-Phase-38 behavior** (flat
+  `monthly_salary`, zero deductions) for any employee with no structure
+  configured, a deliberate backward-compatible default. Verified with
+  hand-computed numbers: Basic 30,000 + HRA 40%-of-Basic (12,000) + a
+  200 fixed deduction produced exactly `gross: 42000, deductions: 200,
+  net: 41800`; an employee with no structure produced its flat salary
+  unchanged.
+- **Payslip PDFs gained an itemized breakdown** (`payslip_items`,
+  snapshotted at run time — component name/type copied, not just an
+  FK, so the payslip's history stays accurate even if a component is
+  later renamed or deleted). Confirmed by reading the actual generated
+  PDF: earnings and deductions render as separate line items above the
+  Gross/Deductions/Net summary for a structured employee, while an
+  employee on the flat fallback still gets the original summary-only
+  layout unchanged.
+- **A real bug caught during curl verification**: `requestReimbursement`
+  used `z.number()` for the `amount` field, but the endpoint is posted
+  as `multipart/form-data` (to carry an optional receipt upload), and
+  multer always delivers non-file fields as strings — every request
+  threw an uncaught `ZodError`, surfaced to the client as an unhelpful
+  generic "Internal server error" (this app's error handler only
+  special-cases `ApiError`). Fixed with `z.coerce.number()`; re-verified
+  the full request → approve → Finance-expense-logged flow end to end.
+- **A real bug caught by looking at the actual browser screenshot,
+  not just checking for absence of errors**: the first verification
+  pass showed a payroll run paying an employee their flat salary despite
+  a salary structure having been "saved" moments earlier through the
+  UI. Investigation traced it to the verification script itself (a
+  stray `.last()` selector grabbing the wrong `<input>`) rather than
+  the app — but the fix required actually querying the database to
+  distinguish "the UI is broken" from "the test evidence is
+  misleading," and the corrected run confirmed the real number
+  (₹35,000, the configured Basic) instead of the flat fallback
+  (₹40,000). Documented here because catching your own test's false
+  signal is as important as catching a genuine app bug.
+- **Reimbursements** (`travel`/`food`/`fuel`/`medical`/`internet`/`other`,
+  optional receipt upload via the same multer pattern as employee
+  documents) reuse the request → pending → approve/reject shape
+  established by leaves and attendance corrections. Approving creates a
+  real `expenses` row, verified live against `GET /finance/expenses`.
+- **Bank transfer export** (`GET /hr/payroll/runs/:id/bank-transfer`)
+  reuses the exact `csvField`/header/`Content-Disposition` CSV pattern
+  already established by `timeTracking.controller.js`'s
+  `exportTimesheetCsv` — no new export mechanism invented.
+- **AI tool registry gained `get_employee_salary_breakdown`** — the
+  spec's "AI Payroll Insights" ask at the honest level this app can
+  support: real configured component data (or an explicit "flat salary,
+  no structure configured" answer), not a fabricated insight or
+  prediction. Verified live through `POST /ai/chat` for both a
+  structured and an unstructured employee.
+- **Not built in this phase**: recruitment/onboarding, performance
+  reviews, asset management, HR help desk, and the analytics dashboard
+  remain Phase 39-43 per the roadmap.
 
 ## Explicitly not built yet
 

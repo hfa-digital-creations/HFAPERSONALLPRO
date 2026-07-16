@@ -44,6 +44,13 @@ export interface Shift {
   end_time: string;
 }
 
+export interface SalaryComponent {
+  id: string;
+  name: string;
+  component_type: 'earning' | 'deduction';
+  calculation: 'fixed' | 'percent_of_basic';
+}
+
 // Small, low-churn admin setup lists shared between the employee
 // create/edit form and the profile drawer — fetched once per lookup via
 // TanStack Query's cache rather than duplicated per component.
@@ -93,5 +100,12 @@ export function useShifts() {
   return useQuery<{ shifts: Shift[] }>({
     queryKey: ['hr-shifts'],
     queryFn: async () => (await api.get('/hr/shifts')).data,
+  });
+}
+
+export function useSalaryComponents() {
+  return useQuery<{ salaryComponents: SalaryComponent[] }>({
+    queryKey: ['hr-salary-components'],
+    queryFn: async () => (await api.get('/hr/salary-components')).data,
   });
 }

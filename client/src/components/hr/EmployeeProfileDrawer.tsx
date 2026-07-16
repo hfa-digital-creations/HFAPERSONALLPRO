@@ -6,7 +6,7 @@ import { downloadFile } from '@/lib/download';
 import { confirmAction } from '@/store/confirm.store';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
-import { useDepartments, useBranches, useDesignations, useEmploymentTypes, useShifts } from '@/hooks/useHrLookups';
+import { useDepartments, useBranches, useDesignations, useEmploymentTypes, useShifts, useSalaryComponents } from '@/hooks/useHrLookups';
 
 interface EmployeeProfile {
   id: string;
@@ -60,6 +60,15 @@ interface LeaveBalance {
   allocated: number | null;
   used: number;
   remaining: number | null;
+}
+
+interface SalaryStructureRow {
+  id: string;
+  salary_component_id: string;
+  component_name: string;
+  component_type: 'earning' | 'deduction';
+  calculation: 'fixed' | 'percent_of_basic';
+  amount: string;
 }
 
 const STATUS_OPTIONS = ['active', 'probation', 'notice_period', 'on_leave', 'offboarded', 'terminated', 'retired'];
@@ -185,6 +194,41 @@ export function EmployeeProfileDrawer({ employeeId, onClose }: { employeeId: str
     enabled: tab === 'overview',
   });
 
+  const { data: salaryStructureData } = useQuery<{ structure: SalaryStructureRow[] }>({
+    queryKey: ['hr-employee-salary-structure', employeeId],
+    queryFn: async () => (await api.get(`/hr/employees/${employeeId}/salary-structure`)).data,
+    enabled: tab === 'overview',
+  });
+  const { data: salaryComponents } = useSalaryComponents();
+  const [salaryRows, setSalaryRows] = useState<{ salaryComponentId: string; amount: string }[]>([]);
+
+  useEffect(() => {
+    if (!salaryStructureData) return;
+    setSalaryRows(
+      salaryStructureData.structure.map((r) => ({ salaryComponentId: r.salary_component_id, amount: r.amount }))
+    );
+  }, [salaryStructureData]);
+
+  const saveSalaryStructure = useMutation({
+    mutationFn: async () =>
+      api.put(`/hr/employees/${employeeId}/salary-structure`, {
+        components: salaryRows
+          .filter((r) => r.salaryComponentId && r.amount)
+          .map((r) => ({ salaryComponentId: r.salaryComponentId, amount: Number(r.amount) })),
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['hr-employee-salary-structure', employeeId] }),
+  });
+
+  function addSalaryRow() {
+    setSalaryRows((rows) => [...rows, { salaryComponentId: '', amount: '' }]);
+  }
+  function updateSalaryRow(index: number, patch: Partial<{ salaryComponentId: string; amount: string }>) {
+    setSalaryRows((rows) => rows.map((r, i) => (i === index ? { ...r, ...patch } : r)));
+  }
+  function removeSalaryRow(index: number) {
+    setSalaryRows((rows) => rows.filter((_, i) => i !== index));
+  }
+
   function handleOverviewSubmit(e: FormEvent) {
     e.preventDefault();
     saveSection(['status', 'departmentId', 'branchId', 'designationId', 'employmentTypeId', 'monthlySalary']);
@@ -268,6 +312,53 @@ export function EmployeeProfileDrawer({ employeeId, onClose }: { employeeId: str
                       </div>
                     </div>
                   )}
+
+                  <div>
+                    <p className="mb-1 text-xs uppercase text-slate-500">Salary Structure</p>
+                    <div className="space-y-2 rounded-lg border border-surface-border p-2">
+                      {salaryRows.length === 0 && (
+                        <p className="text-xs text-slate-500">No structure configured — paid flat monthly salary.</p>
+                      )}
+                      {salaryRows.map((row, i) => (
+                        <div key={i} className="flex items-center gap-2">
+                          <select
+                            value={row.salaryComponentId}
+                            onChange={(e) => updateSalaryRow(i, { salaryComponentId: e.target.value })}
+                            className="flex-1 rounded-lg border border-surface-border bg-surface-raised px-2 py-1.5 text-xs text-slate-100 focus:outline-none focus:ring-2 focus:ring-accent"
+                          >
+                            <option value="">Component</option>
+                            {salaryComponents?.salaryComponents.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name} ({c.component_type}, {c.calculation === 'percent_of_basic' ? '%' : 'fixed'})
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            type="number"
+                            value={row.amount}
+                            onChange={(e) => updateSalaryRow(i, { amount: e.target.value })}
+                            placeholder="Amount"
+                            className="w-24 rounded-lg border border-surface-border bg-surface-raised px-2 py-1.5 text-xs text-slate-100 focus:outline-none focus:ring-2 focus:ring-accent"
+                          />
+                          <button type="button" onClick={() => removeSalaryRow(i)} className="text-slate-500 hover:text-red-400">
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                      ))}
+                      <div className="flex gap-2">
+                        <Button type="button" variant="outline" onClick={addSalaryRow}>
+                          Add Component
+                        </Button>
+                        <Button
+                          type="button"
+                          onClick={() => saveSalaryStructure.mutate()}
+                          disabled={saveSalaryStructure.isPending}
+                        >
+                          {saveSalaryStructure.isPending ? 'Saving…' : 'Save Structure'}
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
 
                   <label className="block text-xs uppercase text-slate-500">Status</label>
                   <select

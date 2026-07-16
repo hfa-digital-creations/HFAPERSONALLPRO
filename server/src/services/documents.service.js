@@ -254,7 +254,7 @@ export async function generateOfferLetterFiles(employee) {
   return { pdfPath };
 }
 
-async function renderPayslipPdf({ employee, periodLabel, grossPay, deductions, netPay }) {
+async function renderPayslipPdf({ employee, periodLabel, grossPay, deductions, netPay, items = [] }) {
   const pdfDoc = await PDFDocument.create();
   const page = pdfDoc.addPage([595.28, 841.89]); // A4
   const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
@@ -287,6 +287,32 @@ async function renderPayslipPdf({ employee, periodLabel, grossPay, deductions, n
   y -= 10;
 
   const rowsX = { label: margin, value: 490 };
+
+  // Itemized breakdown only renders when a salary structure was actually
+  // configured for this employee (Phase 38) — employees still on the flat
+  // monthly_salary fallback get the same Gross/Deductions/Net-only layout
+  // this PDF has always used.
+  const earnings = items.filter((i) => i.component_type === 'earning');
+  const deductionItems = items.filter((i) => i.component_type === 'deduction');
+  if (items.length > 0) {
+    page.drawLine({ start: { x: margin, y }, end: { x: 545, y }, thickness: 0.5, color: rgb(0.7, 0.7, 0.75) });
+    y -= 18;
+    draw('Earnings', { size: 10, bold: true, color: rgb(0.4, 0.4, 0.45) });
+    for (const item of earnings) {
+      page.drawText(item.component_name, { x: rowsX.label, y, size: 10, font });
+      page.drawText(formatCurrency(item.amount), { x: rowsX.value, y, size: 10, font });
+      y -= 16;
+    }
+    y -= 6;
+    draw('Deductions', { size: 10, bold: true, color: rgb(0.4, 0.4, 0.45) });
+    for (const item of deductionItems) {
+      page.drawText(item.component_name, { x: rowsX.label, y, size: 10, font });
+      page.drawText(formatCurrency(item.amount), { x: rowsX.value, y, size: 10, font });
+      y -= 16;
+    }
+    y -= 4;
+  }
+
   page.drawLine({ start: { x: margin, y }, end: { x: 545, y }, thickness: 0.5, color: rgb(0.7, 0.7, 0.75) });
   y -= 20;
 
@@ -307,13 +333,14 @@ async function renderPayslipPdf({ employee, periodLabel, grossPay, deductions, n
   return Buffer.from(await pdfDoc.save());
 }
 
-export async function generatePayslipFiles(payslip, employee, periodLabel) {
+export async function generatePayslipFiles(payslip, employee, periodLabel, items = []) {
   const pdfBuffer = await renderPayslipPdf({
     employee,
     periodLabel,
     grossPay: payslip.gross_pay,
     deductions: payslip.deductions,
     netPay: payslip.net_pay,
+    items,
   });
   const pdfPath = `payroll/${payslip.id}.pdf`;
   await uploadBuffer(pdfPath, pdfBuffer, 'application/pdf');

@@ -45,6 +45,15 @@ import {
   listAttendanceCorrections,
   updateAttendanceCorrectionStatus,
   getAttendanceReport,
+  listSalaryComponents,
+  createSalaryComponent,
+  getEmployeeSalaryStructure,
+  setEmployeeSalaryStructure,
+  requestReimbursement,
+  listReimbursements,
+  downloadReimbursementReceipt,
+  updateReimbursementStatus,
+  exportPayrollBankTransfer,
 } from '../controllers/hr.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 
@@ -101,8 +110,19 @@ hrRouter.get('/leaves', listLeaves);
 hrRouter.post('/leaves', requestLeave);
 hrRouter.patch('/leaves/:id/status', updateLeaveStatus);
 hrRouter.delete('/leaves/:id', deleteLeave);
+hrRouter.get('/salary-components', listSalaryComponents);
+hrRouter.post('/salary-components', createSalaryComponent);
+hrRouter.get('/employees/:id/salary-structure', getEmployeeSalaryStructure);
+hrRouter.put('/employees/:id/salary-structure', setEmployeeSalaryStructure);
+
+hrRouter.get('/reimbursements', listReimbursements);
+hrRouter.post('/reimbursements', upload.single('receipt'), requestReimbursement);
+hrRouter.get('/reimbursements/:id/receipt', downloadReimbursementReceipt);
+hrRouter.patch('/reimbursements/:id/status', updateReimbursementStatus);
+
 hrRouter.get('/payroll/runs', listPayrollRuns);
 hrRouter.post('/payroll/runs', createPayrollRun);
 hrRouter.get('/payroll/runs/:id', getPayrollRun);
 hrRouter.delete('/payroll/runs/:id', deletePayrollRun);
+hrRouter.get('/payroll/runs/:id/bank-transfer', exportPayrollBankTransfer);
 hrRouter.get('/payroll/payslips/:id/download', downloadPayslip);

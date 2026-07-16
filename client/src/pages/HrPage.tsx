@@ -1,4 +1,4 @@
-import { Fragment, type FormEvent, type MouseEvent, useState } from 'react';
+import { Fragment, type FormEvent, type MouseEvent, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, FileText, LogIn, LogOut, Users, Calendar, CalendarDays, Wallet, Download, Trash2, Network } from 'lucide-react';
 import { api } from '@/lib/api';
@@ -7,7 +7,7 @@ import { confirmAction } from '@/store/confirm.store';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
-import { useDepartments, useDesignations, useLeaveTypes } from '@/hooks/useHrLookups';
+import { useDepartments, useDesignations, useLeaveTypes, useSalaryComponents } from '@/hooks/useHrLookups';
 import { LeaveCalendarTab } from '@/components/hr/LeaveCalendarTab';
 import { EmployeeProfileDrawer } from '@/components/hr/EmployeeProfileDrawer';
 import { OrgChartTab } from '@/components/hr/OrgChartTab';
@@ -878,6 +878,18 @@ function PayrollTab() {
                         {expandedRunId === run.id ? 'Hide payslips' : 'View payslips'}
                       </button>
                       <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          downloadFile(
+                            `/hr/payroll/runs/${run.id}/bank-transfer`,
+                            `bank-transfer-${MONTH_NAMES[run.period_month - 1]}-${run.period_year}.csv`
+                          );
+                        }}
+                        className="text-xs text-accent-hover hover:underline"
+                      >
+                        Bank Transfer CSV
+                      </button>
+                      <button
                         onClick={(e) => handleDeleteRun(e, run)}
                         disabled={deleteRun.isPending && deleteRun.variables === run.id}
                         className="text-slate-500 hover:text-red-400 disabled:opacity-50"
@@ -921,7 +933,221 @@ function PayrollTab() {
           </tbody>
         </table>
       </Card>
+
+      <SalaryComponentsCard />
+      <ReimbursementsCard />
     </div>
+  );
+}
+
+function SalaryComponentsCard() {
+  const queryClient = useQueryClient();
+  const { data, isLoading } = useSalaryComponents();
+  const [name, setName] = useState('');
+  const [componentType, setComponentType] = useState<'earning' | 'deduction'>('earning');
+  const [calculation, setCalculation] = useState<'fixed' | 'percent_of_basic'>('fixed');
+
+  const createComponent = useMutation({
+    mutationFn: async () =>
+      (await api.post('/hr/salary-components', { name, componentType, calculation })).data,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['hr-salary-components'] });
+      setName('');
+      setComponentType('earning');
+      setCalculation('fixed');
+    },
+  });
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!name.trim()) return;
+    createComponent.mutate();
+  }
+
+  return (
+    <Card>
+      <p className="mb-3 text-sm font-medium text-slate-200">Salary Components</p>
+      <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+        <Input placeholder="Component name" value={name} onChange={(e) => setName(e.target.value)} required />
+        <select
+          value={componentType}
+          onChange={(e) => setComponentType(e.target.value as 'earning' | 'deduction')}
+          className="rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-accent"
+        >
+          <option value="earning">Earning</option>
+          <option value="deduction">Deduction</option>
+        </select>
+        <select
+          value={calculation}
+          onChange={(e) => setCalculation(e.target.value as 'fixed' | 'percent_of_basic')}
+          className="rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-accent"
+        >
+          <option value="fixed">Fixed amount</option>
+          <option value="percent_of_basic">% of Basic</option>
+        </select>
+        <Button type="submit" disabled={createComponent.isPending}>
+          Add
+        </Button>
+      </form>
+
+      <div className="mt-4 space-y-1">
+        {isLoading && <p className="text-xs text-slate-500">Loading…</p>}
+        {data?.salaryComponents.map((c) => (
+          <div key={c.id} className="flex items-center justify-between text-xs">
+            <span className="text-slate-300">{c.name}</span>
+            <span className="text-slate-500">
+              {c.component_type} — {c.calculation === 'percent_of_basic' ? '% of Basic' : 'fixed'}
+            </span>
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+interface ReimbursementRow {
+  id: string;
+  employee_name: string;
+  category: string;
+  description: string;
+  amount: string;
+  spent_on: string;
+  status: 'pending' | 'approved' | 'rejected';
+  receipt_object_key: string | null;
+}
+
+const REIMBURSEMENT_CATEGORIES = ['travel', 'food', 'fuel', 'medical', 'internet', 'other'] as const;
+
+function ReimbursementsCard() {
+  const queryClient = useQueryClient();
+  const { data: employees } = useEmployees();
+  const { data, isLoading } = useQuery<{ reimbursements: ReimbursementRow[] }>({
+    queryKey: ['reimbursements'],
+    queryFn: async () => (await api.get('/hr/reimbursements')).data,
+  });
+
+  const [employeeId, setEmployeeId] = useState('');
+  const [category, setCategory] = useState<(typeof REIMBURSEMENT_CATEGORIES)[number]>('travel');
+  const [description, setDescription] = useState('');
+  const [amount, setAmount] = useState('');
+  const [receipt, setReceipt] = useState<File | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const requestReimbursement = useMutation({
+    mutationFn: async () => {
+      const formData = new FormData();
+      formData.append('employeeId', employeeId);
+      formData.append('category', category);
+      formData.append('description', description);
+      formData.append('amount', amount);
+      if (receipt) formData.append('receipt', receipt);
+      return (await api.post('/hr/reimbursements', formData, { headers: { 'Content-Type': 'multipart/form-data' } })).data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['reimbursements'] });
+      setEmployeeId('');
+      setDescription('');
+      setAmount('');
+      setReceipt(null);
+    },
+  });
+
+  const resolveReimbursement = useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: 'approved' | 'rejected' }) =>
+      api.patch(`/hr/reimbursements/${id}/status`, { status }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['reimbursements'] }),
+  });
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!employeeId || !description.trim() || !amount) return;
+    requestReimbursement.mutate();
+  }
+
+  const pending = data?.reimbursements.filter((r) => r.status === 'pending') || [];
+
+  return (
+    <Card>
+      <p className="mb-3 text-sm font-medium text-slate-200">Reimbursements</p>
+      <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-3 sm:grid-cols-6">
+        <select
+          value={employeeId}
+          onChange={(e) => setEmployeeId(e.target.value)}
+          className="rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-accent"
+          required
+        >
+          <option value="">Employee</option>
+          {employees?.employees.map((emp) => (
+            <option key={emp.id} value={emp.id}>
+              {emp.name}
+            </option>
+          ))}
+        </select>
+        <select
+          value={category}
+          onChange={(e) => setCategory(e.target.value as (typeof REIMBURSEMENT_CATEGORIES)[number])}
+          className="rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-accent"
+        >
+          {REIMBURSEMENT_CATEGORIES.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+        <Input placeholder="Description" value={description} onChange={(e) => setDescription(e.target.value)} required />
+        <Input type="number" placeholder="Amount" value={amount} onChange={(e) => setAmount(e.target.value)} required />
+        <input
+          ref={fileInputRef}
+          type="file"
+          className="hidden"
+          onChange={(e) => setReceipt(e.target.files?.[0] || null)}
+        />
+        <Button type="button" variant="outline" onClick={() => fileInputRef.current?.click()}>
+          {receipt ? receipt.name.slice(0, 12) : 'Receipt'}
+        </Button>
+        <Button type="submit" disabled={requestReimbursement.isPending}>
+          Submit
+        </Button>
+      </form>
+
+      <div className="mt-4 space-y-2">
+        {isLoading && <p className="text-xs text-slate-500">Loading…</p>}
+        {!isLoading && pending.length === 0 && <p className="text-xs text-slate-500">No pending reimbursement claims.</p>}
+        {pending.map((r) => (
+          <div key={r.id} className="flex items-center justify-between rounded-lg border border-surface-border px-3 py-2 text-sm">
+            <div>
+              <span className="text-slate-200">{r.employee_name}</span>
+              <span className="text-slate-500">
+                {' '}
+                — {r.category}: {r.description} ({money(r.amount)})
+              </span>
+              {r.receipt_object_key && (
+                <button
+                  onClick={() => downloadFile(`/hr/reimbursements/${r.id}/receipt`, `receipt-${r.id.slice(0, 8)}`)}
+                  className="ml-2 text-accent-hover hover:underline"
+                >
+                  Receipt
+                </button>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={() => resolveReimbursement.mutate({ id: r.id, status: 'approved' })}
+                className="text-xs text-emerald-400 hover:underline"
+              >
+                Approve
+              </button>
+              <button
+                onClick={() => resolveReimbursement.mutate({ id: r.id, status: 'rejected' })}
+                className="text-xs text-red-400 hover:underline"
+              >
+                Reject
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </Card>
   );
 }
 

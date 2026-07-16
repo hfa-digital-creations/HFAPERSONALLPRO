@@ -191,4 +191,44 @@ export const hrTools = [
       };
     },
   },
+  {
+    name: 'get_employee_salary_breakdown',
+    module: 'hr',
+    description: "Look up an employee's configured salary structure (earning/deduction components), or report they're on a flat monthly salary if none is configured.",
+    destructive: false,
+    parameters: {
+      type: 'object',
+      properties: { name: { type: 'string', description: 'Employee name or partial name' } },
+      required: ['name'],
+    },
+    handler: async (args) => {
+      const employee = await findEmployeeByName(args.name);
+      if (!employee) return { content: `I couldn't find an employee matching "${args.name}".` };
+
+      const { rows } = await query(
+        `SELECT sc.name, sc.component_type, sc.calculation, ess.amount
+         FROM employee_salary_structure ess
+         JOIN salary_components sc ON sc.id = ess.salary_component_id
+         WHERE ess.employee_id = $1
+         ORDER BY sc.component_type ASC, sc.name ASC`,
+        [employee.id]
+      );
+
+      if (rows.length === 0) {
+        return {
+          content: `${employee.name} has no salary structure configured — paid a flat monthly salary of ₹${Number(employee.monthly_salary || 0).toLocaleString('en-IN')}.`,
+          meta: { kind: 'salary_breakdown', employeeId: employee.id, components: [] },
+        };
+      }
+
+      const lines = rows.map((r) => {
+        const suffix = r.calculation === 'percent_of_basic' ? `${r.amount}% of Basic` : `₹${Number(r.amount).toLocaleString('en-IN')}`;
+        return `- ${r.name} (${r.component_type}): ${suffix}`;
+      });
+      return {
+        content: `${employee.name}'s salary structure:\n${lines.join('\n')}`,
+        meta: { kind: 'salary_breakdown', employeeId: employee.id, components: rows },
+      };
+    },
+  },
 ];

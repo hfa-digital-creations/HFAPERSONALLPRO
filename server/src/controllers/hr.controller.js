@@ -346,6 +346,32 @@ const payrollRunSchema = z.object({
   year: z.number().int().min(2000).max(2100),
 });
 
+// Computes {gross, deductions, net, items[]} for one employee. Employees
+// with a configured employee_salary_structure get it applied component by
+// component (percent_of_basic resolved against their own Basic amount, 0
+// if they have no Basic component); employees with no structure at all
+// fall back to the pre-Phase-38 behavior exactly (flat monthly_salary,
+// zero deductions, no line items) — a deliberate backward-compatible
+// default so existing simple usage isn't broken by this phase.
+function computePayslip(employee, structureRows) {
+  if (structureRows.length === 0) {
+    const gross = Number(employee.monthly_salary);
+    return { gross, deductions: 0, net: gross, items: [] };
+  }
+
+  const basicRow = structureRows.find((r) => r.component_name === 'Basic');
+  const basic = basicRow ? Number(basicRow.amount) : 0;
+
+  const items = structureRows.map((r) => {
+    const amount = r.calculation === 'percent_of_basic' ? (basic * Number(r.amount)) / 100 : Number(r.amount);
+    return { salary_component_id: r.salary_component_id, component_name: r.component_name, component_type: r.component_type, amount };
+  });
+
+  const gross = items.filter((i) => i.component_type === 'earning').reduce((sum, i) => sum + i.amount, 0);
+  const deductions = items.filter((i) => i.component_type === 'deduction').reduce((sum, i) => sum + i.amount, 0);
+  return { gross, deductions, net: gross - deductions, items };
+}
+
 export const createPayrollRun = asyncHandler(async (req, res) => {
   const { month, year } = payrollRunSchema.parse(req.body);
 
@@ -355,12 +381,40 @@ export const createPayrollRun = asyncHandler(async (req, res) => {
   );
   if (existing[0]) throw new ApiError(409, `Payroll for ${MONTH_NAMES[month - 1]} ${year} has already been run.`);
 
+  // Joined with designations/departments — createPayrollRun previously
+  // fetched employees with a plain SELECT *, and generatePayslipFiles
+  // reads employee.role_title/.department, both dropped from the
+  // employees table in Phase 35 (028_hr_drop_legacy_text_columns.sql).
+  // Payslip PDFs have been silently rendering "Team Member" with no
+  // department for every run since — this join fixes it.
   const { rows: employees } = await query(
-    `SELECT * FROM employees WHERE status = 'active' AND monthly_salary IS NOT NULL AND monthly_salary > 0`
+    `SELECT e.*, des.title AS role_title, d.name AS department
+     FROM employees e
+     LEFT JOIN designations des ON des.id = e.designation_id
+     LEFT JOIN departments d ON d.id = e.department_id
+     WHERE e.status = 'active' AND e.monthly_salary IS NOT NULL AND e.monthly_salary > 0`
   );
   if (employees.length === 0) {
     throw new ApiError(400, 'No active employees with a monthly salary set — nothing to pay.');
   }
+
+  const { rows: structureRows } = await query(
+    `SELECT ess.employee_id, ess.salary_component_id, ess.amount, sc.name AS component_name, sc.component_type, sc.calculation
+     FROM employee_salary_structure ess
+     JOIN salary_components sc ON sc.id = ess.salary_component_id
+     WHERE ess.employee_id = ANY($1::uuid[])`,
+    [employees.map((e) => e.id)]
+  );
+  const structureByEmployee = new Map();
+  for (const row of structureRows) {
+    if (!structureByEmployee.has(row.employee_id)) structureByEmployee.set(row.employee_id, []);
+    structureByEmployee.get(row.employee_id).push(row);
+  }
+
+  const computed = employees.map((employee) => ({
+    employee,
+    ...computePayslip(employee, structureByEmployee.get(employee.id) || []),
+  }));
 
   const periodLabel = `${MONTH_NAMES[month - 1]} ${year}`;
 
@@ -371,7 +425,7 @@ export const createPayrollRun = asyncHandler(async (req, res) => {
     );
     const run = runRows[0];
 
-    const totalGross = employees.reduce((sum, e) => sum + Number(e.monthly_salary), 0);
+    const totalGross = computed.reduce((sum, c) => sum + c.gross, 0);
     const { rows: expenseRows } = await client.query(
       `INSERT INTO expenses (category, description, amount, spent_on, created_by)
        VALUES ('salary', $1, $2, CURRENT_DATE, $3) RETURNING id`,
@@ -382,13 +436,20 @@ export const createPayrollRun = asyncHandler(async (req, res) => {
       [run.id, expenseRows[0].id]
     );
 
-    for (const employee of employees) {
-      const gross = Number(employee.monthly_salary);
-      await client.query(
+    for (const c of computed) {
+      const { rows: payslipRows } = await client.query(
         `INSERT INTO payslips (payroll_run_id, employee_id, gross_pay, deductions, net_pay)
-         VALUES ($1, $2, $3, 0, $3)`,
-        [run.id, employee.id, gross]
+         VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+        [run.id, c.employee.id, c.gross, c.deductions, c.net]
       );
+      const payslipId = payslipRows[0].id;
+      for (const item of c.items) {
+        await client.query(
+          `INSERT INTO payslip_items (payslip_id, salary_component_id, component_name, component_type, amount)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [payslipId, item.salary_component_id, item.component_name, item.component_type, item.amount]
+        );
+      }
     }
 
     return updatedRunRows[0];
@@ -400,7 +461,11 @@ export const createPayrollRun = asyncHandler(async (req, res) => {
   const { rows: payslips } = await query('SELECT * FROM payslips WHERE payroll_run_id = $1', [run.id]);
   for (const payslip of payslips) {
     const employee = employees.find((e) => e.id === payslip.employee_id);
-    const { pdfPath } = await generatePayslipFiles(payslip, employee, periodLabel);
+    const { rows: items } = await query(
+      'SELECT * FROM payslip_items WHERE payslip_id = $1 ORDER BY component_type ASC, component_name ASC',
+      [payslip.id]
+    );
+    const { pdfPath } = await generatePayslipFiles(payslip, employee, periodLabel, items);
     await query('UPDATE payslips SET pdf_path = $2 WHERE id = $1', [payslip.id, pdfPath]);
   }
 
@@ -795,4 +860,195 @@ export const getAttendanceReport = asyncHandler(async (req, res) => {
   }
 
   res.json({ days, summary: Array.from(summaryByEmployee.values()) });
+});
+
+// --- Salary components & per-employee structure ---
+
+export const listSalaryComponents = asyncHandler(async (req, res) => {
+  const { rows } = await query('SELECT * FROM salary_components ORDER BY component_type ASC, name ASC');
+  res.json({ salaryComponents: rows });
+});
+
+export const createSalaryComponent = asyncHandler(async (req, res) => {
+  const body = z
+    .object({
+      name: z.string().min(1).max(100),
+      componentType: z.enum(['earning', 'deduction']),
+      calculation: z.enum(['fixed', 'percent_of_basic']).optional(),
+    })
+    .parse(req.body);
+  const { rows } = await query(
+    'INSERT INTO salary_components (name, component_type, calculation) VALUES ($1, $2, COALESCE($3, \'fixed\')) RETURNING *',
+    [body.name, body.componentType, body.calculation]
+  );
+  res.status(201).json({ salaryComponent: rows[0] });
+});
+
+export const getEmployeeSalaryStructure = asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    `SELECT ess.*, sc.name AS component_name, sc.component_type, sc.calculation
+     FROM employee_salary_structure ess
+     JOIN salary_components sc ON sc.id = ess.salary_component_id
+     WHERE ess.employee_id = $1
+     ORDER BY sc.component_type ASC, sc.name ASC`,
+    [req.params.id]
+  );
+  res.json({ structure: rows });
+});
+
+// Replace-all semantics — a salary structure is edited as a complete set,
+// not incrementally, so the client always sends the full list it wants.
+export const setEmployeeSalaryStructure = asyncHandler(async (req, res) => {
+  const { components } = z
+    .object({
+      components: z.array(z.object({ salaryComponentId: z.string().uuid(), amount: z.number() })),
+    })
+    .parse(req.body);
+
+  await withTransaction(async (client) => {
+    await client.query('DELETE FROM employee_salary_structure WHERE employee_id = $1', [req.params.id]);
+    for (const c of components) {
+      await client.query(
+        'INSERT INTO employee_salary_structure (employee_id, salary_component_id, amount) VALUES ($1, $2, $3)',
+        [req.params.id, c.salaryComponentId, c.amount]
+      );
+    }
+  });
+
+  const { rows } = await query(
+    `SELECT ess.*, sc.name AS component_name, sc.component_type, sc.calculation
+     FROM employee_salary_structure ess
+     JOIN salary_components sc ON sc.id = ess.salary_component_id
+     WHERE ess.employee_id = $1
+     ORDER BY sc.component_type ASC, sc.name ASC`,
+    [req.params.id]
+  );
+  res.json({ structure: rows });
+});
+
+// --- Reimbursements ---
+// Same request -> pending -> approve/reject shape as leaves/corrections.
+
+// amount uses z.coerce.number() rather than z.number() — this endpoint is
+// posted as multipart/form-data (to carry the optional receipt file), and
+// multer always delivers non-file fields as strings, so a plain z.number()
+// rejects every request with an uncaught ZodError (surfaced to the client
+// as an unhelpful generic 500 — see errorHandler.js, which only special-
+// cases ApiError).
+const reimbursementSchema = z.object({
+  employeeId: z.string().uuid(),
+  category: z.enum(['travel', 'food', 'fuel', 'medical', 'internet', 'other']).optional(),
+  description: z.string().min(1).max(200),
+  amount: z.coerce.number().positive(),
+  spentOn: z.string().optional(),
+});
+
+export const requestReimbursement = asyncHandler(async (req, res) => {
+  const body = reimbursementSchema.parse(req.body);
+  let receiptObjectKey = null;
+  if (req.file) {
+    receiptObjectKey = `hr/reimbursements/${Date.now()}-${req.file.originalname}`;
+    await uploadBuffer(receiptObjectKey, req.file.buffer, req.file.mimetype);
+  }
+
+  const { rows } = await query(
+    `INSERT INTO reimbursements (employee_id, category, description, amount, receipt_object_key, spent_on, created_by)
+     VALUES ($1, $2, $3, $4, $5, COALESCE($6, CURRENT_DATE), $7) RETURNING *`,
+    [body.employeeId, body.category || 'other', body.description, body.amount, receiptObjectKey, body.spentOn || null, req.user.id]
+  );
+  res.status(201).json({ reimbursement: rows[0] });
+});
+
+export const listReimbursements = asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    `SELECT r.*, e.name AS employee_name FROM reimbursements r
+     JOIN employees e ON e.id = r.employee_id
+     ORDER BY r.created_at DESC`
+  );
+  res.json({ reimbursements: rows });
+});
+
+export const downloadReimbursementReceipt = asyncHandler(async (req, res) => {
+  const { rows } = await query('SELECT * FROM reimbursements WHERE id = $1', [req.params.id]);
+  const reimbursement = rows[0];
+  if (!reimbursement || !reimbursement.receipt_object_key) throw new ApiError(404, 'No receipt on file for this claim');
+
+  await streamObjectToResponse(reimbursement.receipt_object_key, res, {
+    filename: `receipt-${reimbursement.id.slice(0, 8)}`,
+    contentType: 'application/octet-stream',
+  });
+});
+
+export const updateReimbursementStatus = asyncHandler(async (req, res) => {
+  const { status } = z.object({ status: z.enum(['approved', 'rejected']) }).parse(req.body);
+
+  const { rows: existing } = await query(
+    `SELECT r.*, e.name AS employee_name FROM reimbursements r JOIN employees e ON e.id = r.employee_id WHERE r.id = $1`,
+    [req.params.id]
+  );
+  const reimbursement = existing[0];
+  if (!reimbursement) throw new ApiError(404, 'Reimbursement not found');
+  if (reimbursement.status !== 'pending') throw new ApiError(409, 'This claim has already been resolved.');
+
+  const updated = await withTransaction(async (client) => {
+    if (status === 'approved') {
+      const { rows: expenseRows } = await client.query(
+        `INSERT INTO expenses (category, description, amount, spent_on, created_by)
+         VALUES ('other', $1, $2, $3, $4) RETURNING id`,
+        [
+          `Reimbursement — ${reimbursement.employee_name}: ${reimbursement.description}`,
+          reimbursement.amount,
+          reimbursement.spent_on,
+          req.user.id,
+        ]
+      );
+      const { rows } = await client.query(
+        'UPDATE reimbursements SET status = $2, expense_id = $3 WHERE id = $1 RETURNING *',
+        [req.params.id, status, expenseRows[0].id]
+      );
+      return rows[0];
+    }
+    const { rows } = await client.query('UPDATE reimbursements SET status = $2 WHERE id = $1 RETURNING *', [
+      req.params.id,
+      status,
+    ]);
+    return rows[0];
+  });
+
+  res.json({ reimbursement: updated });
+});
+
+// --- Bank transfer export ---
+
+function csvField(value) {
+  const str = value === null || value === undefined ? '' : String(value);
+  return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+}
+
+export const exportPayrollBankTransfer = asyncHandler(async (req, res) => {
+  const { rows: runRows } = await query('SELECT * FROM payroll_runs WHERE id = $1', [req.params.id]);
+  const run = runRows[0];
+  if (!run) throw new ApiError(404, 'Payroll run not found');
+
+  const { rows } = await query(
+    `SELECT e.name, e.employee_code, e.bank_name, e.bank_account_number, e.bank_ifsc, p.net_pay
+     FROM payslips p JOIN employees e ON e.id = p.employee_id
+     WHERE p.payroll_run_id = $1 ORDER BY e.name ASC`,
+    [req.params.id]
+  );
+
+  const header = ['Employee Code', 'Name', 'Bank Name', 'Account Number', 'IFSC', 'Net Pay'];
+  const lines = [header.join(',')];
+  for (const r of rows) {
+    lines.push(
+      [csvField(r.employee_code), csvField(r.name), csvField(r.bank_name), csvField(r.bank_account_number), csvField(r.bank_ifsc), csvField(r.net_pay)].join(
+        ','
+      )
+    );
+  }
+
+  const filename = `bank-transfer-${MONTH_NAMES[run.period_month - 1]}-${run.period_year}.csv`;
+  res.setHeader('Content-Type', 'text/csv');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.send(lines.join('\n'));
 });
