@@ -181,6 +181,8 @@ export function AiWidget() {
     wakeWord,
     onWake: open,
     onCommand: (text) => sendMessage(text),
+    onBargeIn: () => audioRef.current?.pause(),
+    isBusy: () => sending,
   });
 
   async function handleMicClick() {

@@ -37,7 +37,8 @@ unmaintainable monolith.
 | **Phase 29** | AI CEO Voice OS, part 3: context engine (route/entity awareness) | ✅ Built |
 | **Phase 30** | AI CEO Voice OS, part 4: RAG wiring fix (memory + knowledge recall into live chat) | ✅ Built |
 | **Phase 31** | AI CEO Voice OS, part 5: smart UI result cards + live "thinking" status | ✅ Built |
-| **Phase 32** | AI CEO Voice OS, part 6: language handling + optional multilingual voice input | ✅ Built (this commit) |
+| **Phase 32** | AI CEO Voice OS, part 6: language handling + optional multilingual voice input | ✅ Built |
+| **Phase 33** | Continuous hands-free voice session (VAD-gated multi-command listening, barge-in, session timeout) | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -1083,6 +1084,75 @@ mistake in a future letter body can't crash the request again.
   model or the spec's mentioned OpenRouter fallback is wired in later);
   it cannot manufacture a capability the currently-installed model doesn't
   have. English confirmed unaffected (regression check).
+
+## What "Phase 33 built" means concretely
+
+- **Continuous hands-free sessions replace one-command-per-wake-word.**
+  Previously, `useWakeWordListener.ts`'s passive segment loop detected
+  "Hi Dude" and captured exactly one fixed-duration follow-up clip before
+  reverting to wake-word-only listening — every command needed its own
+  "Hi Dude". Now, once woken, the hook enters an "active session"
+  (`runActiveSession`) gated by a new energy-based VAD (`client/src/lib/
+  vad.ts` — RMS amplitude thresholding over the Web Audio API, not a
+  trained model) that lets the user give any number of follow-up commands
+  without repeating the wake phrase, until the session times out.
+- **Two distinct silence windows**, easy to conflate but serving different
+  purposes: `UTTERANCE_SILENCE_MS` (1000ms) ends one command's recording;
+  `DEFAULT_SESSION_TIMEOUT_MS` (3000ms, matching the product spec's "2-3
+  seconds") ends the whole session. The session-idle countdown only runs
+  once the assistant has actually finished replying — gated on an
+  `isBusy()` getter (backed by the existing `sending` chat-store flag) so
+  a slow model round-trip (this local qwen3 setup is commonly 5-20+
+  seconds) never gets mistaken for user silence.
+- **Barge-in**: VAD's speech-onset event calls a new `onBargeIn` callback
+  (wired in `AiWidget.tsx` to `audioRef.current?.pause()`) the instant the
+  user starts talking, whether or not TTS happens to be playing at that
+  moment — safe to call as a no-op otherwise.
+- **Echo/noise handling**: both mic-capture hooks (`useWakeWordListener`,
+  `useVoiceRecorder`) now request `echoCancellation`/`noiseSuppression`/
+  `autoGainControl` from `getUserMedia`, previously requesting bare
+  `audio: true`.
+- **Three real bugs found and fixed during live verification** (synthetic
+  multi-command audio built from this app's own Piper TTS + ffmpeg,
+  fed to Chromium via `--use-file-for-fake-audio-capture`, matching the
+  project's established voice-verification technique):
+  1. A `NotSupportedError` crash starting a second `MediaRecorder` on the
+     same stream while the previous one was still mid-teardown (`stop()`
+     is async) — reproduced with back-to-back utterances. Fixed with an
+     `awaitingTranscription` guard that blocks a new recording from
+     starting until the previous one's transcription has fully settled.
+  2. `[BLANK_AUDIO]` (whisper.cpp's placeholder for a clip with no
+     discernible speech, returned as literal text rather than an empty
+     string) was getting dispatched as a real command whenever VAD
+     false-triggered on room noise — reproduced live, visible in a
+     screenshot as a sent "message" the assistant then had to ask about.
+     Fixed by filtering bracketed/parenthesized placeholder transcripts
+     to an empty string at the shared `transcribe()` call site.
+  3. Not a code bug: the test admin user's `wake_word` had been
+     customized to "Hi Rex" in earlier session work, so synthesized "Hi
+     Dude" audio silently never matched — several hours of "why doesn't
+     wake-word detection fire" debugging turned out to be a test-fixture
+     mismatch, resolved via `PATCH /auth/wake-word` (the existing,
+     already-correct settings endpoint) rather than a source change.
+- **What verification actually showed, not just "no errors"**: a 100-
+  second run with tightly-paced synthetic commands demonstrated the full
+  state cycle (wake → command → busy-gated drop of an overlapping
+  utterance → idle timeout → clean revert to wake-word-only → re-wake)
+  repeating cleanly several times with zero console errors. A separately
+  paced run proved the actual target behavior — two independently-spoken
+  commands executed in one session with no repeated wake word, including
+  a real `navigate_to` tool call that visibly moved the browser to
+  `/crm`. A live model-latency finding, not a flaw: with this local
+  qwen3 setup's variable 2-25+ second reply times, a static test file
+  timed with a 25-second gap between commands exceeded the 3-second
+  session timeout and correctly (per spec) ended the session before the
+  second command — confirming the timeout logic is correct, while
+  surfacing that real users on slower hardware may want to raise
+  `sessionTimeoutMs` from the spec's suggested default.
+- **Not built**: a Settings UI control for `sessionTimeoutMs` (currently
+  a code constant, "configurable" at the source level per the spec's
+  wording, not exposed as a user-facing preference) — a small, real
+  follow-up if per-user tuning turns out to matter in practice.
 
 ## Explicitly not built yet
 

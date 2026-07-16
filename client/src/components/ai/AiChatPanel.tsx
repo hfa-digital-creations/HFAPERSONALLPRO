@@ -20,6 +20,7 @@ import {
 import ReactMarkdown from 'react-markdown';
 import { useAiChatStore } from '@/store/aiChat.store';
 import { useAiWidgetStore, type AiWidgetMode } from '@/store/aiWidget.store';
+import type { WakeListenerState } from '@/hooks/useWakeWordListener';
 import { Button } from '@/components/ui/Button';
 import { ToolResultCard } from './ToolResultCard';
 
@@ -30,7 +31,7 @@ interface VoiceStatus {
 
 interface WakeListenerView {
   enabled: boolean;
-  state: 'idle' | 'listening' | 'awake' | 'capturing';
+  state: WakeListenerState;
   lastHeard: string;
   error: string | null;
   start: () => void;
