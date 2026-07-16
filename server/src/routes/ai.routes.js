@@ -3,6 +3,7 @@ import {
   getConversations,
   getConversationHistory,
   chat,
+  confirmToolCall,
   searchMemory,
   ceoDigest,
   removeConversation,
@@ -16,5 +17,6 @@ aiRouter.get('/conversations', getConversations);
 aiRouter.get('/conversations/:id', getConversationHistory);
 aiRouter.delete('/conversations/:id', removeConversation);
 aiRouter.post('/chat', chat);
+aiRouter.post('/chat/confirm', confirmToolCall);
 aiRouter.get('/memory/search', searchMemory);
 aiRouter.get('/ceo-digest', ceoDigest);

@@ -89,3 +89,29 @@ export async function recall(userId, questionText, limit = 5) {
   );
   return rows;
 }
+
+/**
+ * The orchestrator's destructive-action confirmation flow (026_ai_tool_calls.sql):
+ * a proposed destructive tool call is parked here instead of executing, and
+ * only runs once the user approves via POST /ai/chat/confirm.
+ */
+export async function createPendingAction({ conversationId, userId, toolName, toolArgs, toolCallRaw, summary }) {
+  const { rows } = await query(
+    `INSERT INTO ai_pending_actions (conversation_id, user_id, tool_name, tool_args, tool_call_raw, summary)
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+    [conversationId, userId, toolName, JSON.stringify(toolArgs), JSON.stringify(toolCallRaw), summary]
+  );
+  return rows[0];
+}
+
+export async function getPendingAction(userId, confirmationId) {
+  const { rows } = await query(`SELECT * FROM ai_pending_actions WHERE id = $1 AND user_id = $2`, [
+    confirmationId,
+    userId,
+  ]);
+  return rows[0] || null;
+}
+
+export async function resolvePendingAction(id, status) {
+  await query(`UPDATE ai_pending_actions SET status = $2, resolved_at = now() WHERE id = $1`, [id, status]);
+}

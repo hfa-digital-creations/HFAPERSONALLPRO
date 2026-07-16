@@ -4,7 +4,6 @@ import { ProtectedRoute } from '@/routes/ProtectedRoute';
 import { LoginPage } from '@/pages/LoginPage';
 import { RegisterPage } from '@/pages/RegisterPage';
 import { DashboardPage } from '@/pages/DashboardPage';
-import { AiAssistantPage } from '@/pages/AiAssistantPage';
 import { CrmPage } from '@/pages/CrmPage';
 import { SupportPage } from '@/pages/SupportPage';
 import { ClientDetailPage } from '@/pages/ClientDetailPage';
@@ -31,7 +30,6 @@ export default function App() {
       <Route element={<ProtectedRoute />}>
         <Route element={<AppShell />}>
           <Route path="/" element={<DashboardPage />} />
-          <Route path="/ai-assistant" element={<AiAssistantPage />} />
           <Route path="/crm" element={<CrmPage />} />
           <Route path="/crm/:id" element={<ClientDetailPage />} />
           <Route path="/support" element={<SupportPage />} />

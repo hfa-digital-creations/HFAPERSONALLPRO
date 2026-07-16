@@ -31,7 +31,13 @@ unmaintainable monolith.
 | **Phase 23** | Billable time → invoice conversion | ✅ Built |
 | **Phase 24** | Real burndown chart (task status history log) | ✅ Built |
 | **Phase 25** | Project Chat (realtime, Socket.IO) | ✅ Built |
-| **Phase 26** | Whiteboard (infinite canvas: sticky notes, shapes, pen, realtime sync) | ✅ Built (this commit) |
+| **Phase 26** | Whiteboard (infinite canvas: sticky notes, shapes, pen, realtime sync) | ✅ Built |
+| **Phase 27** | AI CEO Voice OS, part 1: persistent floating assistant widget (replaces the AI Assistant sidebar page) | ✅ Built |
+| **Phase 28** | AI CEO Voice OS, part 2: tool-calling orchestrator + destructive-action confirmation | ✅ Built |
+| **Phase 29** | AI CEO Voice OS, part 3: context engine (route/entity awareness) | ✅ Built |
+| **Phase 30** | AI CEO Voice OS, part 4: RAG wiring fix (memory + knowledge recall into live chat) | ✅ Built |
+| **Phase 31** | AI CEO Voice OS, part 5: smart UI result cards + live "thinking" status | ✅ Built |
+| **Phase 32** | AI CEO Voice OS, part 6: language handling + optional multilingual voice input | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -836,6 +842,248 @@ mistake in a future letter body can't crash the request again.
   directly (`textarea count immediately after: 1`, previously `0`) before
   moving on to a full end-to-end draw/persist/reload verification.
 
+## What "Phase 27 built" means concretely
+
+- **First of a 6-phase "AI CEO Voice OS" arc** (Phases 27–32, plan reviewed
+  and approved before implementation — see
+  `C:\Users\Ashek\.claude\plans\soft-cuddling-aurora.md`), scoped
+  deliberately as "brain first, voice stack second": this phase is UI
+  plumbing only, still calling the existing `POST /ai/chat` unchanged.
+  Tool-calling (Phase 28), context-awareness (29), RAG wiring (30), live
+  result cards (31), and language handling (32) are separate, not yet
+  shipped — see the Explicitly-not-built-yet list below.
+- **AI Assistant sidebar page removed, replaced by a persistent floating
+  widget** (`client/src/components/ai/AiWidget.tsx`), mounted once in
+  `AppShell` outside `<Outlet/>` instead of behind its own route. Fixes a
+  real bug: previously, navigating away from `/ai-assistant` tore down the
+  mic stream and wake-word listener along with the page; now both survive
+  route changes since the widget's hooks never unmount.
+  - Circular bottom-right bubble (`AiWidgetBubble.tsx`), plain
+    pointer-event drag (click vs. drag disambiguated by travel distance —
+    no drag library, consistent with the Whiteboard/Phase 26 pattern of
+    not reaching for a new dependency for canvas-style interaction),
+    position persisted to `localStorage` via Zustand's `persist`
+    middleware.
+  - Three modes — `compact` (small floating panel above the bubble),
+    `dock` (full-height side drawer, reusing the Task Drawer's `fixed
+    inset-y-0 right-0` pattern), `fullscreen` (near-fullscreen overlay) —
+    switchable from the panel header, persisted alongside position.
+  - `Ctrl+Space` toggles the widget open/closed from anywhere
+    (`useAiWidgetShortcut.ts`); known, documented trade-off: this combo
+    doubles as an IME-toggle shortcut on some OS/keyboard layouts.
+  - One derived `status` (`idle`/`listening`/`thinking`/`speaking`) drives
+    the bubble's animation (pulse/wave/thinking-pulse/glow — new
+    `@keyframes` in `index.css`), computed from a priority order across
+    the recorder, wake-word listener, and TTS playback state so an
+    in-flight request always shows "thinking" even mid-recording.
+  - Conversation state (`aiChat.store.ts`) and widget chrome
+    (`aiWidget.store.ts`) both moved to dedicated Zustand stores — mirrors
+    the existing one-store-per-concern pattern (`confirm.store.ts`,
+    `auth.store.ts`) rather than the page-local `useState` the old page
+    used.
+- **No backend changes in this phase** — verified by re-running the exact
+  request/response contract the old page used (`/ai/chat`,
+  `/ai/conversations`, `/voice/status`, `/voice/transcribe`,
+  `/voice/speak`) unchanged.
+
+## What "Phase 28 built" means concretely
+
+- **Real LLM tool-calling replaces the regex router for the `ollama`
+  provider.** A live spike against the installed `qwen3` model (which
+  reports `"tools"` in its Ollama capabilities) confirmed the exact wire
+  shape before writing any orchestrator code: `tool_calls[].function.
+  arguments` arrives as a parsed object (not a JSON string), and
+  `think:false` (already the existing config) doesn't degrade tool-call
+  reliability — both a spurious-tool-call check and a real
+  weather-tool-call check came back correct, and a second spike confirmed
+  feeding a `role:'tool'` result back produces a natural final reply.
+  `ollama.provider.js`'s `chat()` now accepts an optional `tools` array and
+  returns the raw message instead of a trimmed `{role,content}` pair.
+- **`server/src/ai-engine/orchestrator.js`** — `runOrchestrator()` loops
+  provider calls, executing non-destructive tool_calls and feeding results
+  back (capped at 4 iterations), until the model replies with plain
+  content. A `destructive:true` tool_call halts the whole batch
+  immediately — nothing executes — and returns a `pendingToolCall`
+  instead. `executeConfirmedToolCall()` handles the second half: runs the
+  handler with the **server-stored** args once approved, then makes one
+  more provider call so the reply reads naturally instead of echoing raw
+  tool output.
+- **Tool registry** (`server/src/ai-engine/tools/`): `projects.tools.js`,
+  `crm.tools.js`, `finance.tools.js`, `navigation.tools.js`,
+  `search.tools.js` — the first slice, not all 15 sidebar modules (broader
+  coverage is a natural follow-up once this pattern is proven).
+  `navigate_to` validates against a server-side route whitelist mirroring
+  `Sidebar.tsx`'s nav items rather than trusting the LLM's path string
+  verbatim. `delete_task` is the one destructive tool in this slice,
+  specifically to exercise the confirmation flow end-to-end; every
+  destructive tool must define a read-only `summarize()` or the module
+  throws at import time (`tools/index.js`'s sanity check) rather than
+  silently having no confirmation text.
+- **`actions.js` → `actionLogic.js` extraction**: the regex router's
+  business-logic bodies (createQuotation, createDealAction, etc.) moved
+  into `actionLogic.js`, individually exported. `actions.js` keeps its
+  regexes and is now specifically the `stub`-provider fallback (stub has
+  no tool-calling capability at all); the tool registry's handlers import
+  the same functions — no forked logic. Verified identical behavior after
+  the extraction by calling `tryHandleAction()` directly against the real
+  database for three phrases spanning invoices/pipeline/tasks.
+- **Destructive confirmation, migration `026_ai_tool_calls.sql`**
+  (`ai_pending_actions` table) — curl-verified the full state machine:
+  proposing a delete leaves the record untouched and returns
+  `status:'pending_confirmation'`; declining leaves it untouched and
+  returns a natural cancellation reply; a resolved confirmation ID 410s on
+  reuse (single-use token, not just a client-side flag); approving
+  executes the delete and returns a natural confirmation reply. Client
+  side reuses the already-shipped `confirmAction()` promise pattern
+  (`confirm.store.ts`) — no new dialog component.
+- **Client**: `AiWidget.tsx`'s `sendMessage` branches on
+  `status:'pending_confirmation'`, shows `confirmAction()`, and POSTs the
+  user's choice to `/ai/chat/confirm`. Tool results carrying
+  `meta.navigate` (from `navigate_to`) trigger a real `useNavigate()` call
+  — confirmed via curl that `navigate_to`/`search_records` return the
+  right `meta` shape; the actual client-side navigation still needs a
+  manual browser check (no browser automation available in this
+  environment).
+
+## What "Phase 29 built" means concretely
+
+- **`aiContext.store.ts`** tracks the current route/label and an optional
+  "entity" (`{type, id, label}`), updated by `useAiContextRoute.ts`
+  (mounted in `AiWidget`, watches `useLocation()`) and by two detail pages
+  — `ClientDetailPage.tsx`/`ProjectDetailPage.tsx` — which set the entity
+  once their query resolves and clear it on unmount/id-change. Deliberately
+  just these two existing detail pages, not all 15 sidebar modules.
+- **`AiWidget`'s `sendMessage`** reads `aiContext.store.getState()`
+  (imperative read, same pattern `confirm.store.ts`'s `confirmAction()`
+  already uses) and attaches `{route, routeLabel, entity}` to every
+  `POST /ai/chat`.
+- **`ai-engine/index.js`'s `buildSystemPrompt(context)`** appends one line
+  naming the currently-viewed entity when present — explicitly documented
+  as a hint for tool-argument defaults, never authorization; every tool
+  handler still does its own DB lookup regardless of what the client claims
+  it's looking at.
+- **Curl-verified the actual behavior difference**, not just that the field
+  is accepted: the identical phrase "add a task called Fix header to this
+  project" correctly asks which project with no context attached, and
+  silently resolves and creates the task in the right project when
+  `context.entity` names it — proving the system-prompt line changes model
+  behavior rather than just being ignored.
+
+## What "Phase 30 built" means concretely
+
+- **`ai.controller.js`'s `buildRagContextBlock()`** runs `recall()` (ai_memory)
+  and `searchKnowledge()` (knowledge_chunks) in parallel before every chat
+  turn, merges both result sets, filters to `similarity > 0.5`, keeps the
+  top 3, and appends them as a "Relevant context" block on the system
+  prompt — a deterministic pre-step, not an LLM-callable tool, so it can't
+  be skipped by the model. Fixes the confirmed gap: both stores already had
+  working search functions before this phase, neither was ever called
+  during a live `/ai/chat` turn.
+- **Two real bugs found during verification, not caught by the happy-path
+  test alone:**
+  1. On the first live grounding test, the model answered a factual
+     question with "Let me check... please wait a moment" and no tool
+     call — a promise with nothing behind it, since the orchestrator
+     considers a turn done the moment `tool_calls` comes back empty. Root
+     cause was a missing instruction, not a wiring bug: direct testing of
+     `buildRagContextBlock()` in isolation (bypassing HTTP entirely)
+     proved the correct context was already in the prompt. Fixed with an
+     explicit system-prompt rule: never promise to check without a tool
+     call in the same turn, answer immediately from provided context
+     instead.
+  2. A more serious one, caught by the *next* verification step: with a
+     freshly seeded quotation, "do you have a proposal for X on record?"
+     — a pure yes/no question — caused the model to call
+     `convert_quotation_to_invoice`, silently creating a real invoice and
+     flipping the proposal to `accepted` in response to a question that
+     never asked for that. Both stray records were deleted as part of
+     verification cleanup. Fixed with an explicit read-vs-write intent
+     rule in the system prompt (mutating tools only fire on a message
+     that clearly asks for that specific change; existence/status
+     questions get a read-only tool or the provided context instead),
+     re-verified clean afterward with fresh test data — proposal status
+     confirmed still `draft`, no invoice created.
+  3. A smaller, related finding while debugging #1: repeating the exact
+     same failing question during testing let the model's own bad replies
+     get written back into `ai_memory` and then recalled as if they were
+     ground truth on the next attempt — a self-reinforcing loop. Added an
+     `isSelfEcho()` filter that drops a recalled memory whose "User
+     asked:" half matches the current message, so a repeated question
+     can't be "grounded" in its own previous wrong answer.
+- **Environment note, not a code issue**: mid-phase, Docker Desktop and
+  both dev servers had stopped (machine sleep/restart, unrelated to any
+  change here). Restarted Docker, waited for the Postgres container's
+  health check, then restarted both dev servers — confirmed via the
+  server's clean boot log that nothing in this phase's changes caused the
+  outage.
+
+## What "Phase 31 built" means concretely
+
+- **Live "thinking…" status**: `orchestrator.js` emits `ai:thinking` to the
+  user's existing auto-joined `user:<id>` socket room (Phase 25's realtime
+  infra) right before executing each non-destructive tool, carrying a
+  human label from a small per-tool lookup table (falls back to a generic
+  "Working on it…" for any tool without one, so future tools don't need to
+  register a label to work). `useAiSocketEvents.ts` listens client-side and
+  writes into `aiWidget.store.ts`'s `thinkingStatus`, shown above the input
+  while a turn is in flight, cleared when the REST call resolves.
+  Deliberately **not** filtered by `conversationId` — a new conversation's
+  id isn't known client-side until the whole turn's REST response lands,
+  by which point any `ai:thinking` events for it have already fired; since
+  the widget only ever runs one turn at a time (send/mic disabled while
+  `sending`), any event received is unambiguously for the in-flight turn.
+  Verified independent of the UI with a raw `socket.io-client` script
+  (same technique as Phase 25) connected with a real JWT — confirmed the
+  event fires with the correct label mid-turn, before the REST response
+  even returns.
+- **Result cards**: most of the wiring for `toolResults` with a
+  `meta.kind` discriminator already existed as a side effect of Phase 28's
+  tool handlers (`deal_list`, `task_list`, `project_progress`,
+  `invoice_summary`, `search_results`) — this phase added the actual
+  rendering. `ChatMessage` gained an optional `toolResults` field (only
+  ever set on the live turn that just arrived, since reloaded history has
+  no tool-turn data per Phase 28's deliberate choice not to persist them —
+  documented as a known live-turn-only trade-off, not a silent gap).
+  `ToolResultCard.tsx` switches on `meta.kind`; deliberately renders
+  **nothing** (not a generic key/value dump) for tool results with no
+  `kind` — a bare `{taskId, projectId}` reference or `{navigate: '/finance'}`
+  would just be UUID noise, not a useful card, so this is a considered
+  deviation from a literal "show everything" fallback. Verified the shape
+  match end-to-end by creating a real test deal and confirming
+  `list_pipeline_summary`'s live response carries exactly the
+  `{kind:'deal_list', deals:[...]}` shape `ToolResultCard.tsx` expects.
+
+## What "Phase 32 built" means concretely
+
+- **`CEO_AGENT_SYSTEM_PROMPT`** gained an explicit language-matching rule:
+  detect the user's language from their message and reply in kind
+  (English, Tamil, Hindi, Malayalam, Kannada, Telugu, or a natural mix
+  like Tanglish), never ask which language to use. Applies to both typed
+  and voice-transcribed messages since both hit the same `/ai/chat` path.
+- **The optional Whisper multilingual model swap was deliberately not
+  done.** Confirmed only `ggml-base.en.bin` (English-only, 148MB) is
+  actually vendored on disk — swapping to the multilingual variant means
+  downloading a new ~150–500MB model file and restarting the voice
+  pipeline, which isn't something to do silently mid-task. Left as a real,
+  scoped follow-up rather than attempted without asking.
+- **A real, honestly-documented model-capability limitation, found by
+  testing rather than assumed**: `qwen3:latest` (the installed 8.2B
+  Q4_K_M model) handles Spanish and Latin-script Tanglish input
+  correctly, but effectively cannot read native Tamil or Hindi Unicode
+  script — verified against the *raw* Ollama API directly (bypassing the
+  orchestrator and system prompt entirely) to confirm this is a base-model
+  characteristic, not a bug in this phase's wiring. The exact worked
+  example from the original product spec — "Hi Dude... Inniku en meeting
+  enna?" (romanized Tanglish) — correctly produces a coherent Tamil-script
+  reply through the real pipeline. Native-script Tamil/Hindi input
+  ("இன்று என்ன மீட்டிங் இருக்கு?", "आज मेरी कोई मीटिंग है क्या?") does
+  not, both before and after this phase's prompt change — the system
+  prompt instruction is correctly written and will work as intended on
+  any model with real Indic-script comprehension (e.g. if a stronger local
+  model or the spec's mentioned OpenRouter fallback is wired in later);
+  it cannot manufacture a capability the currently-installed model doesn't
+  have. English confirmed unaffected (regression check).
+
 ## Explicitly not built yet
 
 Payroll (12), Support Tickets (13), and the entire Work OS module
@@ -853,6 +1101,27 @@ on what's already built:**
 - **Multi-channel/threaded chat**: Phase 25 built one flat channel per
   project; the original spec's full workspace-level, multi-channel,
   threaded system (like Slack) is a larger, separate feature on top of it.
+- **Broader AI tool coverage**: Phase 28's tool registry covers Projects/
+  CRM/Finance/Navigation/Search as a first slice on a now-proven pattern —
+  extending it to HR, Support, Marketing, Automation, Documents, and
+  Analytics is repetitive work on the existing shape, not a new design.
+- **Local voice-stack upgrade** (the "voice stack second" track explicitly
+  deferred at the start of the Phase 27–32 arc): swapping the continuous-
+  whisper-substring wake word for a real always-on detector (e.g.
+  openWakeWord's ONNX models via `onnxruntime-node`, no Python sidecar
+  needed), streaming STT, and multilingual Whisper/Piper models (Phase 32
+  confirmed only the English-only Whisper model is vendored, and Piper is
+  a single English voice). Real, scoped work — not attempted opportunistically
+  mid-phase because it means downloading large model files and can't be
+  verified without live audio in this environment.
+- **A stronger/multilingual chat model**: Phase 32 confirmed by direct
+  testing that the installed `qwen3:latest` (8.2B, Q4_K_M) cannot read
+  native Tamil/Hindi Unicode script, though it handles Spanish and
+  romanized Tanglish correctly. The system prompt's language-matching
+  instruction is correct and will work as-is on a model with real
+  Indic-script support (a larger local model, or the original spec's
+  mentioned OpenRouter free-model fallback) — swapping models is a
+  deployment decision for whoever runs this, not a code change.
 
 **Structurally blocked — need something this environment doesn't have:**
 - **Resume screening / interview scheduling, Legal/Recruitment "agents"**:
@@ -873,7 +1142,3 @@ on what's already built:**
 - **Real TLS/backup/zero-downtime production ops**: needs an actual VPS
   (Phase 5 built the Docker/nginx scaffolding, deliberately didn't fake a
   live deployment).
-- **Multi-agent orchestration** beyond the single-turn regex action router
-  (Phase 2/11/16): real intent parsing via Ollama function-calling,
-  multi-turn slot filling. A genuine upgrade, not a blocker — the router
-  covers every voice/chat action the app supports today.

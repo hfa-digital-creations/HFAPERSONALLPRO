@@ -1,9 +1,10 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Plus, CalendarClock, Wallet, KanbanSquare, List, Calendar as CalendarIcon, Zap, BookOpen, Clock, Layers, GanttChartSquare, MessageSquare, PenTool, Trash2 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { confirmAction } from '@/store/confirm.store';
+import { useAiContextStore } from '@/store/aiContext.store';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -73,6 +74,14 @@ export function ProjectDetailPage() {
     queryKey: ['project', id],
     queryFn: async () => (await api.get(`/projects/${id}`)).data,
   });
+
+  const setEntityContext = useAiContextStore((s) => s.setEntityContext);
+  const clearEntityContext = useAiContextStore((s) => s.clearEntityContext);
+  useEffect(() => {
+    if (!project?.project) return;
+    setEntityContext({ type: 'project', id: project.project.id, label: project.project.name });
+    return () => clearEntityContext();
+  }, [project?.project.id, project?.project.name, setEntityContext, clearEntityContext]);
 
   const { data: tasksData } = useQuery<{ tasks: Task[] }>({
     queryKey: ['project-tasks', id],

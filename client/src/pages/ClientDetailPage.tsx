@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { confirmAction } from '@/store/confirm.store';
+import { useAiContextStore } from '@/store/aiContext.store';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -89,6 +90,14 @@ export function ClientDetailPage() {
     queryKey: ['client', id],
     queryFn: async () => (await api.get(`/clients/${id}`)).data,
   });
+
+  const setEntityContext = useAiContextStore((s) => s.setEntityContext);
+  const clearEntityContext = useAiContextStore((s) => s.clearEntityContext);
+  useEffect(() => {
+    if (!data?.client) return;
+    setEntityContext({ type: 'client', id: data.client.id, label: data.client.name });
+    return () => clearEntityContext();
+  }, [data?.client.id, data?.client.name, setEntityContext, clearEntityContext]);
 
   const updateClient = useMutation({
     mutationFn: async (patch: Partial<Client>) => (await api.patch(`/clients/${id}`, patch)).data,

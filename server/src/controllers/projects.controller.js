@@ -265,8 +265,13 @@ export const getTaskDetail = asyncHandler(async (req, res) => {
   });
 });
 
-export const deleteTask = asyncHandler(async (req, res) => {
-  const { rows } = await query('SELECT id FROM tasks WHERE id = $1', [req.params.id]);
+/**
+ * Shared by the REST delete endpoint and the AI tool registry's
+ * `delete_task` tool — both need the same cascade-aware delete + MinIO
+ * attachment cleanup.
+ */
+export async function deleteTaskRecord(taskId) {
+  const { rows } = await query('SELECT id FROM tasks WHERE id = $1', [taskId]);
   if (!rows[0]) throw new ApiError(404, 'Task not found');
 
   // Subtasks, checklists/items, comments, attachments rows, dependencies,
@@ -276,12 +281,15 @@ export const deleteTask = asyncHandler(async (req, res) => {
   const { rows: attachments } = await query(
     `SELECT object_key FROM task_attachments WHERE task_id = $1
      UNION SELECT object_key FROM task_attachments WHERE task_id IN (SELECT id FROM tasks WHERE parent_task_id = $1)`,
-    [req.params.id]
+    [taskId]
   );
 
-  await query('DELETE FROM tasks WHERE id = $1', [req.params.id]);
+  await query('DELETE FROM tasks WHERE id = $1', [taskId]);
   await Promise.all(attachments.map((a) => deleteObject(a.object_key)));
+}
 
+export const deleteTask = asyncHandler(async (req, res) => {
+  await deleteTaskRecord(req.params.id);
   res.status(204).send();
 });
 

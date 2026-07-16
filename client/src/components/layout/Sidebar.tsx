@@ -2,7 +2,6 @@ import { NavLink } from 'react-router-dom';
 import clsx from 'clsx';
 import {
   LayoutDashboard,
-  Bot,
   Users,
   KanbanSquare,
   Wallet,
@@ -20,7 +19,6 @@ import {
 
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/ai-assistant', label: 'AI Assistant', icon: Bot },
   { to: '/crm', label: 'CRM', icon: Users },
   { to: '/support', label: 'Support', icon: LifeBuoy },
   { to: '/projects', label: 'Projects', icon: KanbanSquare },

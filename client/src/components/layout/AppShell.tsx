@@ -2,6 +2,7 @@ import { Outlet } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { AiWidget } from '@/components/ai/AiWidget';
 
 export function AppShell() {
   return (
@@ -18,6 +19,7 @@ export function AppShell() {
         </main>
       </div>
       <ConfirmDialog />
+      <AiWidget />
     </div>
   );
 }
