@@ -1,7 +1,8 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, type MouseEvent, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, TrendingUp, Target, Trophy, Percent, FileText } from 'lucide-react';
+import { Plus, TrendingUp, Target, Trophy, Percent, FileText, Trash2 } from 'lucide-react';
 import { api } from '@/lib/api';
+import { confirmAction } from '@/store/confirm.store';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -99,6 +100,21 @@ export function DealsBoard() {
       setShowForm(false);
     },
   });
+
+  const deleteDeal = useMutation({
+    mutationFn: async (id: string) => api.delete(`/deals/${id}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['deals'] });
+      queryClient.invalidateQueries({ queryKey: ['deals-summary'] });
+    },
+  });
+
+  async function handleDeleteDeal(e: MouseEvent, deal: Deal) {
+    e.stopPropagation();
+    if (await confirmAction({ title: 'Delete deal?', message: `"${deal.title}" (${money(deal.value)}) will be permanently deleted.` })) {
+      deleteDeal.mutate(deal.id);
+    }
+  }
 
   const moveStage = useMutation({
     mutationFn: async ({ id, stageId }: { id: string; stageId: string }) =>
@@ -245,7 +261,12 @@ export function DealsBoard() {
                       stage.is_won ? 'border-emerald-500/30' : stage.is_lost ? 'border-red-500/30' : ''
                     }`}
                   >
-                    <p className="text-sm font-medium text-slate-200">{d.title}</p>
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-sm font-medium text-slate-200">{d.title}</p>
+                      <button onClick={(e) => handleDeleteDeal(e, d)} className="shrink-0 text-slate-600 hover:text-red-400">
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
                     <p className="mt-1 text-xs text-slate-500">{d.client_name || 'No client linked'}</p>
                     <div className="mt-2 flex items-center justify-between">
                       <p className="text-xs font-medium text-accent-hover">{money(d.value)}</p>

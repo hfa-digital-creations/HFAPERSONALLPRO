@@ -1,12 +1,13 @@
 import { type FormEvent, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Download, FileText, Receipt } from 'lucide-react';
+import { Plus, Download, FileText, Receipt, Trash2 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { LineItemsEditor, type LineItem } from '@/components/documents/LineItemsEditor';
+import { confirmAction } from '@/store/confirm.store';
 
 interface Client {
   id: string;
@@ -106,6 +107,22 @@ function ProposalsTab() {
       queryClient.invalidateQueries({ queryKey: ['invoices'] });
     },
   });
+
+  const deleteProposal = useMutation({
+    mutationFn: async (proposalId: string) => (await api.delete(`/proposals/${proposalId}`)).data,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['proposals'] }),
+  });
+
+  async function handleDeleteProposal(proposal: Proposal) {
+    if (
+      !(await confirmAction({
+        title: 'Delete proposal?',
+        message: `"${proposal.title}" and its PDF/DOCX files will be permanently deleted, along with its entry in the knowledge base. This cannot be undone.`,
+      }))
+    )
+      return;
+    deleteProposal.mutate(proposal.id);
+  }
 
   return (
     <div className="space-y-4">
@@ -228,6 +245,13 @@ function ProposalsTab() {
                           : 'Convert to Invoice'}
                       </button>
                     )}
+                    <button
+                      onClick={() => handleDeleteProposal(p)}
+                      disabled={deleteProposal.isPending && deleteProposal.variables === p.id}
+                      className="flex items-center gap-1 text-xs text-red-400 hover:underline disabled:opacity-50"
+                    >
+                      <Trash2 size={12} /> Delete
+                    </button>
                   </div>
                 </td>
               </tr>
@@ -277,6 +301,22 @@ function InvoicesTab() {
       (await api.patch(`/invoices/${id}/status`, { status })).data,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['invoices'] }),
   });
+
+  const deleteInvoice = useMutation({
+    mutationFn: async (invoiceId: string) => (await api.delete(`/invoices/${invoiceId}`)).data,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['invoices'] }),
+  });
+
+  async function handleDeleteInvoice(invoice: Invoice) {
+    if (
+      !(await confirmAction({
+        title: 'Delete invoice?',
+        message: `"${invoice.invoice_number}" and its PDF file will be permanently deleted. Any payment record linked to it is kept but unlinked, and billed time entries become uninvoiced again. This cannot be undone.`,
+      }))
+    )
+      return;
+    deleteInvoice.mutate(invoice.id);
+  }
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -341,7 +381,7 @@ function InvoicesTab() {
               <th className="px-4 py-3">Total</th>
               <th className="px-4 py-3">Due</th>
               <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3">File</th>
+              <th className="px-4 py-3">Files</th>
             </tr>
           </thead>
           <tbody>
@@ -381,14 +421,23 @@ function InvoicesTab() {
                   </select>
                 </td>
                 <td className="px-4 py-3">
-                  {inv.pdf_path && (
+                  <div className="flex gap-3">
+                    {inv.pdf_path && (
+                      <button
+                        onClick={() => downloadFile(`/invoices/${inv.id}/download`, `${inv.invoice_number}.pdf`)}
+                        className="flex items-center gap-1 text-xs text-accent-hover hover:underline"
+                      >
+                        <Download size={12} /> PDF
+                      </button>
+                    )}
                     <button
-                      onClick={() => downloadFile(`/invoices/${inv.id}/download`, `${inv.invoice_number}.pdf`)}
-                      className="flex items-center gap-1 text-xs text-accent-hover hover:underline"
+                      onClick={() => handleDeleteInvoice(inv)}
+                      disabled={deleteInvoice.isPending && deleteInvoice.variables === inv.id}
+                      className="flex items-center gap-1 text-xs text-red-400 hover:underline disabled:opacity-50"
                     >
-                      <Download size={12} /> PDF
+                      <Trash2 size={12} /> Delete
                     </button>
-                  )}
+                  </div>
                 </td>
               </tr>
             ))}

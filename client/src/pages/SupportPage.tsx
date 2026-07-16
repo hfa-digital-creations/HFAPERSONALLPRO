@@ -1,10 +1,11 @@
-import { Fragment, type FormEvent, useState } from 'react';
+import { Fragment, type FormEvent, type MouseEvent, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Send } from 'lucide-react';
+import { Plus, Send, Trash2 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { confirmAction } from '@/store/confirm.store';
 
 interface Client {
   id: string;
@@ -105,6 +106,26 @@ export function SupportPage() {
     },
   });
 
+  const deleteTicket = useMutation({
+    mutationFn: async (id: string) => api.delete(`/support/tickets/${id}`),
+    onSuccess: () => {
+      setExpandedId(null);
+      queryClient.invalidateQueries({ queryKey: ['tickets'] });
+    },
+  });
+
+  async function handleDeleteTicket(e: MouseEvent, ticket: Ticket) {
+    e.stopPropagation();
+    if (
+      await confirmAction({
+        title: 'Delete ticket?',
+        message: `"${ticket.subject}" and its ${ticket.comment_count} comment${ticket.comment_count === 1 ? '' : 's'} will be permanently deleted. This cannot be undone.`,
+      })
+    ) {
+      deleteTicket.mutate(ticket.id);
+    }
+  }
+
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!form.subject.trim()) return;
@@ -193,19 +214,20 @@ export function SupportPage() {
               <th className="px-4 py-3">Priority</th>
               <th className="px-4 py-3">Status</th>
               <th className="px-4 py-3">Comments</th>
+              <th className="px-4 py-3"></th>
             </tr>
           </thead>
           <tbody>
             {isLoading && (
               <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={5}>
+                <td className="px-4 py-4 text-slate-500" colSpan={6}>
                   Loading…
                 </td>
               </tr>
             )}
             {!isLoading && data?.tickets.length === 0 && (
               <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={5}>
+                <td className="px-4 py-4 text-slate-500" colSpan={6}>
                   No tickets.
                 </td>
               </tr>
@@ -229,10 +251,19 @@ export function SupportPage() {
                     </span>
                   </td>
                   <td className="px-4 py-3 text-slate-400">{t.comment_count}</td>
+                  <td className="px-4 py-3">
+                    <button
+                      onClick={(e) => handleDeleteTicket(e, t)}
+                      disabled={deleteTicket.isPending && deleteTicket.variables === t.id}
+                      className="text-slate-500 hover:text-red-400 disabled:opacity-50"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </td>
                 </tr>
                 {expandedId === t.id && (
                   <tr className="border-b border-surface-border last:border-0">
-                    <td colSpan={5} className="bg-surface px-4 py-4">
+                    <td colSpan={6} className="bg-surface px-4 py-4">
                       <div className="space-y-3">
                         {detail?.ticket.description && (
                           <p className="text-sm text-slate-400">{detail.ticket.description}</p>

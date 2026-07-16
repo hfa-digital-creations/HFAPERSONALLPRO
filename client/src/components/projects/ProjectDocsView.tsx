@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import ReactMarkdown from 'react-markdown';
 import { Plus, FileText, Eye, Pencil, History, Trash2 } from 'lucide-react';
 import { api } from '@/lib/api';
+import { confirmAction } from '@/store/confirm.store';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -188,7 +189,11 @@ export function ProjectDocsView({ projectId }: ProjectDocsViewProps) {
                   <History size={12} /> History
                 </button>
                 <button
-                  onClick={() => deleteDoc.mutate(selectedId)}
+                  onClick={async () => {
+                    if (await confirmAction({ title: 'Delete page?', message: `"${docDetail?.doc.title}" and its version history will be permanently deleted.` })) {
+                      deleteDoc.mutate(selectedId);
+                    }
+                  }}
                   className="text-slate-500 hover:text-red-400"
                 >
                   <Trash2 size={14} />

@@ -1,7 +1,8 @@
-import { type FormEvent, useEffect, useRef, useState } from 'react';
-import { Mic, Square, Send, Bot, User, Volume2, VolumeX, Loader2, Plus, History, Ear, EarOff } from 'lucide-react';
+import { type FormEvent, type MouseEvent, useEffect, useRef, useState } from 'react';
+import { Mic, Square, Send, Bot, User, Volume2, VolumeX, Loader2, Plus, History, Ear, EarOff, Trash2 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import { api } from '@/lib/api';
+import { confirmAction } from '@/store/confirm.store';
 import { useAuthStore } from '@/store/auth.store';
 import { useVoiceRecorder } from '@/hooks/useVoiceRecorder';
 import { useWakeWordListener } from '@/hooks/useWakeWordListener';
@@ -94,6 +95,24 @@ export function AiAssistantPage() {
     setConversationId(null);
     setMessages([WELCOME_MESSAGE]);
     setShowHistory(false);
+  }
+
+  async function handleDeleteConversation(e: MouseEvent, conversation: ConversationSummary) {
+    e.stopPropagation();
+    if (
+      !(await confirmAction({
+        title: 'Delete conversation?',
+        message: `"${conversation.title}" and its message history will be permanently deleted. This cannot be undone.`,
+      }))
+    )
+      return;
+
+    await api.delete(`/ai/conversations/${conversation.id}`);
+    const { data } = await api.get('/ai/conversations');
+    setConversations(data.conversations);
+    if (conversation.id === conversationId) {
+      startNewChat();
+    }
   }
 
   async function playReply(text: string) {
@@ -193,15 +212,22 @@ export function AiAssistantPage() {
                     <p className="px-3 py-3 text-xs text-slate-500">No past conversations yet.</p>
                   )}
                   {conversations.map((c) => (
-                    <button
-                      key={c.id}
-                      onClick={() => loadConversation(c.id)}
-                      className={`block w-full truncate rounded-md px-3 py-2 text-left text-xs hover:bg-surface ${
-                        c.id === conversationId ? 'text-accent-hover' : 'text-slate-300'
-                      }`}
-                    >
-                      {c.title}
-                    </button>
+                    <div key={c.id} className="flex items-center gap-1 rounded-md hover:bg-surface">
+                      <button
+                        onClick={() => loadConversation(c.id)}
+                        className={`block flex-1 truncate px-3 py-2 text-left text-xs ${
+                          c.id === conversationId ? 'text-accent-hover' : 'text-slate-300'
+                        }`}
+                      >
+                        {c.title}
+                      </button>
+                      <button
+                        onClick={(e) => handleDeleteConversation(e, c)}
+                        className="mr-1 shrink-0 text-slate-600 hover:text-red-400"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
                   ))}
                 </div>
               </div>

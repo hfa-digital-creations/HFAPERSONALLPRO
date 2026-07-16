@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { query, withTransaction } from '../config/db.js';
 import { generateOfferLetterFiles, generatePayslipFiles } from '../services/documents.service.js';
-import { streamObjectToResponse } from '../services/storage.service.js';
+import { streamObjectToResponse, deleteObject } from '../services/storage.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 
@@ -32,6 +32,24 @@ export const createEmployee = asyncHandler(async (req, res) => {
     [body.name, body.email || null, body.roleTitle || null, body.department || null, body.monthlySalary || null, body.joinedOn || null]
   );
   res.status(201).json({ employee: rows[0] });
+});
+
+export const deleteEmployee = asyncHandler(async (req, res) => {
+  const { rows } = await query('SELECT id FROM employees WHERE id = $1', [req.params.id]);
+  if (!rows[0]) throw new ApiError(404, 'Employee not found');
+
+  // attendance/leaves/payslips all cascade via FK (employee_id ON DELETE
+  // CASCADE, 009_finance_hr.sql / 014_payroll.sql). Payslip PDFs and the
+  // offer letter live in MinIO and need explicit cleanup.
+  const { rows: payslips } = await query('SELECT pdf_path FROM payslips WHERE employee_id = $1', [req.params.id]);
+
+  await query('DELETE FROM employees WHERE id = $1', [req.params.id]);
+  await Promise.all([
+    deleteObject(`hr/offer-${req.params.id}.pdf`),
+    ...payslips.map((p) => deleteObject(p.pdf_path)),
+  ]);
+
+  res.status(204).send();
 });
 
 export const generateOfferLetter = asyncHandler(async (req, res) => {
@@ -109,6 +127,12 @@ export const updateLeaveStatus = asyncHandler(async (req, res) => {
   const { rows } = await query('UPDATE leaves SET status = $2 WHERE id = $1 RETURNING *', [req.params.id, status]);
   if (!rows[0]) throw new ApiError(404, 'Leave request not found');
   res.json({ leave: rows[0] });
+});
+
+export const deleteLeave = asyncHandler(async (req, res) => {
+  const { rowCount } = await query('DELETE FROM leaves WHERE id = $1', [req.params.id]);
+  if (!rowCount) throw new ApiError(404, 'Leave request not found');
+  res.status(204).send();
 });
 
 export const listPayrollRuns = asyncHandler(async (req, res) => {
@@ -204,6 +228,21 @@ export const createPayrollRun = asyncHandler(async (req, res) => {
     [run.id]
   );
   res.status(201).json({ run, payslips: finalPayslips });
+});
+
+export const deletePayrollRun = asyncHandler(async (req, res) => {
+  const { rows } = await query('SELECT id FROM payroll_runs WHERE id = $1', [req.params.id]);
+  if (!rows[0]) throw new ApiError(404, 'Payroll run not found');
+
+  // payslips.payroll_run_id cascades (014_payroll.sql); the linked salary
+  // expense row (payroll_runs.expense_id) SET NULLs rather than cascading,
+  // so the money already logged in Finance isn't erased by undoing the run.
+  const { rows: payslips } = await query('SELECT pdf_path FROM payslips WHERE payroll_run_id = $1', [req.params.id]);
+
+  await query('DELETE FROM payroll_runs WHERE id = $1', [req.params.id]);
+  await Promise.all(payslips.map((p) => deleteObject(p.pdf_path)));
+
+  res.status(204).send();
 });
 
 export const downloadPayslip = asyncHandler(async (req, res) => {

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2, Wallet, TrendingDown, TrendingUp } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import { api } from '@/lib/api';
+import { confirmAction } from '@/store/confirm.store';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -183,7 +184,11 @@ export function FinancePage() {
                 <td className="px-4 py-3 text-slate-400">{new Date(e.spent_on).toLocaleDateString('en-IN')}</td>
                 <td className="px-4 py-3">
                   <button
-                    onClick={() => deleteExpense.mutate(e.id)}
+                    onClick={async () => {
+                      if (await confirmAction({ title: 'Delete expense?', message: `"${e.description}" (${money(e.amount)}) will be permanently deleted.` })) {
+                        deleteExpense.mutate(e.id);
+                      }
+                    }}
                     className="text-slate-500 hover:text-red-400"
                   >
                     <Trash2 size={14} />

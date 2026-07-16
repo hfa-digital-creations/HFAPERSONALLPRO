@@ -10,6 +10,7 @@ import {
   createTask,
   updateTask,
   getTaskDetail,
+  deleteTask,
   createChecklist,
   addChecklistItem,
   toggleChecklistItem,
@@ -33,7 +34,7 @@ import {
   deleteProjectDoc,
   listProjectDocVersions,
 } from '../controllers/projectDocs.controller.js';
-import { listChatMessages, sendChatMessage } from '../controllers/projectChat.controller.js';
+import { listChatMessages, sendChatMessage, deleteChatMessage } from '../controllers/projectChat.controller.js';
 import { getWhiteboard, saveWhiteboard } from '../controllers/whiteboard.controller.js';
 import {
   getRunningTimer,
@@ -78,6 +79,7 @@ projectsRouter.get('/:projectId/tasks', listTasks);
 projectsRouter.post('/:projectId/tasks', createTask);
 projectsRouter.patch('/tasks/:id', updateTask);
 projectsRouter.get('/tasks/:id', getTaskDetail);
+projectsRouter.delete('/tasks/:id', deleteTask);
 projectsRouter.post('/tasks/:id/checklists', createChecklist);
 projectsRouter.post('/tasks/checklists/:checklistId/items', addChecklistItem);
 projectsRouter.patch('/tasks/checklist-items/:itemId', toggleChecklistItem);
@@ -96,6 +98,7 @@ projectsRouter.get('/:projectId/timeline', getProjectTimeline);
 
 projectsRouter.get('/:projectId/chat', listChatMessages);
 projectsRouter.post('/:projectId/chat', sendChatMessage);
+projectsRouter.delete('/chat/:messageId', deleteChatMessage);
 
 projectsRouter.get('/:projectId/whiteboard', getWhiteboard);
 projectsRouter.put('/:projectId/whiteboard', saveWhiteboard);

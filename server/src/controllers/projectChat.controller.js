@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { query } from '../config/db.js';
 import { getIo } from '../sockets/index.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
+import { ApiError } from '../utils/apiError.js';
 
 export const listChatMessages = asyncHandler(async (req, res) => {
   const { rows } = await query(
@@ -39,4 +40,16 @@ export const sendChatMessage = asyncHandler(async (req, res) => {
   getIo()?.to(`project:${req.params.projectId}`).emit('project:chat:message', message);
 
   res.status(201).json({ message });
+});
+
+export const deleteChatMessage = asyncHandler(async (req, res) => {
+  const { rows } = await query('DELETE FROM project_chat_messages WHERE id = $1 RETURNING project_id', [
+    req.params.messageId,
+  ]);
+  const deleted = rows[0];
+  if (!deleted) throw new ApiError(404, 'Message not found');
+
+  getIo()?.to(`project:${deleted.project_id}`).emit('project:chat:delete', { id: req.params.messageId });
+
+  res.status(204).send();
 });

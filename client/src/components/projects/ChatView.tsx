@@ -1,8 +1,9 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Send } from 'lucide-react';
+import { Send, Trash2 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { getSocket } from '@/lib/socket';
+import { confirmAction } from '@/store/confirm.store';
 import { useAuthStore } from '@/store/auth.store';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -47,11 +48,18 @@ export function ChatView({ projectId }: ChatViewProps) {
         messages: [...(prev?.messages ?? []), message],
       }));
     };
+    const deleteHandler = ({ id }: { id: string }) => {
+      queryClient.setQueryData<{ messages: ChatMessage[] }>(['project-chat', projectId], (prev) => ({
+        messages: (prev?.messages ?? []).filter((m) => m.id !== id),
+      }));
+    };
     socket.on('project:chat:message', handler);
+    socket.on('project:chat:delete', deleteHandler);
 
     return () => {
       socket.emit('project:leave', projectId);
       socket.off('project:chat:message', handler);
+      socket.off('project:chat:delete', deleteHandler);
     };
   }, [projectId, queryClient]);
 
@@ -63,6 +71,23 @@ export function ChatView({ projectId }: ChatViewProps) {
     mutationFn: async () => (await api.post(`/projects/${projectId}/chat`, { body: draft })).data,
     onSuccess: () => setDraft(''),
   });
+
+  const deleteMessage = useMutation({
+    mutationFn: async (messageId: string) => api.delete(`/projects/chat/${messageId}`),
+    // Own removal is applied via the socket broadcast (deleteHandler above),
+    // which the server sends back to every room member including the sender.
+  });
+
+  async function handleDeleteMessage(message: ChatMessage) {
+    if (
+      await confirmAction({
+        title: 'Delete message?',
+        message: 'This message will be permanently deleted for everyone in the chat.',
+      })
+    ) {
+      deleteMessage.mutate(message.id);
+    }
+  }
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -79,7 +104,15 @@ export function ChatView({ projectId }: ChatViewProps) {
         {messages.map((m) => {
           const isMine = m.author_id === currentUser?.id;
           return (
-            <div key={m.id} className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
+            <div key={m.id} className={`group flex items-end gap-1 ${isMine ? 'justify-end' : 'justify-start'}`}>
+              {isMine && (
+                <button
+                  onClick={() => handleDeleteMessage(m)}
+                  className="mb-1 shrink-0 text-slate-600 opacity-0 hover:text-red-400 group-hover:opacity-100"
+                >
+                  <Trash2 size={12} />
+                </button>
+              )}
               <div className={`max-w-[70%] rounded-lg px-3 py-2 ${isMine ? 'bg-accent/15' : 'bg-surface-raised'}`}>
                 {!isMine && <p className="mb-0.5 text-xs font-medium text-accent-hover">{m.author_name || 'Unknown'}</p>}
                 <p className="text-sm text-slate-200">{m.body}</p>

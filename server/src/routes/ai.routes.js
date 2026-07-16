@@ -5,6 +5,7 @@ import {
   chat,
   searchMemory,
   ceoDigest,
+  removeConversation,
 } from '../controllers/ai.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 
@@ -13,6 +14,7 @@ export const aiRouter = Router();
 aiRouter.use(requireAuth);
 aiRouter.get('/conversations', getConversations);
 aiRouter.get('/conversations/:id', getConversationHistory);
+aiRouter.delete('/conversations/:id', removeConversation);
 aiRouter.post('/chat', chat);
 aiRouter.get('/memory/search', searchMemory);
 aiRouter.get('/ceo-digest', ceoDigest);

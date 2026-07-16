@@ -1,7 +1,8 @@
 import { type FormEvent, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { Search, FileText, Receipt } from 'lucide-react';
+import { Search, FileText, Receipt, Trash2 } from 'lucide-react';
 import { api } from '@/lib/api';
+import { confirmAction } from '@/store/confirm.store';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
@@ -24,6 +25,7 @@ const KIND_ICON = {
 
 export function KnowledgePage() {
   const [q, setQ] = useState('');
+  const [deletedIds, setDeletedIds] = useState<Set<string>>(new Set());
 
   const search = useMutation({
     mutationFn: async (query: string) => (await api.get('/knowledge/search', { params: { q: query } })).data as {
@@ -31,9 +33,27 @@ export function KnowledgePage() {
     },
   });
 
+  const deleteDoc = useMutation({
+    mutationFn: async (id: string) => api.delete(`/knowledge/${id}`),
+    onSuccess: (_data, id) => setDeletedIds((prev) => new Set(prev).add(id)),
+  });
+
+  async function handleDeleteDoc(result: KnowledgeResult) {
+    if (
+      await confirmAction({
+        title: 'Remove from knowledge base?',
+        message: `"${result.title}" will no longer be searchable here. Its source ${result.kind === 'proposal' || result.kind === 'invoice' ? result.kind : 'record'} is not affected.`,
+        confirmLabel: 'Remove',
+      })
+    ) {
+      deleteDoc.mutate(result.id);
+    }
+  }
+
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!q.trim()) return;
+    setDeletedIds(new Set());
     search.mutate(q);
   }
 
@@ -66,28 +86,39 @@ export function KnowledgePage() {
           {search.data.results.length === 0 && (
             <Card className="text-sm text-slate-500">No results. Try a different search term.</Card>
           )}
-          {search.data.results.map((r) => {
-            const Icon = KIND_ICON[r.kind];
-            return (
-              <Card key={r.id}>
-                <div className="flex items-start gap-3">
-                  <div className="rounded-lg bg-accent/15 p-2 text-accent-hover">
-                    <Icon size={16} />
-                  </div>
-                  <div className="flex-1">
-                    <div className="flex items-center justify-between">
-                      <p className="text-sm font-medium text-slate-200">{r.title}</p>
-                      <span className="text-xs uppercase text-slate-500">{r.kind}</span>
+          {search.data.results
+            .filter((r) => !deletedIds.has(r.id))
+            .map((r) => {
+              const Icon = KIND_ICON[r.kind];
+              return (
+                <Card key={r.id}>
+                  <div className="flex items-start gap-3">
+                    <div className="rounded-lg bg-accent/15 p-2 text-accent-hover">
+                      <Icon size={16} />
                     </div>
-                    <p className="mt-1 text-xs text-slate-400">{r.content}</p>
-                    <p className="mt-2 text-xs text-slate-600">
-                      {new Date(r.created_at).toLocaleDateString('en-IN')}
-                    </p>
+                    <div className="flex-1">
+                      <div className="flex items-center justify-between">
+                        <p className="text-sm font-medium text-slate-200">{r.title}</p>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs uppercase text-slate-500">{r.kind}</span>
+                          <button
+                            onClick={() => handleDeleteDoc(r)}
+                            disabled={deleteDoc.isPending && deleteDoc.variables === r.id}
+                            className="text-slate-500 hover:text-red-400 disabled:opacity-50"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </div>
+                      <p className="mt-1 text-xs text-slate-400">{r.content}</p>
+                      <p className="mt-2 text-xs text-slate-600">
+                        {new Date(r.created_at).toLocaleDateString('en-IN')}
+                      </p>
+                    </div>
                   </div>
-                </div>
-              </Card>
-            );
-          })}
+                </Card>
+              );
+            })}
         </div>
       )}
 

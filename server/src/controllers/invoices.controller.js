@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { query, withTransaction } from '../config/db.js';
 import { generateInvoiceFiles, computeTotals } from '../services/documents.service.js';
 import { indexDocument } from '../services/knowledge.service.js';
-import { streamObjectToResponse } from '../services/storage.service.js';
+import { streamObjectToResponse, deleteObject } from '../services/storage.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 
@@ -145,4 +145,20 @@ export const downloadInvoice = asyncHandler(async (req, res) => {
     filename: `${invoice.invoice_number}.pdf`,
     contentType: 'application/pdf',
   });
+});
+
+export const deleteInvoice = asyncHandler(async (req, res) => {
+  const { rows } = await query('SELECT * FROM invoices WHERE id = $1', [req.params.id]);
+  const invoice = rows[0];
+  if (!invoice) throw new ApiError(404, 'Invoice not found');
+
+  // documents.invoice_id cascades the knowledge-base entry automatically
+  // (Phase 2); payments.invoice_id and time_entries.invoice_id both
+  // SET NULL rather than cascade, so a deleted invoice's payment history
+  // and billed time entries survive — the time entries become
+  // uninvoiced again and can be billed on a future invoice.
+  await query('DELETE FROM invoices WHERE id = $1', [req.params.id]);
+  await deleteObject(invoice.pdf_path);
+
+  res.status(204).send();
 });

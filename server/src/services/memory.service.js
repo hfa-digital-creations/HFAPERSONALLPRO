@@ -29,6 +29,17 @@ export async function listConversations(userId) {
   return rows;
 }
 
+export async function deleteConversation(userId, conversationId) {
+  // messages.conversation_id cascades (003_ai_memory.sql); ai_memory.
+  // conversation_id SET NULLs rather than cascading, so long-term recall
+  // built from this conversation survives deleting its visible thread.
+  const { rowCount } = await query('DELETE FROM conversations WHERE id = $1 AND user_id = $2', [
+    conversationId,
+    userId,
+  ]);
+  return rowCount > 0;
+}
+
 export async function getRecentMessages(conversationId, limit = 20) {
   const { rows } = await query(
     `SELECT role, content, created_at FROM messages

@@ -1,7 +1,8 @@
 import { type FormEvent, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Sparkles, Copy, Check } from 'lucide-react';
+import { Sparkles, Copy, Check, Trash2 } from 'lucide-react';
 import { api } from '@/lib/api';
+import { confirmAction } from '@/store/confirm.store';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -54,6 +55,22 @@ export function MarketingPage() {
       setTopic('');
     },
   });
+
+  const deleteContent = useMutation({
+    mutationFn: async (id: string) => api.delete(`/marketing/content/${id}`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['marketing-content'] }),
+  });
+
+  async function handleDeleteContent(item: ContentItem) {
+    if (
+      await confirmAction({
+        title: 'Delete content?',
+        message: `"${item.topic}" (${item.platform}) will be permanently deleted, along with its entry in the knowledge base.`,
+      })
+    ) {
+      deleteContent.mutate(item.id);
+    }
+  }
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -112,9 +129,18 @@ export function MarketingPage() {
               <span className="rounded-full bg-accent/15 px-2 py-1 text-xs capitalize text-accent-hover">
                 {item.platform}
               </span>
-              <span className="text-xs text-slate-500">
-                {new Date(item.created_at).toLocaleDateString('en-IN')}
-              </span>
+              <div className="flex items-center gap-3">
+                <span className="text-xs text-slate-500">
+                  {new Date(item.created_at).toLocaleDateString('en-IN')}
+                </span>
+                <button
+                  onClick={() => handleDeleteContent(item)}
+                  disabled={deleteContent.isPending && deleteContent.variables === item.id}
+                  className="text-slate-500 hover:text-red-400 disabled:opacity-50"
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
             </div>
             <p className="text-sm font-semibold text-slate-100">{item.hook}</p>
             <p className="text-sm text-slate-300">{item.caption}</p>

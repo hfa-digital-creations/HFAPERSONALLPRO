@@ -1,8 +1,9 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, type MouseEvent, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { Plus } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 import { api } from '@/lib/api';
+import { confirmAction } from '@/store/confirm.store';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -69,6 +70,23 @@ export function ProjectsPage() {
       (await api.patch(`/projects/${id}`, { status })).data,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
   });
+
+  const deleteProject = useMutation({
+    mutationFn: async (id: string) => api.delete(`/projects/${id}`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
+  });
+
+  async function handleDeleteProject(e: MouseEvent, project: Project) {
+    e.stopPropagation();
+    if (
+      await confirmAction({
+        title: 'Delete project?',
+        message: `"${project.name}" and everything in it — all tasks, docs, sprints, chat history, the whiteboard, and time entries — will be permanently deleted. This cannot be undone.`,
+      })
+    ) {
+      deleteProject.mutate(project.id);
+    }
+  }
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -158,7 +176,12 @@ export function ProjectsPage() {
                     onClick={() => navigate(`/projects/${p.id}`)}
                     className="cursor-pointer"
                   >
-                    <p className="text-sm font-medium text-slate-200">{p.name}</p>
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-sm font-medium text-slate-200">{p.name}</p>
+                      <button onClick={(e) => handleDeleteProject(e, p)} className="shrink-0 text-slate-600 hover:text-red-400">
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
                     <p className="mt-1 text-xs text-slate-500">{p.client_name || 'No client linked'}</p>
                     <div className="mt-2 flex items-center justify-between">
                       <p className="text-xs text-accent-hover">

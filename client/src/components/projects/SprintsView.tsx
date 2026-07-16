@@ -1,8 +1,9 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, type MouseEvent, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Play, CheckCircle2, Trash2, Layers, TrendingDown } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend } from 'recharts';
 import { api } from '@/lib/api';
+import { confirmAction } from '@/store/confirm.store';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -130,6 +131,33 @@ export function SprintsView({ projectId }: SprintsViewProps) {
     },
   });
 
+  const deleteEpic = useMutation({
+    mutationFn: async (id: string) => api.delete(`/projects/epics/${id}`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['epics', projectId] }),
+  });
+
+  const deleteSprint = useMutation({
+    mutationFn: async (id: string) => api.delete(`/projects/sprints/${id}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['sprints', projectId] });
+      if (selectedSprintId) setSelectedSprintId(null);
+    },
+  });
+
+  async function handleDeleteEpic(e: MouseEvent, epic: Epic) {
+    e.stopPropagation();
+    if (await confirmAction({ title: 'Delete epic?', message: `"${epic.title}" will be permanently deleted. Its tasks are not deleted, just unlinked from the epic.` })) {
+      deleteEpic.mutate(epic.id);
+    }
+  }
+
+  async function handleDeleteSprint(e: MouseEvent, sprint: Sprint) {
+    e.stopPropagation();
+    if (await confirmAction({ title: 'Delete sprint?', message: `"${sprint.name}" will be permanently deleted. Its tasks are not deleted, just moved back to the backlog.` })) {
+      deleteSprint.mutate(sprint.id);
+    }
+  }
+
   const assignToSprint = useMutation({
     mutationFn: async (taskId: string) => (await api.patch(`/projects/tasks/${taskId}`, { sprintId: activeSprintId })).data,
     onSuccess: () => {
@@ -174,7 +202,12 @@ export function SprintsView({ projectId }: SprintsViewProps) {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           {epicsData?.epics.map((epic) => (
             <Card key={epic.id}>
-              <p className="text-sm text-slate-200">{epic.title}</p>
+              <div className="flex items-start justify-between gap-2">
+                <p className="text-sm text-slate-200">{epic.title}</p>
+                <button onClick={(e) => handleDeleteEpic(e, epic)} className="shrink-0 text-slate-600 hover:text-red-400">
+                  <Trash2 size={12} />
+                </button>
+              </div>
               <p className="mt-1 text-xs text-slate-500">
                 {epic.done_task_count}/{epic.task_count} tasks done
               </p>
@@ -212,15 +245,19 @@ export function SprintsView({ projectId }: SprintsViewProps) {
 
         <div className="mb-3 flex flex-wrap gap-2">
           {sprintsData?.sprints.map((s) => (
-            <button
+            <div
               key={s.id}
-              onClick={() => setSelectedSprintId(s.id)}
-              className={`rounded-lg border px-3 py-1.5 text-xs ${
+              className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs ${
                 activeSprintId === s.id ? 'border-accent bg-accent/10 text-accent-hover' : 'border-surface-border text-slate-400 hover:border-accent/40'
               }`}
             >
-              {s.name} <span className="text-slate-600">({s.status})</span>
-            </button>
+              <button onClick={() => setSelectedSprintId(s.id)}>
+                {s.name} <span className="text-slate-600">({s.status})</span>
+              </button>
+              <button onClick={(e) => handleDeleteSprint(e, s)} className="text-slate-600 hover:text-red-400">
+                <Trash2 size={11} />
+              </button>
+            </div>
           ))}
           {sprintsData?.sprints.length === 0 && <p className="text-xs text-slate-600">No sprints yet.</p>}
         </div>

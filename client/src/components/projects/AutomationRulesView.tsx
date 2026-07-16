@@ -2,6 +2,7 @@ import { type FormEvent, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2, Zap, History } from 'lucide-react';
 import { api } from '@/lib/api';
+import { confirmAction } from '@/store/confirm.store';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -237,7 +238,14 @@ export function AutomationRulesView({ projectId }: AutomationRulesViewProps) {
                   />
                   Active
                 </label>
-                <button onClick={() => deleteRule.mutate(r.id)} className="text-slate-500 hover:text-red-400">
+                <button
+                  onClick={async () => {
+                    if (await confirmAction({ title: 'Delete automation rule?', message: `"${r.name}" will be permanently deleted.` })) {
+                      deleteRule.mutate(r.id);
+                    }
+                  }}
+                  className="text-slate-500 hover:text-red-400"
+                >
                   <Trash2 size={14} />
                 </button>
               </div>

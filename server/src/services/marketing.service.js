@@ -64,6 +64,7 @@ export async function generateContent({ topic, platform, campaignId, clientId, c
   indexDocument({
     title: `${platform} content: ${topic}`,
     kind: 'other',
+    contentItemId: item.id,
     clientId: clientId || null,
     createdBy,
     content: `${parsed.hook}\n${parsed.caption}\n${parsed.hashtags}`,

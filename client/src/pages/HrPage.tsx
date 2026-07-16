@@ -1,8 +1,9 @@
-import { Fragment, type FormEvent, useState } from 'react';
+import { Fragment, type FormEvent, type MouseEvent, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, FileText, LogIn, LogOut, Users, Calendar, Wallet, Download } from 'lucide-react';
+import { Plus, FileText, LogIn, LogOut, Users, Calendar, Wallet, Download, Trash2 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
+import { confirmAction } from '@/store/confirm.store';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -105,6 +106,23 @@ function EmployeesTab() {
     },
   });
 
+  const deleteEmployee = useMutation({
+    mutationFn: async (id: string) => api.delete(`/hr/employees/${id}`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['employees'] }),
+  });
+
+  async function handleDeleteEmployee(e: MouseEvent, employee: Employee) {
+    e.stopPropagation();
+    if (
+      await confirmAction({
+        title: 'Delete employee?',
+        message: `"${employee.name}" and their attendance, leave, and payslip history will be permanently deleted. This cannot be undone.`,
+      })
+    ) {
+      deleteEmployee.mutate(employee.id);
+    }
+  }
+
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!name.trim()) return;
@@ -148,19 +166,20 @@ function EmployeesTab() {
               <th className="px-4 py-3">Department</th>
               <th className="px-4 py-3">Status</th>
               <th className="px-4 py-3">Offer Letter</th>
+              <th className="px-4 py-3"></th>
             </tr>
           </thead>
           <tbody>
             {isLoading && (
               <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={5}>
+                <td className="px-4 py-4 text-slate-500" colSpan={6}>
                   Loading…
                 </td>
               </tr>
             )}
             {!isLoading && data?.employees.length === 0 && (
               <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={5}>
+                <td className="px-4 py-4 text-slate-500" colSpan={6}>
                   No employees yet.
                 </td>
               </tr>
@@ -181,6 +200,15 @@ function EmployeesTab() {
                     className="flex items-center gap-1 text-xs text-accent-hover hover:underline"
                   >
                     <FileText size={12} /> Generate
+                  </button>
+                </td>
+                <td className="px-4 py-3">
+                  <button
+                    onClick={(e) => handleDeleteEmployee(e, emp)}
+                    disabled={deleteEmployee.isPending && deleteEmployee.variables === emp.id}
+                    className="text-slate-500 hover:text-red-400 disabled:opacity-50"
+                  >
+                    <Trash2 size={14} />
                   </button>
                 </td>
               </tr>
@@ -315,6 +343,22 @@ function LeavesTab() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['leaves'] }),
   });
 
+  const deleteLeave = useMutation({
+    mutationFn: async (id: string) => api.delete(`/hr/leaves/${id}`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['leaves'] }),
+  });
+
+  async function handleDeleteLeave(leave: LeaveRow) {
+    if (
+      await confirmAction({
+        title: 'Delete leave request?',
+        message: `${leave.employee_name}'s leave request will be permanently deleted.`,
+      })
+    ) {
+      deleteLeave.mutate(leave.id);
+    }
+  }
+
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!employeeId || !startDate || !endDate) return;
@@ -355,19 +399,20 @@ function LeavesTab() {
               <th className="px-4 py-3">Dates</th>
               <th className="px-4 py-3">Reason</th>
               <th className="px-4 py-3">Status</th>
+              <th className="px-4 py-3"></th>
             </tr>
           </thead>
           <tbody>
             {isLoading && (
               <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={4}>
+                <td className="px-4 py-4 text-slate-500" colSpan={5}>
                   Loading…
                 </td>
               </tr>
             )}
             {!isLoading && data?.leaves.length === 0 && (
               <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={4}>
+                <td className="px-4 py-4 text-slate-500" colSpan={5}>
                   No leave requests yet.
                 </td>
               </tr>
@@ -392,6 +437,15 @@ function LeavesTab() {
                       </option>
                     ))}
                   </select>
+                </td>
+                <td className="px-4 py-3">
+                  <button
+                    onClick={() => handleDeleteLeave(l)}
+                    disabled={deleteLeave.isPending && deleteLeave.variables === l.id}
+                    className="text-slate-500 hover:text-red-400 disabled:opacity-50"
+                  >
+                    <Trash2 size={14} />
+                  </button>
                 </td>
               </tr>
             ))}
@@ -427,6 +481,26 @@ function PayrollTab() {
       setExpandedRunId(result.run.id);
     },
   });
+
+  const deleteRun = useMutation({
+    mutationFn: async (id: string) => api.delete(`/hr/payroll/runs/${id}`),
+    onSuccess: () => {
+      setExpandedRunId(null);
+      queryClient.invalidateQueries({ queryKey: ['payroll-runs'] });
+    },
+  });
+
+  async function handleDeleteRun(e: MouseEvent, run: PayrollRun) {
+    e.stopPropagation();
+    if (
+      await confirmAction({
+        title: 'Delete payroll run?',
+        message: `${MONTH_NAMES[run.period_month - 1]} ${run.period_year}'s payroll run and its ${run.employee_count} payslip${run.employee_count === 1 ? '' : 's'} will be permanently deleted. The salary expense already logged in Finance is kept, but unlinked from this run. This cannot be undone.`,
+      })
+    ) {
+      deleteRun.mutate(run.id);
+    }
+  }
 
   return (
     <div className="space-y-4">
@@ -501,12 +575,21 @@ function PayrollTab() {
                   <td className="px-4 py-3 text-slate-300">{money(run.total_net_pay)}</td>
                   <td className="px-4 py-3 text-slate-400">{new Date(run.run_date).toLocaleDateString('en-IN')}</td>
                   <td className="px-4 py-3">
-                    <button
-                      onClick={() => setExpandedRunId(expandedRunId === run.id ? null : run.id)}
-                      className="text-xs text-accent-hover hover:underline"
-                    >
-                      {expandedRunId === run.id ? 'Hide payslips' : 'View payslips'}
-                    </button>
+                    <div className="flex items-center gap-3">
+                      <button
+                        onClick={() => setExpandedRunId(expandedRunId === run.id ? null : run.id)}
+                        className="text-xs text-accent-hover hover:underline"
+                      >
+                        {expandedRunId === run.id ? 'Hide payslips' : 'View payslips'}
+                      </button>
+                      <button
+                        onClick={(e) => handleDeleteRun(e, run)}
+                        disabled={deleteRun.isPending && deleteRun.variables === run.id}
+                        className="text-slate-500 hover:text-red-400 disabled:opacity-50"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
                   </td>
                 </tr>
                 {expandedRunId === run.id && (

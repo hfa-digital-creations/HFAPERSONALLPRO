@@ -1,7 +1,8 @@
 import { type FormEvent, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Search, AlertTriangle, ExternalLink } from 'lucide-react';
+import { Search, AlertTriangle, ExternalLink, Trash2 } from 'lucide-react';
 import { api } from '@/lib/api';
+import { confirmAction } from '@/store/confirm.store';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -36,6 +37,22 @@ export function ResearchPage() {
       }
     },
   });
+
+  const deleteReport = useMutation({
+    mutationFn: async (id: string) => api.delete(`/research/${id}`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['research-reports'] }),
+  });
+
+  async function handleDeleteReport(report: ResearchReport) {
+    if (
+      await confirmAction({
+        title: 'Delete research report?',
+        message: `"${report.topic}" will be permanently deleted, along with its entry in the knowledge base.`,
+      })
+    ) {
+      deleteReport.mutate(report.id);
+    }
+  }
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -80,7 +97,16 @@ export function ResearchPage() {
         )}
         {data?.reports.map((r) => (
           <Card key={r.id}>
-            <p className="text-sm font-semibold text-slate-100">{r.topic}</p>
+            <div className="flex items-start justify-between gap-3">
+              <p className="text-sm font-semibold text-slate-100">{r.topic}</p>
+              <button
+                onClick={() => handleDeleteReport(r)}
+                disabled={deleteReport.isPending && deleteReport.variables === r.id}
+                className="shrink-0 text-slate-500 hover:text-red-400 disabled:opacity-50"
+              >
+                <Trash2 size={14} />
+              </button>
+            </div>
             <p className="mt-2 whitespace-pre-line text-sm text-slate-300">{r.summary}</p>
             {r.sources?.length > 0 && (
               <div className="mt-3 space-y-1 border-t border-surface-border pt-2">

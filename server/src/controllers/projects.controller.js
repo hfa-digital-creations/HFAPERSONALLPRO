@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { query } from '../config/db.js';
-import { uploadBuffer, streamObjectToResponse } from '../services/storage.service.js';
+import { uploadBuffer, streamObjectToResponse, deleteObject } from '../services/storage.service.js';
 import {
   runTaskCreatedAutomations,
   runStatusChangedAutomations,
@@ -263,6 +263,26 @@ export const getTaskDetail = asyncHandler(async (req, res) => {
     blockedBy: blockedBy.rows,
     blocking: blocking.rows,
   });
+});
+
+export const deleteTask = asyncHandler(async (req, res) => {
+  const { rows } = await query('SELECT id FROM tasks WHERE id = $1', [req.params.id]);
+  if (!rows[0]) throw new ApiError(404, 'Task not found');
+
+  // Subtasks, checklists/items, comments, attachments rows, dependencies,
+  // status history, and time entries all cascade via FK (016/019/022). Only
+  // the attachment files themselves live outside Postgres (MinIO) and need
+  // explicit cleanup.
+  const { rows: attachments } = await query(
+    `SELECT object_key FROM task_attachments WHERE task_id = $1
+     UNION SELECT object_key FROM task_attachments WHERE task_id IN (SELECT id FROM tasks WHERE parent_task_id = $1)`,
+    [req.params.id]
+  );
+
+  await query('DELETE FROM tasks WHERE id = $1', [req.params.id]);
+  await Promise.all(attachments.map((a) => deleteObject(a.object_key)));
+
+  res.status(204).send();
 });
 
 export const createChecklist = asyncHandler(async (req, res) => {

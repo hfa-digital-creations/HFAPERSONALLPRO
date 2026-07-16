@@ -5,12 +5,35 @@ function toVectorLiteral(embedding) {
   return `[${embedding.join(',')}]`;
 }
 
-export async function indexDocument({ title, kind, proposalId, invoiceId, clientId, filePath, mimeType, createdBy, content }) {
+export async function indexDocument({
+  title,
+  kind,
+  proposalId,
+  invoiceId,
+  contentItemId,
+  researchReportId,
+  clientId,
+  filePath,
+  mimeType,
+  createdBy,
+  content,
+}) {
   const { rows } = await query(
-    `INSERT INTO documents (title, kind, proposal_id, invoice_id, client_id, file_path, mime_type, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    `INSERT INTO documents (title, kind, proposal_id, invoice_id, content_item_id, research_report_id, client_id, file_path, mime_type, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
      RETURNING *`,
-    [title, kind, proposalId || null, invoiceId || null, clientId || null, filePath || null, mimeType || null, createdBy || null]
+    [
+      title,
+      kind,
+      proposalId || null,
+      invoiceId || null,
+      contentItemId || null,
+      researchReportId || null,
+      clientId || null,
+      filePath || null,
+      mimeType || null,
+      createdBy || null,
+    ]
   );
   const document = rows[0];
 

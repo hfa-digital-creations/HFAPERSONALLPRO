@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { query } from '../config/db.js';
 import { generateProposalFiles, computeTotals } from '../services/documents.service.js';
 import { indexDocument } from '../services/knowledge.service.js';
-import { streamObjectToResponse } from '../services/storage.service.js';
+import { streamObjectToResponse, deleteObject } from '../services/storage.service.js';
 import { createInvoiceRecord } from './invoices.controller.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
@@ -159,4 +159,18 @@ export const downloadProposal = asyncHandler(async (req, res) => {
     filename: `${proposal.title}.${format}`,
     contentType: DOWNLOAD_CONTENT_TYPES[format],
   });
+});
+
+export const deleteProposal = asyncHandler(async (req, res) => {
+  const { rows } = await query('SELECT * FROM proposals WHERE id = $1', [req.params.id]);
+  const proposal = rows[0];
+  if (!proposal) throw new ApiError(404, 'Proposal not found');
+
+  // The DB row cascades to its knowledge-base entry automatically
+  // (documents.proposal_id -> ON DELETE CASCADE, Phase 2); the PDF/DOCX
+  // files in MinIO don't, since that's a separate object store.
+  await query('DELETE FROM proposals WHERE id = $1', [req.params.id]);
+  await Promise.all([deleteObject(proposal.pdf_path), deleteObject(proposal.docx_path)]);
+
+  res.status(204).send();
 });

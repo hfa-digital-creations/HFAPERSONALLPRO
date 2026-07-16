@@ -1,8 +1,9 @@
 import { type FormEvent, useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Plus, CalendarClock, Wallet, KanbanSquare, List, Calendar as CalendarIcon, Zap, BookOpen, Clock, Layers, GanttChartSquare, MessageSquare, PenTool } from 'lucide-react';
+import { ArrowLeft, Plus, CalendarClock, Wallet, KanbanSquare, List, Calendar as CalendarIcon, Zap, BookOpen, Clock, Layers, GanttChartSquare, MessageSquare, PenTool, Trash2 } from 'lucide-react';
 import { api } from '@/lib/api';
+import { confirmAction } from '@/store/confirm.store';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -51,6 +52,7 @@ function money(value: string | null) {
 
 export function ProjectDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
@@ -84,6 +86,26 @@ export function ProjectDetailPage() {
       queryClient.invalidateQueries({ queryKey: ['projects'] });
     },
   });
+
+  const deleteProject = useMutation({
+    mutationFn: async () => api.delete(`/projects/${id}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['projects'] });
+      navigate('/projects');
+    },
+  });
+
+  async function handleDeleteProject() {
+    if (!project) return;
+    if (
+      await confirmAction({
+        title: 'Delete project?',
+        message: `"${project.project.name}" and everything in it — all tasks, docs, sprints, chat history, the whiteboard, and time entries — will be permanently deleted. This cannot be undone.`,
+      })
+    ) {
+      deleteProject.mutate();
+    }
+  }
 
   const createTask = useMutation({
     mutationFn: async () => (await api.post(`/projects/${id}/tasks`, { title: newTaskTitle })).data,
@@ -137,17 +159,22 @@ export function ProjectDetailPage() {
             )}
           </div>
         </div>
-        <select
-          value={p.status}
-          onChange={(e) => updateProjectStatus.mutate(e.target.value as Project['status'])}
-          className="rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-sm text-slate-100 capitalize focus:outline-none focus:ring-2 focus:ring-accent"
-        >
-          {STATUS_OPTIONS.map((s) => (
-            <option key={s} value={s}>
-              {s.replace('_', ' ')}
-            </option>
-          ))}
-        </select>
+        <div className="flex items-center gap-2">
+          <select
+            value={p.status}
+            onChange={(e) => updateProjectStatus.mutate(e.target.value as Project['status'])}
+            className="rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-sm text-slate-100 capitalize focus:outline-none focus:ring-2 focus:ring-accent"
+          >
+            {STATUS_OPTIONS.map((s) => (
+              <option key={s} value={s}>
+                {s.replace('_', ' ')}
+              </option>
+            ))}
+          </select>
+          <button onClick={handleDeleteProject} className="rounded-lg border border-surface-border p-2 text-slate-500 hover:border-red-500/40 hover:text-red-400">
+            <Trash2 size={16} />
+          </button>
+        </div>
       </div>
 
       <Card>

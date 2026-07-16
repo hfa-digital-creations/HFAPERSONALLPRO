@@ -20,6 +20,18 @@ export async function uploadBuffer(objectKey, buffer, contentType) {
 }
 
 /**
+ * Best-effort delete — callers treat a missing object as already-deleted
+ * rather than failing the whole request, since the DB row being gone is
+ * what actually matters to the user.
+ */
+export async function deleteObject(objectKey) {
+  if (!objectKey) return;
+  await minioClient.removeObject(env.minio.bucket, objectKey).catch((err) => {
+    console.error(`[storage] failed to delete object "${objectKey}":`, err.message);
+  });
+}
+
+/**
  * Streams an object straight into the Express response — keeps downloads
  * behind our own auth middleware instead of handing out presigned MinIO
  * URLs, and lets us set a friendly Content-Disposition filename.

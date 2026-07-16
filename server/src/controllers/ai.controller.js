@@ -10,6 +10,7 @@ import {
   appendMessage,
   remember,
   recall,
+  deleteConversation,
 } from '../services/memory.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
@@ -30,6 +31,12 @@ export const getConversationHistory = asyncHandler(async (req, res) => {
   if (!conversation) throw new ApiError(404, 'Conversation not found');
   const messages = await getRecentMessages(conversation.id, 100);
   res.json({ conversation, messages });
+});
+
+export const removeConversation = asyncHandler(async (req, res) => {
+  const deleted = await deleteConversation(req.user.id, req.params.id);
+  if (!deleted) throw new ApiError(404, 'Conversation not found');
+  res.status(204).send();
 });
 
 export const chat = asyncHandler(async (req, res, next) => {

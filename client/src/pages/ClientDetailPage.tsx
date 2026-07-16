@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -17,8 +17,10 @@ import {
   CalendarDays,
   Check,
   X,
+  Trash2,
 } from 'lucide-react';
 import { api } from '@/lib/api';
+import { confirmAction } from '@/store/confirm.store';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -76,6 +78,7 @@ function money(value: string | number) {
 
 export function ClientDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<Partial<Client>>({});
@@ -95,6 +98,26 @@ export function ClientDetailPage() {
       setEditing(false);
     },
   });
+
+  const deleteClient = useMutation({
+    mutationFn: async () => api.delete(`/clients/${id}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['clients'] });
+      navigate('/crm');
+    },
+  });
+
+  async function handleDelete() {
+    if (!data) return;
+    if (
+      await confirmAction({
+        title: 'Delete client?',
+        message: `"${data.client.name}" and its activity history will be permanently deleted. Linked projects, deals, proposals, and invoices are not deleted, but will lose their client link.`,
+      })
+    ) {
+      deleteClient.mutate();
+    }
+  }
 
   const addActivity = useMutation({
     mutationFn: async () =>
@@ -164,9 +187,14 @@ export function ClientDetailPage() {
           {client.company && <p className="text-sm text-slate-500">{client.company}</p>}
         </div>
         {!editing && (
-          <Button variant="outline" onClick={startEdit}>
-            <Pencil size={14} /> Edit
-          </Button>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={startEdit}>
+              <Pencil size={14} /> Edit
+            </Button>
+            <Button variant="outline" onClick={handleDelete}>
+              <Trash2 size={14} /> Delete
+            </Button>
+          </div>
         )}
       </div>
 

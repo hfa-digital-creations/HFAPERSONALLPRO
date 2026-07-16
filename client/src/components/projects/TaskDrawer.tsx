@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
+import { confirmAction } from '@/store/confirm.store';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 
@@ -290,6 +291,32 @@ export function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
     onSuccess: invalidateTime,
   });
 
+  const deleteTask = useMutation({
+    mutationFn: async () => api.delete(`/projects/tasks/${taskId}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['project-tasks'] });
+      onClose();
+    },
+  });
+
+  async function handleDeleteTask() {
+    if (!data) return;
+    const parts: string[] = [];
+    if (data.subtasks.length) parts.push(`${data.subtasks.length} subtask${data.subtasks.length === 1 ? '' : 's'}`);
+    if (data.checklists.length) parts.push('its checklists');
+    if (data.comments.length) parts.push(`${data.comments.length} comment${data.comments.length === 1 ? '' : 's'}`);
+    if (data.attachments.length) parts.push(`${data.attachments.length} attachment${data.attachments.length === 1 ? '' : 's'}`);
+    const extra = parts.length ? `, along with ${parts.join(', ')} and any tracked time` : '';
+    if (
+      await confirmAction({
+        title: 'Delete task?',
+        message: `"${data.task.title}" will be permanently deleted${extra}. This cannot be undone.`,
+      })
+    ) {
+      deleteTask.mutate();
+    }
+  }
+
   if (isLoading || !data) {
     return (
       <div className="fixed inset-y-0 right-0 z-50 w-full max-w-lg border-l border-surface-border bg-surface p-6 shadow-2xl">
@@ -310,9 +337,19 @@ export function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
       <div className="fixed inset-y-0 right-0 z-50 flex w-full max-w-lg flex-col border-l border-surface-border bg-surface shadow-2xl">
         <div className="flex items-center justify-between border-b border-surface-border px-5 py-4">
           <p className="text-xs text-slate-500">{t.project_name}</p>
-          <button onClick={onClose} className="text-slate-500 hover:text-slate-200">
-            <X size={18} />
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={handleDeleteTask}
+              disabled={deleteTask.isPending}
+              className="text-slate-500 hover:text-red-400 disabled:opacity-50"
+              title="Delete task"
+            >
+              <Trash2 size={16} />
+            </button>
+            <button onClick={onClose} className="text-slate-500 hover:text-slate-200">
+              <X size={18} />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-6">
@@ -549,7 +586,14 @@ export function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                     {!e.is_billable && <span className="ml-1 text-slate-600">(non-billable)</span>}
                     {e.note && <span className="ml-1 text-slate-600">— {e.note}</span>}
                   </span>
-                  <button onClick={() => deleteTimeEntry.mutate(e.id)} className="text-slate-600 hover:text-red-400">
+                  <button
+                    onClick={async () => {
+                      if (await confirmAction({ title: 'Delete time entry?', message: `${formatEstimate(e.duration_minutes) || '0m'} logged by ${e.user_name || 'Unknown'} will be permanently deleted.` })) {
+                        deleteTimeEntry.mutate(e.id);
+                      }
+                    }}
+                    className="text-slate-600 hover:text-red-400"
+                  >
                     <Trash2 size={11} />
                   </button>
                 </div>
@@ -609,7 +653,14 @@ export function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                 {data.blockedBy.map((d) => (
                   <div key={d.id} className="flex items-center justify-between text-xs text-slate-400">
                     <span>{d.title} ({d.status})</span>
-                    <button onClick={() => removeDependency.mutate(d.id)} className="text-slate-600 hover:text-red-400">
+                    <button
+                      onClick={async () => {
+                        if (await confirmAction({ title: 'Remove dependency?', message: `This task will no longer be blocked by "${d.title}".`, confirmLabel: 'Remove', danger: false })) {
+                          removeDependency.mutate(d.id);
+                        }
+                      }}
+                      className="text-slate-600 hover:text-red-400"
+                    >
                       <Trash2 size={12} />
                     </button>
                   </div>

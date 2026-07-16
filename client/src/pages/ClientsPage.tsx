@@ -1,8 +1,9 @@
-import { type FormEvent, useMemo, useState } from 'react';
+import { type FormEvent, type MouseEvent, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { Plus, List, KanbanSquare, Search, CalendarClock } from 'lucide-react';
+import { Plus, List, KanbanSquare, Search, CalendarClock, Trash2 } from 'lucide-react';
 import { api } from '@/lib/api';
+import { confirmAction } from '@/store/confirm.store';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -60,6 +61,23 @@ export function ClientsPage() {
       (await api.patch(`/clients/${id}`, { status })).data,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['clients'] }),
   });
+
+  const deleteClient = useMutation({
+    mutationFn: async (id: string) => api.delete(`/clients/${id}`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['clients'] }),
+  });
+
+  async function handleDeleteClient(e: MouseEvent, client: Client) {
+    e.stopPropagation();
+    if (
+      await confirmAction({
+        title: 'Delete client?',
+        message: `"${client.name}" and its activity history will be permanently deleted. Linked projects, deals, proposals, and invoices are not deleted, but will lose their client link.`,
+      })
+    ) {
+      deleteClient.mutate(client.id);
+    }
+  }
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -164,19 +182,20 @@ export function ClientsPage() {
                 <th className="px-4 py-3">Email</th>
                 <th className="px-4 py-3">Follow-up</th>
                 <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3"></th>
               </tr>
             </thead>
             <tbody>
               {isLoading && (
                 <tr>
-                  <td className="px-4 py-4 text-slate-500" colSpan={5}>
+                  <td className="px-4 py-4 text-slate-500" colSpan={6}>
                     Loading…
                   </td>
                 </tr>
               )}
               {!isLoading && filtered.length === 0 && (
                 <tr>
-                  <td className="px-4 py-4 text-slate-500" colSpan={5}>
+                  <td className="px-4 py-4 text-slate-500" colSpan={6}>
                     No clients match. {data?.clients.length === 0 && 'Add your first one above.'}
                   </td>
                 </tr>
@@ -206,6 +225,11 @@ export function ClientsPage() {
                   </td>
                   <td className="px-4 py-3">
                     <span className={`rounded-full px-2 py-1 text-xs ${STATUS_STYLES[c.status]}`}>{c.status}</span>
+                  </td>
+                  <td className="px-4 py-3">
+                    <button onClick={(e) => handleDeleteClient(e, c)} className="text-slate-500 hover:text-red-400">
+                      <Trash2 size={14} />
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -237,7 +261,12 @@ export function ClientsPage() {
                       onClick={() => navigate(`/crm/${c.id}`)}
                       className="cursor-pointer"
                     >
-                      <p className="text-sm font-medium text-slate-200">{c.name}</p>
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-sm font-medium text-slate-200">{c.name}</p>
+                        <button onClick={(e) => handleDeleteClient(e, c)} className="shrink-0 text-slate-600 hover:text-red-400">
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
                       <p className="mt-1 text-xs text-slate-500">{c.company || 'No company'}</p>
                       {c.next_follow_up_date && (
                         <p

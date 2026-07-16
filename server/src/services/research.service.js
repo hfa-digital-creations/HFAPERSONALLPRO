@@ -57,6 +57,7 @@ export async function researchTopic(topic, userId) {
   indexDocument({
     title: `Research: ${topic}`,
     kind: 'other',
+    researchReportId: report.id,
     createdBy: userId,
     content: summary,
   }).catch((err) => console.error('[knowledge] failed to index research report:', err.message));

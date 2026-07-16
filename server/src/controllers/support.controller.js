@@ -85,6 +85,12 @@ export const updateTicket = asyncHandler(async (req, res) => {
   res.json({ ticket: rows[0] });
 });
 
+export const deleteTicket = asyncHandler(async (req, res) => {
+  const { rowCount } = await query('DELETE FROM support_tickets WHERE id = $1', [req.params.id]);
+  if (!rowCount) throw new ApiError(404, 'Ticket not found');
+  res.status(204).send();
+});
+
 export const addComment = asyncHandler(async (req, res) => {
   const { body } = z.object({ body: z.string().min(1) }).parse(req.body);
 
