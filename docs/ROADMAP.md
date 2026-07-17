@@ -44,7 +44,8 @@ unmaintainable monolith.
 | **Phase 36** | Enterprise HRMS, part 2: leave management overhaul (leave types, computed balances, holiday calendar, leave calendar view) | ✅ Built |
 | **Phase 37** | Enterprise HRMS, part 3: attendance & shift management (shift assignment, geolocation capture, correction requests, attendance reports) | ✅ Built |
 | **Phase 38** | Enterprise HRMS, part 4: payroll & salary structure (configurable components, itemized payslips, reimbursements, bank transfer export) | ✅ Built |
-| **Phase 39** | Enterprise HRMS, part 5: recruitment & onboarding (job openings, candidate pipeline, resume storage, interviews/feedback, offer letters, employee conversion + onboarding checklist) | ✅ Built (this commit) |
+| **Phase 39** | Enterprise HRMS, part 5: recruitment & onboarding (job openings, candidate pipeline, resume storage, interviews/feedback, offer letters, employee conversion + onboarding checklist) | ✅ Built |
+| **Phase 40** | Enterprise HRMS, part 6: performance management (goals, self/manager/peer reviews, ratings, promotion/increment/PIP recommendations) | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -1579,6 +1580,47 @@ mistake in a future letter body can't crash the request again.
 - **Not built in this phase**: performance reviews, asset management,
   HR help desk, and the analytics dashboard remain Phase 40-43 per the
   roadmap.
+
+## What "Phase 40 built" means concretely
+
+- **Goals as flat trackable objectives, not a literal OKR tree.** New
+  `employee_goals` (title/description/target date/status/progress
+  percent) — a full Objective→Key-Result hierarchy is a separate
+  modeling exercise this slice doesn't need to justify. New
+  `performance.controller.js` (third controller file sharing the one
+  `hrRouter`, following the pattern Phase 39's `recruitment.controller.js`
+  established).
+- **"360-degree feedback" delivered honestly**: `performance_reviews.
+  review_type` is `self`/`manager`/`peer`, and multiple reviews can exist
+  for the same `review_period` from different reviewers — verified live
+  by creating a self review and a manager review for the same "Q3 2026"
+  period and confirming both coexist and are independently queryable.
+  This is what 360 feedback actually means at the scale this app serves,
+  without inventing a peer-assignment/anonymity system on top.
+- **Promotion/increment/PIP recommendations and a training
+  recommendation** are fields on the review (`recommendation` enum,
+  `training_recommendation` free text) rather than separate workflow
+  tables — a PIP or training recommendation is a note attached to a
+  review, not a system with its own lifecycle. The LMS itself stays out
+  of scope, named in this arc's roadmap from the very first phase.
+  Review status (`draft` → `submitted` → `finalized`) verified live by
+  finalizing a review and confirming the status change persisted.
+- **AI tool registry gained `get_employee_performance_summary`** — the
+  latest *finalized* review's rating/recommendation plus an open-goal
+  count, reusing `findEmployeeByName`. Verified live through `POST
+  /ai/chat`: after finalizing a 5/5 "increment" manager review with one
+  open goal, the tool correctly reported exactly that, matching the
+  underlying data (an earlier attempt with vaguer phrasing didn't
+  trigger the tool at all — consistent, already-documented qwen3
+  tool-selection variance from earlier phases, not a code issue; a
+  clearer phrasing round-tripped correctly).
+- **Client**: `EmployeeProfileDrawer.tsx` gained a 6th tab, Performance
+  — a goal list with inline add/progress-slider/status-select, and a
+  review list with a create-review form. Verified live in the browser:
+  added a goal, dragged its progress slider to 60%, submitted a review,
+  and confirmed both persisted and rendered correctly.
+- **Not built in this phase**: asset management, HR help desk, and the
+  analytics dashboard remain Phase 41-43 per the roadmap.
 
 ## Explicitly not built yet
 

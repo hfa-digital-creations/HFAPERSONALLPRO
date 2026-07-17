@@ -276,4 +276,42 @@ export const hrTools = [
       return { content: `Candidate pipeline:\n${lines.join('\n')}`, meta: { kind: 'pipeline_summary', stages: rows } };
     },
   },
+  {
+    name: 'get_employee_performance_summary',
+    module: 'hr',
+    description: "Report an employee's latest finalized performance review (rating, recommendation) and how many open goals they have.",
+    destructive: false,
+    parameters: {
+      type: 'object',
+      properties: { name: { type: 'string', description: 'Employee name or partial name' } },
+      required: ['name'],
+    },
+    handler: async (args) => {
+      const employee = await findEmployeeByName(args.name);
+      if (!employee) return { content: `I couldn't find an employee matching "${args.name}".` };
+
+      const { rows: reviewRows } = await query(
+        `SELECT review_period, review_type, rating, recommendation FROM performance_reviews
+         WHERE employee_id = $1 AND status = 'finalized'
+         ORDER BY created_at DESC LIMIT 1`,
+        [employee.id]
+      );
+      const { rows: goalRows } = await query(
+        `SELECT COUNT(*)::int AS open_count FROM employee_goals
+         WHERE employee_id = $1 AND status IN ('not_started', 'in_progress', 'at_risk')`,
+        [employee.id]
+      );
+
+      const latest = reviewRows[0];
+      const reviewLine = latest
+        ? `Latest finalized review (${latest.review_period}, ${latest.review_type}): ${latest.rating || 'unrated'}/5, recommendation: ${latest.recommendation}.`
+        : 'No finalized performance review on record.';
+      const goalLine = `${goalRows[0].open_count} open goal(s).`;
+
+      return {
+        content: `${employee.name} — ${reviewLine} ${goalLine}`,
+        meta: { kind: 'performance_summary', employeeId: employee.id, latestReview: latest || null, openGoals: goalRows[0].open_count },
+      };
+    },
+  },
 ];

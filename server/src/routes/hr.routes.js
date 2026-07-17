@@ -74,6 +74,15 @@ import {
   listOnboardingTasks,
   toggleOnboardingTask,
 } from '../controllers/recruitment.controller.js';
+import {
+  listEmployeeGoals,
+  createGoal,
+  updateGoal,
+  deleteGoal,
+  listPerformanceReviews,
+  createReview,
+  updateReviewStatus,
+} from '../controllers/performance.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
@@ -166,3 +175,12 @@ hrRouter.get('/interviews/:id/feedback', listInterviewFeedback);
 
 hrRouter.get('/employees/:id/onboarding-tasks', listOnboardingTasks);
 hrRouter.patch('/onboarding-tasks/:taskId', toggleOnboardingTask);
+
+hrRouter.get('/employees/:id/goals', listEmployeeGoals);
+hrRouter.post('/employees/:id/goals', createGoal);
+hrRouter.patch('/goals/:goalId', updateGoal);
+hrRouter.delete('/goals/:goalId', deleteGoal);
+
+hrRouter.get('/employees/:id/reviews', listPerformanceReviews);
+hrRouter.post('/employees/:id/reviews', createReview);
+hrRouter.patch('/reviews/:reviewId/status', updateReviewStatus);

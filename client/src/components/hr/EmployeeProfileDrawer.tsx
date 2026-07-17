@@ -1,6 +1,6 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { X, User, Briefcase, Landmark, Phone, History, Paperclip, Trash2 } from 'lucide-react';
+import { X, User, Briefcase, Landmark, Phone, History, Paperclip, Trash2, Target } from 'lucide-react';
 import { api } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { confirmAction } from '@/store/confirm.store';
@@ -77,13 +77,34 @@ interface OnboardingTask {
   is_done: boolean;
 }
 
+interface Goal {
+  id: string;
+  title: string;
+  target_date: string | null;
+  status: 'not_started' | 'in_progress' | 'completed' | 'at_risk';
+  progress_percent: number;
+}
+
+interface PerformanceReview {
+  id: string;
+  review_period: string;
+  review_type: 'self' | 'manager' | 'peer';
+  reviewer_name: string | null;
+  rating: number | null;
+  recommendation: 'none' | 'increment' | 'promotion' | 'pip';
+  status: 'draft' | 'submitted' | 'finalized';
+}
+
 const STATUS_OPTIONS = ['active', 'probation', 'notice_period', 'on_leave', 'offboarded', 'terminated', 'retired'];
+const GOAL_STATUSES = ['not_started', 'in_progress', 'completed', 'at_risk'] as const;
+const REVIEW_RECOMMENDATIONS = ['none', 'increment', 'promotion', 'pip'] as const;
 
 const TABS = [
   { key: 'overview' as const, label: 'Overview', icon: User },
   { key: 'employment' as const, label: 'Employment', icon: Briefcase },
   { key: 'bank' as const, label: 'Bank & Documents', icon: Landmark },
   { key: 'emergency' as const, label: 'Emergency Contact', icon: Phone },
+  { key: 'performance' as const, label: 'Performance', icon: Target },
   { key: 'timeline' as const, label: 'Timeline', icon: History },
 ];
 
@@ -236,6 +257,82 @@ export function EmployeeProfileDrawer({ employeeId, onClose }: { employeeId: str
       api.patch(`/hr/onboarding-tasks/${taskId}`, { isDone }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['hr-employee-onboarding-tasks', employeeId] }),
   });
+
+  const { data: goalsData } = useQuery<{ goals: Goal[] }>({
+    queryKey: ['hr-employee-goals', employeeId],
+    queryFn: async () => (await api.get(`/hr/employees/${employeeId}/goals`)).data,
+    enabled: tab === 'performance',
+  });
+  const [goalTitle, setGoalTitle] = useState('');
+  const [goalTargetDate, setGoalTargetDate] = useState('');
+
+  const createGoal = useMutation({
+    mutationFn: async () =>
+      api.post(`/hr/employees/${employeeId}/goals`, { title: goalTitle, targetDate: goalTargetDate || undefined }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['hr-employee-goals', employeeId] });
+      setGoalTitle('');
+      setGoalTargetDate('');
+    },
+  });
+
+  const updateGoal = useMutation({
+    mutationFn: async ({ goalId, patch }: { goalId: string; patch: Partial<{ status: Goal['status']; progressPercent: number }> }) =>
+      api.patch(`/hr/goals/${goalId}`, patch),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['hr-employee-goals', employeeId] }),
+  });
+
+  const deleteGoal = useMutation({
+    mutationFn: async (goalId: string) => api.delete(`/hr/goals/${goalId}`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['hr-employee-goals', employeeId] }),
+  });
+
+  const { data: reviewsData } = useQuery<{ reviews: PerformanceReview[] }>({
+    queryKey: ['hr-employee-reviews', employeeId],
+    queryFn: async () => (await api.get(`/hr/employees/${employeeId}/reviews`)).data,
+    enabled: tab === 'performance',
+  });
+  const [reviewPeriod, setReviewPeriod] = useState('');
+  const [reviewType, setReviewType] = useState<PerformanceReview['review_type']>('manager');
+  const [reviewerName, setReviewerName] = useState('');
+  const [reviewRating, setReviewRating] = useState('5');
+  const [reviewRecommendation, setReviewRecommendation] = useState<PerformanceReview['recommendation']>('none');
+
+  const createReview = useMutation({
+    mutationFn: async () =>
+      api.post(`/hr/employees/${employeeId}/reviews`, {
+        reviewPeriod,
+        reviewType,
+        reviewerName: reviewerName || undefined,
+        rating: Number(reviewRating),
+        recommendation: reviewRecommendation,
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['hr-employee-reviews', employeeId] });
+      setReviewPeriod('');
+      setReviewerName('');
+      setReviewRating('5');
+      setReviewRecommendation('none');
+    },
+  });
+
+  const updateReviewStatus = useMutation({
+    mutationFn: async ({ reviewId, status }: { reviewId: string; status: PerformanceReview['status'] }) =>
+      api.patch(`/hr/reviews/${reviewId}/status`, { status }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['hr-employee-reviews', employeeId] }),
+  });
+
+  function handleCreateGoal(e: FormEvent) {
+    e.preventDefault();
+    if (!goalTitle.trim()) return;
+    createGoal.mutate();
+  }
+
+  function handleCreateReview(e: FormEvent) {
+    e.preventDefault();
+    if (!reviewPeriod.trim()) return;
+    createReview.mutate();
+  }
 
   function addSalaryRow() {
     setSalaryRows((rows) => [...rows, { salaryComponentId: '', amount: '' }]);
@@ -624,6 +721,124 @@ export function EmployeeProfileDrawer({ employeeId, onClose }: { employeeId: str
                     {update.isPending ? 'Saving…' : 'Save'}
                   </Button>
                 </form>
+              )}
+
+              {tab === 'performance' && (
+                <div className="space-y-5">
+                  <div>
+                    <p className="mb-1 text-xs uppercase text-slate-500">Goals</p>
+                    <form onSubmit={handleCreateGoal} className="mb-2 flex gap-2">
+                      <Input placeholder="New goal" value={goalTitle} onChange={(e) => setGoalTitle(e.target.value)} className="flex-1" />
+                      <input
+                        type="date"
+                        value={goalTargetDate}
+                        onChange={(e) => setGoalTargetDate(e.target.value)}
+                        className="rounded-lg border border-surface-border bg-surface-raised px-2 py-2 text-xs text-slate-100"
+                      />
+                      <Button type="submit" disabled={createGoal.isPending}>
+                        Add
+                      </Button>
+                    </form>
+                    <div className="space-y-2">
+                      {goalsData?.goals.length === 0 && <p className="text-xs text-slate-500">No goals yet.</p>}
+                      {goalsData?.goals.map((g) => (
+                        <div key={g.id} className="rounded-lg border border-surface-border p-2">
+                          <div className="mb-1 flex items-center justify-between">
+                            <span className="text-sm text-slate-200">{g.title}</span>
+                            <button onClick={() => deleteGoal.mutate(g.id)} className="text-slate-500 hover:text-red-400">
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <select
+                              value={g.status}
+                              onChange={(e) => updateGoal.mutate({ goalId: g.id, patch: { status: e.target.value as Goal['status'] } })}
+                              className="rounded-full border-0 bg-surface-border px-2 py-1 text-xs text-slate-200"
+                            >
+                              {GOAL_STATUSES.map((s) => (
+                                <option key={s} value={s}>
+                                  {s.replace('_', ' ')}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              value={g.progress_percent}
+                              onChange={(e) => updateGoal.mutate({ goalId: g.id, patch: { progressPercent: Number(e.target.value) } })}
+                              className="flex-1"
+                            />
+                            <span className="w-10 text-right text-xs text-slate-400">{g.progress_percent}%</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <p className="mb-1 text-xs uppercase text-slate-500">Performance Reviews</p>
+                    <form onSubmit={handleCreateReview} className="mb-2 grid grid-cols-2 gap-2">
+                      <Input placeholder="Period (e.g. Q1 2026)" value={reviewPeriod} onChange={(e) => setReviewPeriod(e.target.value)} />
+                      <select
+                        value={reviewType}
+                        onChange={(e) => setReviewType(e.target.value as PerformanceReview['review_type'])}
+                        className="rounded-lg border border-surface-border bg-surface-raised px-2 py-2 text-xs text-slate-100"
+                      >
+                        <option value="self">Self</option>
+                        <option value="manager">Manager</option>
+                        <option value="peer">Peer</option>
+                      </select>
+                      <Input placeholder="Reviewer name" value={reviewerName} onChange={(e) => setReviewerName(e.target.value)} />
+                      <select
+                        value={reviewRating}
+                        onChange={(e) => setReviewRating(e.target.value)}
+                        className="rounded-lg border border-surface-border bg-surface-raised px-2 py-2 text-xs text-slate-100"
+                      >
+                        {[5, 4, 3, 2, 1].map((r) => (
+                          <option key={r} value={r}>
+                            {r} / 5
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={reviewRecommendation}
+                        onChange={(e) => setReviewRecommendation(e.target.value as PerformanceReview['recommendation'])}
+                        className="rounded-lg border border-surface-border bg-surface-raised px-2 py-2 text-xs text-slate-100"
+                      >
+                        {REVIEW_RECOMMENDATIONS.map((r) => (
+                          <option key={r} value={r}>
+                            {r.replace('_', ' ')}
+                          </option>
+                        ))}
+                      </select>
+                      <Button type="submit" disabled={createReview.isPending}>
+                        Submit Review
+                      </Button>
+                    </form>
+                    <div className="space-y-2">
+                      {reviewsData?.reviews.length === 0 && <p className="text-xs text-slate-500">No reviews yet.</p>}
+                      {reviewsData?.reviews.map((r) => (
+                        <div key={r.id} className="flex items-center justify-between rounded-lg border border-surface-border p-2 text-xs">
+                          <span className="text-slate-300">
+                            {r.review_period} — {r.review_type}{r.reviewer_name ? ` (${r.reviewer_name})` : ''}: {r.rating ?? '—'}/5, {r.recommendation}
+                          </span>
+                          <select
+                            value={r.status}
+                            onChange={(e) => updateReviewStatus.mutate({ reviewId: r.id, status: e.target.value as PerformanceReview['status'] })}
+                            className="rounded-full border-0 bg-surface-border px-2 py-1 text-slate-200"
+                          >
+                            {(['draft', 'submitted', 'finalized'] as const).map((s) => (
+                              <option key={s} value={s}>
+                                {s}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
               )}
 
               {tab === 'timeline' && (
