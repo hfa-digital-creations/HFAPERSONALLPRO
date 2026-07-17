@@ -83,6 +83,14 @@ import {
   createReview,
   updateReviewStatus,
 } from '../controllers/performance.controller.js';
+import {
+  listAssets,
+  createAsset,
+  assignAsset,
+  returnAsset,
+  listEmployeeAssets,
+  listAssetHistory,
+} from '../controllers/asset.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
@@ -184,3 +192,10 @@ hrRouter.delete('/goals/:goalId', deleteGoal);
 hrRouter.get('/employees/:id/reviews', listPerformanceReviews);
 hrRouter.post('/employees/:id/reviews', createReview);
 hrRouter.patch('/reviews/:reviewId/status', updateReviewStatus);
+
+hrRouter.get('/assets', listAssets);
+hrRouter.post('/assets', createAsset);
+hrRouter.post('/assets/:id/assign', assignAsset);
+hrRouter.get('/assets/:id/history', listAssetHistory);
+hrRouter.patch('/asset-allocations/:allocationId/return', returnAsset);
+hrRouter.get('/employees/:id/assets', listEmployeeAssets);

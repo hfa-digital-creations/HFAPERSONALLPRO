@@ -77,6 +77,13 @@ interface OnboardingTask {
   is_done: boolean;
 }
 
+interface AssignedAsset {
+  id: string;
+  asset_tag: string;
+  category: string;
+  name: string;
+}
+
 interface Goal {
   id: string;
   title: string;
@@ -249,6 +256,12 @@ export function EmployeeProfileDrawer({ employeeId, onClose }: { employeeId: str
   const { data: onboardingData } = useQuery<{ tasks: OnboardingTask[] }>({
     queryKey: ['hr-employee-onboarding-tasks', employeeId],
     queryFn: async () => (await api.get(`/hr/employees/${employeeId}/onboarding-tasks`)).data,
+    enabled: tab === 'employment',
+  });
+
+  const { data: assignedAssetsData } = useQuery<{ assets: AssignedAsset[] }>({
+    queryKey: ['hr-employee-assets', employeeId],
+    queryFn: async () => (await api.get(`/hr/employees/${employeeId}/assets`)).data,
     enabled: tab === 'employment',
   });
 
@@ -618,6 +631,22 @@ export function EmployeeProfileDrawer({ employeeId, onClose }: { employeeId: str
                           />
                           <span className={t.is_done ? 'text-slate-500 line-through' : ''}>{t.task}</span>
                         </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {assignedAssetsData && assignedAssetsData.assets.length > 0 && (
+                  <div>
+                    <p className="mb-1 text-xs uppercase text-slate-500">Assigned Assets</p>
+                    <div className="space-y-1 rounded-lg border border-surface-border p-2">
+                      {assignedAssetsData.assets.map((a) => (
+                        <div key={a.id} className="flex items-center justify-between text-xs">
+                          <span className="text-slate-300">{a.name}</span>
+                          <span className="text-slate-500">
+                            {a.asset_tag} — {a.category.replace('_', ' ')}
+                          </span>
+                        </div>
                       ))}
                     </div>
                   </div>

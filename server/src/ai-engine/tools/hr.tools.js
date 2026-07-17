@@ -314,4 +314,31 @@ export const hrTools = [
       };
     },
   },
+  {
+    name: 'get_employee_assets',
+    module: 'hr',
+    description: "List the company assets (laptop, ID card, etc.) currently assigned to an employee.",
+    destructive: false,
+    parameters: {
+      type: 'object',
+      properties: { name: { type: 'string', description: 'Employee name or partial name' } },
+      required: ['name'],
+    },
+    handler: async (args) => {
+      const employee = await findEmployeeByName(args.name);
+      if (!employee) return { content: `I couldn't find an employee matching "${args.name}".` };
+
+      const { rows } = await query(
+        `SELECT a.asset_tag, a.category, a.name
+         FROM asset_allocations alloc
+         JOIN company_assets a ON a.id = alloc.asset_id
+         WHERE alloc.employee_id = $1 AND alloc.returned_date IS NULL
+         ORDER BY alloc.assigned_date DESC`,
+        [employee.id]
+      );
+      if (rows.length === 0) return { content: `${employee.name} has no company assets currently assigned.` };
+      const lines = rows.map((r) => `- ${r.asset_tag}: ${r.name} (${r.category})`);
+      return { content: `${employee.name}'s assigned assets:\n${lines.join('\n')}`, meta: { kind: 'employee_assets', employeeId: employee.id, assets: rows } };
+    },
+  },
 ];

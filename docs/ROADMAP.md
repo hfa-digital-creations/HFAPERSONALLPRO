@@ -45,7 +45,8 @@ unmaintainable monolith.
 | **Phase 37** | Enterprise HRMS, part 3: attendance & shift management (shift assignment, geolocation capture, correction requests, attendance reports) | ✅ Built |
 | **Phase 38** | Enterprise HRMS, part 4: payroll & salary structure (configurable components, itemized payslips, reimbursements, bank transfer export) | ✅ Built |
 | **Phase 39** | Enterprise HRMS, part 5: recruitment & onboarding (job openings, candidate pipeline, resume storage, interviews/feedback, offer letters, employee conversion + onboarding checklist) | ✅ Built |
-| **Phase 40** | Enterprise HRMS, part 6: performance management (goals, self/manager/peer reviews, ratings, promotion/increment/PIP recommendations) | ✅ Built (this commit) |
+| **Phase 40** | Enterprise HRMS, part 6: performance management (goals, self/manager/peer reviews, ratings, promotion/increment/PIP recommendations) | ✅ Built |
+| **Phase 41** | Enterprise HRMS, part 7: asset management (inventory, auto-tagging, assignment/return with full history) | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -1621,6 +1622,40 @@ mistake in a future letter body can't crash the request again.
   and confirmed both persisted and rendered correctly.
 - **Not built in this phase**: asset management, HR help desk, and the
   analytics dashboard remain Phase 41-43 per the roadmap.
+
+## What "Phase 41 built" means concretely
+
+- **Inventory + assignment tracking, not asset financial management.**
+  No depreciation schedules, no Finance/purchase-order integration —
+  those are real, separate accounting concerns. New `company_assets` +
+  `asset_allocations` (one allocation row per assignment cycle, not a
+  mutable "current holder" column, so reassignment history survives —
+  same reasoning as `employee_events`/`payslip_items` snapshotting
+  elsewhere in this arc). New `asset.controller.js`, the fourth
+  controller file sharing `hrRouter`.
+- **Auto-generated asset tags** (`LAP-0001`, `DSK-0001`, etc. — category
+  prefix + a shared sequence, mirroring `employee_code`'s pattern from
+  Phase 35) — verified live: creating a laptop produced `LAP-0001`
+  exactly.
+- **A real state machine, not just a status field**: assigning an
+  already-`assigned` asset correctly 409s, and returning an
+  already-returned allocation correctly 409s too — both verified live,
+  not just implemented and assumed correct. Returning an asset accepts
+  an optional condition note and can flag it into `maintenance` instead
+  of `available`, covering the spec's "return checklist" concept
+  honestly (a condition note, not a fabricated inspection workflow).
+- **Client**: new `AssetsTab.tsx` (inventory list, create form,
+  assign/return actions) as an 8th `HrPage` tab, plus a conditionally-
+  rendered **Assigned Assets** block in the profile drawer's Employment
+  tab (same pattern as Onboarding Checklist — only shown when
+  non-empty). Verified live in the browser: created an asset, assigned
+  it, confirmed it appeared in the employee's profile drawer, returned
+  it, confirmed it disappeared from the drawer and became assignable
+  again.
+- **AI tool registry gained `get_employee_assets`** — verified live
+  through `POST /ai/chat`, correctly grounded on the first attempt.
+- **Not built in this phase**: HR help desk and the analytics dashboard
+  remain Phase 42-43 per the roadmap.
 
 ## Explicitly not built yet
 
