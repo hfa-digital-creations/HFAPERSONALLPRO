@@ -31,7 +31,6 @@ interface AiChatState {
   conversationId: string | null;
   conversations: ConversationSummary[];
   sending: boolean;
-  transcribing: boolean;
   loadingHistory: boolean;
   // The in-progress assistant reply, built up token-by-token from
   // `ai:token` socket events while a request is in flight — shown as a
@@ -46,7 +45,6 @@ interface AiChatState {
   setConversationId: (id: string | null) => void;
   setConversations: (conversations: ConversationSummary[]) => void;
   setSending: (sending: boolean) => void;
-  setTranscribing: (transcribing: boolean) => void;
   setLoadingHistory: (loading: boolean) => void;
   appendStreamingDraft: (delta: string) => void;
   clearStreamingDraft: () => void;
@@ -61,7 +59,6 @@ export const useAiChatStore = create<AiChatState>((set) => ({
   conversationId: null,
   conversations: [],
   sending: false,
-  transcribing: false,
   loadingHistory: true,
   streamingDraft: '',
   setMessages: (messages) => set({ messages }),
@@ -69,7 +66,6 @@ export const useAiChatStore = create<AiChatState>((set) => ({
   setConversationId: (conversationId) => set({ conversationId }),
   setConversations: (conversations) => set({ conversations }),
   setSending: (sending) => set({ sending }),
-  setTranscribing: (transcribing) => set({ transcribing }),
   setLoadingHistory: (loadingHistory) => set({ loadingHistory }),
   appendStreamingDraft: (delta) => set((s) => ({ streamingDraft: s.streamingDraft + delta })),
   clearStreamingDraft: () => set({ streamingDraft: '' }),

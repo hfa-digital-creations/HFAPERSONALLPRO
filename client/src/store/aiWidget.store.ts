@@ -14,7 +14,6 @@ interface AiWidgetState {
   mode: AiWidgetMode;
   position: BubblePosition;
   status: AiStatus;
-  speakReplies: boolean;
   thinkingStatus: string | null;
   toggleOpen: () => void;
   open: () => void;
@@ -22,7 +21,6 @@ interface AiWidgetState {
   setMode: (mode: AiWidgetMode) => void;
   setPosition: (position: BubblePosition) => void;
   setStatus: (status: AiStatus) => void;
-  setSpeakReplies: (value: boolean) => void;
   setThinkingStatus: (status: string | null) => void;
 }
 
@@ -38,7 +36,6 @@ export const useAiWidgetStore = create<AiWidgetState>()(
       mode: 'compact',
       position: DEFAULT_POSITION,
       status: 'idle',
-      speakReplies: true,
       thinkingStatus: null,
       toggleOpen: () => set((s) => ({ isOpen: !s.isOpen })),
       open: () => set({ isOpen: true }),
@@ -46,12 +43,11 @@ export const useAiWidgetStore = create<AiWidgetState>()(
       setMode: (mode) => set({ mode }),
       setPosition: (position) => set({ position }),
       setStatus: (status) => set({ status }),
-      setSpeakReplies: (speakReplies) => set({ speakReplies }),
       setThinkingStatus: (thinkingStatus) => set({ thinkingStatus }),
     }),
     {
       name: 'ai-widget-ui',
-      partialize: (s) => ({ mode: s.mode, position: s.position, speakReplies: s.speakReplies }),
+      partialize: (s) => ({ mode: s.mode, position: s.position }),
     }
   )
 );

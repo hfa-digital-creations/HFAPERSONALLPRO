@@ -1,50 +1,17 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react';
-import {
-  Bot,
-  Ear,
-  EarOff,
-  History,
-  Loader2,
-  Maximize2,
-  Mic,
-  Minimize2,
-  PanelRight,
-  Plus,
-  Send,
-  Square,
-  User,
-  Volume2,
-  VolumeX,
-  X,
-} from 'lucide-react';
+import { Bot, History, Loader2, Maximize2, Mic, Minimize2, PanelRight, Plus, Send, Square, User, X } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import { useAiChatStore } from '@/store/aiChat.store';
 import { useAiWidgetStore, type AiWidgetMode } from '@/store/aiWidget.store';
-import type { WakeListenerState } from '@/hooks/useWakeWordListener';
+import type { LiveVoiceStatus } from '@/hooks/useGeminiLiveVoice';
 import { Button } from '@/components/ui/Button';
 import { ToolResultCard } from './ToolResultCard';
-
-interface VoiceStatus {
-  sttAvailable: boolean;
-  ttsAvailable: boolean;
-}
-
-interface WakeListenerView {
-  enabled: boolean;
-  state: WakeListenerState;
-  lastHeard: string;
-  error: string | null;
-  start: () => void;
-  stop: () => void;
-}
 
 interface AiChatPanelProps {
   onSendText: (text: string) => void;
   onMicClick: () => void;
-  isRecording: boolean;
-  wakeListener: WakeListenerView;
-  wakeWord: string;
-  voiceStatus: VoiceStatus | null;
+  liveVoiceStatus: LiveVoiceStatus;
+  liveVoiceError: string | null;
   onLoadConversation: (id: string) => void;
   onStartNewChat: () => void;
   onMinimize: () => void;
@@ -59,10 +26,8 @@ const MODE_OPTIONS: { mode: AiWidgetMode; icon: typeof Minimize2; label: string 
 export function AiChatPanel({
   onSendText,
   onMicClick,
-  isRecording,
-  wakeListener,
-  wakeWord,
-  voiceStatus,
+  liveVoiceStatus,
+  liveVoiceError,
   onLoadConversation,
   onStartNewChat,
   onMinimize,
@@ -75,14 +40,11 @@ export function AiChatPanel({
   const conversations = useAiChatStore((s) => s.conversations);
   const conversationId = useAiChatStore((s) => s.conversationId);
   const sending = useAiChatStore((s) => s.sending);
-  const transcribing = useAiChatStore((s) => s.transcribing);
   const loadingHistory = useAiChatStore((s) => s.loadingHistory);
   const streamingDraft = useAiChatStore((s) => s.streamingDraft);
 
   const mode = useAiWidgetStore((s) => s.mode);
   const setMode = useAiWidgetStore((s) => s.setMode);
-  const speakReplies = useAiWidgetStore((s) => s.speakReplies);
-  const setSpeakReplies = useAiWidgetStore((s) => s.setSpeakReplies);
   const thinkingStatus = useAiWidgetStore((s) => s.thinkingStatus);
 
   useEffect(() => {
@@ -169,41 +131,11 @@ export function AiChatPanel({
           <Plus size={13} />
           New
         </button>
-        {voiceStatus?.ttsAvailable && (
-          <button
-            onClick={() => setSpeakReplies(!speakReplies)}
-            title={speakReplies ? 'Mute spoken replies' : 'Speak replies aloud'}
-            className="flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-surface-border px-2.5 py-1.5 text-xs text-slate-400 hover:bg-surface-raised"
-          >
-            {speakReplies ? <Volume2 size={13} /> : <VolumeX size={13} />}
-          </button>
-        )}
-        {voiceStatus?.sttAvailable && (
-          <button
-            onClick={() => (wakeListener.enabled ? wakeListener.stop() : wakeListener.start())}
-            title={
-              wakeListener.enabled
-                ? `Listening for "${wakeWord}" — click to stop`
-                : `Say "${wakeWord}" to activate hands-free`
-            }
-            className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
-              wakeListener.enabled
-                ? 'border-accent bg-accent/15 text-accent-hover'
-                : 'border-surface-border text-slate-400 hover:bg-surface-raised'
-            }`}
-          >
-            {wakeListener.enabled ? (
-              <Ear size={13} className={wakeListener.state !== 'idle' ? 'animate-pulse' : ''} />
-            ) : (
-              <EarOff size={13} />
-            )}
-          </button>
-        )}
       </div>
 
-      {wakeListener.error && (
+      {liveVoiceError && (
         <div className="mx-3 mt-2 rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-xs text-red-300">
-          {wakeListener.error}
+          {liveVoiceError}
         </div>
       )}
 
@@ -246,7 +178,6 @@ export function AiChatPanel({
             </div>
           </div>
         )}
-        {transcribing && <p className="text-xs text-slate-500">Transcribing…</p>}
         {thinkingStatus && sending && (
           <p className="flex items-center gap-1.5 text-xs text-slate-500">
             <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />
@@ -260,25 +191,22 @@ export function AiChatPanel({
         <button
           type="button"
           onClick={onMicClick}
-          disabled={!voiceStatus?.sttAvailable || transcribing || wakeListener.enabled}
           title={
-            wakeListener.enabled
-              ? 'Push-to-talk is off while wake word listening is on'
-              : voiceStatus?.sttAvailable
-                ? isRecording
-                  ? 'Stop recording'
-                  : 'Speak to the assistant'
-                : 'Voice input not set up'
+            liveVoiceStatus === 'idle'
+              ? 'Start a voice session'
+              : liveVoiceStatus === 'connecting'
+                ? 'Connecting…'
+                : 'Stop voice session'
           }
           className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors ${
-            isRecording
+            liveVoiceStatus !== 'idle'
               ? 'border-red-500 bg-red-500/15 text-red-400'
               : 'border-surface-border text-slate-400 hover:bg-surface-raised'
-          } disabled:opacity-40`}
+          }`}
         >
-          {transcribing ? (
+          {liveVoiceStatus === 'connecting' ? (
             <Loader2 size={16} className="animate-spin" />
-          ) : isRecording ? (
+          ) : liveVoiceStatus !== 'idle' ? (
             <Square size={14} />
           ) : (
             <Mic size={16} />

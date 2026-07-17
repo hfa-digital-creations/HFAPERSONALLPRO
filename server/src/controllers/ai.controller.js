@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { CEO_AGENT_SYSTEM_PROMPT, buildSystemPrompt } from '../ai-engine/index.js';
 import { runOrchestrator, executeConfirmedToolCall } from '../ai-engine/orchestrator.js';
-import { createStreamingSpeaker } from '../ai-engine/streamingSpeaker.js';
 import { generateCeoDigest } from '../services/ceoMode.service.js';
 import { searchKnowledge } from '../services/knowledge.service.js';
 import { getIo } from '../sockets/index.js';
@@ -71,14 +70,19 @@ const contextEntitySchema = z.object({
   label: z.string().optional(),
 });
 
+// emitToken() is the whole remaining reason ai:token exists after Phase 45 —
+// spoken replies now only ever happen through a Gemini Live voice session
+// (server/src/ai-engine/liveVoice.service.js), not bolted onto typed chat.
+// Text streaming stays because it's a cheap, independent typing-indicator
+// UX improvement for the text panel on its own.
+function makeOnToken(io, userId, conversationId) {
+  return (delta) => io?.to(`user:${userId}`).emit('ai:token', { conversationId, delta });
+}
+
 const chatSchema = z.object({
   conversationId: z.string().uuid().optional().nullable(),
   message: z.string().min(1),
   agent: z.string().optional(),
-  // Mirrors the client's speakReplies toggle — the server never spawns a
-  // Piper synthesis nobody will hear. Text streaming (`ai:token`) happens
-  // regardless of this flag; only `ai:audio-chunk` emission depends on it.
-  speak: z.boolean().optional().default(false),
   context: z
     .object({
       route: z.string().optional(),
@@ -122,13 +126,6 @@ export const chat = asyncHandler(async (req, res, next) => {
 
   await appendMessage(conversation.id, 'user', body.message);
 
-  const speaker = createStreamingSpeaker({
-    io: getIo(),
-    userId: req.user.id,
-    conversationId: conversation.id,
-    speak: body.speak,
-  });
-
   let result;
   try {
     const [history, ragContext] = await Promise.all([
@@ -141,9 +138,8 @@ export const chat = asyncHandler(async (req, res, next) => {
       systemPrompt: buildSystemPrompt(body.context) + ragContext,
       history: history.map((m) => ({ role: m.role, content: m.content })),
       io: getIo(),
-      onToken: speaker.onToken,
+      onToken: makeOnToken(getIo(), req.user.id, conversation.id),
     });
-    await speaker.flush();
   } catch (err) {
     return next(new ApiError(502, `AI engine failed: ${err.message}`));
   }
@@ -181,7 +177,6 @@ const confirmSchema = z.object({
   conversationId: z.string().uuid(),
   confirmationId: z.string().uuid(),
   approved: z.boolean(),
-  speak: z.boolean().optional().default(false),
 });
 
 export const confirmToolCall = asyncHandler(async (req, res, next) => {
@@ -204,13 +199,6 @@ export const confirmToolCall = asyncHandler(async (req, res, next) => {
 
   await resolvePendingAction(pending.id, 'approved');
 
-  const speaker = createStreamingSpeaker({
-    io: getIo(),
-    userId: req.user.id,
-    conversationId: pending.conversation_id,
-    speak: body.speak,
-  });
-
   let result;
   try {
     const history = await getRecentMessages(pending.conversation_id, 20);
@@ -220,9 +208,9 @@ export const confirmToolCall = asyncHandler(async (req, res, next) => {
       history: history.map((m) => ({ role: m.role, content: m.content })),
       toolName: pending.tool_name,
       toolArgs: pending.tool_args,
-      onToken: speaker.onToken,
+      toolCallRaw: pending.tool_call_raw,
+      onToken: makeOnToken(getIo(), req.user.id, pending.conversation_id),
     });
-    await speaker.flush();
   } catch (err) {
     return next(new ApiError(502, `AI engine failed: ${err.message}`));
   }

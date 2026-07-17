@@ -48,7 +48,9 @@ unmaintainable monolith.
 | **Phase 40** | Enterprise HRMS, part 6: performance management (goals, self/manager/peer reviews, ratings, promotion/increment/PIP recommendations) | ✅ Built |
 | **Phase 41** | Enterprise HRMS, part 7: asset management (inventory, auto-tagging, assignment/return with full history) | ✅ Built |
 | **Phase 42** | Enterprise HRMS, part 8: HR help desk (extends the existing support_tickets module with HR categories rather than a parallel system) | ✅ Built |
-| **Phase 43** | Enterprise HRMS, part 9 (final): HR dashboard & analytics (KPI cards, department/gender distribution, employee growth, attendance heatmap, honest all-time attrition rate, AI HR Insights) | ✅ Built (this commit) |
+| **Phase 43** | Enterprise HRMS, part 9 (final): HR dashboard & analytics (KPI cards, department/gender distribution, employee growth, attendance heatmap, honest all-time attrition rate, AI HR Insights) | ✅ Built |
+| **Phase 44** | Gemini provider swap: chat, tool-calling, and embeddings move from Ollama to the Gemini API; Ollama removed entirely | ✅ Built |
+| **Phase 45** | Gemini Live realtime voice: whisper.cpp/Piper/wake-word listener replaced by one continuous bidirectional Gemini Live audio session | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -1762,6 +1764,134 @@ mistake in a future letter body can't crash the request again.
   roadmap (35-43)** — every phase from Employee Master through HR
   Dashboard & Analytics has now shipped.
 
+## What "Phase 44 built" means concretely
+
+- **Ollama removed entirely, not just deprioritized** — chat, tool-calling,
+  and embeddings all now run on the Gemini API. `ai-engine/providers/
+  ollama.provider.js` is deleted; `ai-engine/providers/gemini.provider.js`
+  implements the exact same `{name, chat, chatStream, embed}` interface, so
+  `orchestrator.js`, `memory.service.js`, and `knowledge.service.js` didn't
+  need to change shape — only which provider is selected
+  (`AI_ENGINE_PROVIDER` default is now `gemini`; `stub` stays as the
+  zero-config fallback, unchanged).
+- **A real Gemini 3.x requirement caught live, not assumed**: multi-turn
+  tool-calling rejected every second turn with `INVALID_ARGUMENT — Function
+  call is missing a thought_signature` until the model's opaque
+  `thoughtSignature` (attached to the function-call `Part`, not the
+  `FunctionCall` itself) was threaded through the whole round trip —
+  captured off `candidates[0].content.parts` on the way in, carried as a
+  sibling field on the Ollama-shaped `tool_calls` entries orchestrator.js
+  already passes around, and replayed verbatim on the next turn. The
+  destructive-action confirm flow (`executeConfirmedToolCall`) had the same
+  bug from a different angle: it rebuilt a bare synthetic tool_calls entry
+  instead of reusing the model's original one — fixed by persisting and
+  reusing `ai_pending_actions.tool_call_raw` (a column that already existed
+  but was silently going unused).
+- **A real bug found by actually deleting something**: testing the
+  destructive-confirm path against a throwaway task, the first attempt
+  failed with that same thought_signature error — but the task had already
+  been deleted by the time the error surfaced, because `tool.handler()` runs
+  before the follow-up "phrase it naturally" model call. Before this fix, a
+  user could see a hard failure on an action that actually succeeded. Fixed
+  as part of the same thoughtSignature fix; re-verified end to end with a
+  fresh task afterward.
+- **Two SQL/rate-limit issues found running the one-time re-embed
+  script** (`server/src/scripts/reembed.js`, needed because existing
+  `ai_memory`/`knowledge_chunks` rows were embedded by Ollama's
+  `nomic-embed-text` and are numerically incompatible with
+  `gemini-embedding-001`'s vector space even at the same 768 dimensions):
+  the free-tier embed quota is 100 requests/minute, and the first run hit
+  `RESOURCE_EXHAUSTED` 80 rows in — fixed with a fixed inter-request delay
+  plus retry-with-backoff honoring the API's own `retryDelay` hint. Re-run
+  against all 183 real rows (176 `ai_memory` + 7 `knowledge_chunks`) to
+  completion.
+- **A real, live model-availability issue, not a code bug**: the flagship
+  `gemini-3.5-flash` was hitting a sustained `503 UNAVAILABLE — high
+  demand` from Google during this build (confirmed by testing
+  `gemini-embedding-001`, `gemini-3.1-flash-lite`, and `gemini-flash-latest`
+  independently — only the flash-lite model responded). Configured
+  `gemini-3.1-flash-lite` as the working default rather than blocking on an
+  external outage; noted in `.env.example` so switching back to
+  `gemini-3.5-flash` later is a one-line change, not an unexplained mystery.
+- **Verified live**: a non-destructive tool call (`list_overdue_tasks`)
+  end to end; a destructive tool call (`delete_task`) through the full
+  propose → confirm → execute → natural-reply cycle, twice (once catching
+  the bug above, once confirming the fix); embeddings returning real
+  768-length vectors; the re-embed script against all real production rows;
+  typed-chat regression after Phase 45's later changes to the same
+  controller.
+- **Not built in this phase**: the actual realtime voice experience
+  (Gemini Live, as opposed to the regular Gemini API used here for typed
+  chat) is Phase 45.
+
+## What "Phase 45 built" means concretely
+
+- **whisper.cpp, Piper, and the wake-word listener are gone** — replaced by
+  one continuous bidirectional Gemini Live connection per voice session.
+  Deleted: `voice.service.js`, `voice.controller.js`, `voice.routes.js`,
+  `streamingSpeaker.js`, `scripts/setup-voice.sh`, `server/vendor/{whisper,
+  piper}/`, and client-side `useWakeWordListener.ts`, `useVoiceRecorder.ts`,
+  `lib/vad.ts`, `lib/audioQueue.ts` — along with the `ffmpeg-static`
+  dependency and the `WHISPER_*`/`PIPER_*` env vars that only existed to
+  support them.
+- **New realtime audio pipeline, both ends**: server-side,
+  `ai-engine/liveVoice.service.js` opens one `ai.live.connect()` session per
+  browser voice session (the server holds the actual Live API connection,
+  not the browser, since tool handlers need server-side DB/auth access) and
+  bridges it over new `voice:*` Socket.IO events
+  (`server/src/sockets/index.js`) — reusing the existing authenticated
+  socket connection rather than adding a second transport. Client-side, two
+  new plain-Web-Audio-API primitives replace the old MediaRecorder/`<audio>`
+  approach: `lib/pcmCapture.ts` (AudioWorklet-based mic capture, downsampled
+  to 16kHz PCM16) and `lib/pcmPlayer.ts` (gapless 24kHz PCM16 playback via
+  scheduled `AudioBufferSourceNode`s), owned by a new
+  `hooks/useGeminiLiveVoice.ts` that replaces the wake-word listener's role
+  in `AiWidget.tsx`.
+- **The existing tool registry is fully reused, not duplicated** — voice
+  sessions call the same `getAllTools()`/`getToolHandler()` every other AI
+  path uses, filtered to `tool.destructive === false`. Live API function
+  calling is synchronous with no built-in confirm-before-execute step, so
+  destructive tools are deliberately excluded from what a voice session can
+  even see, rather than building an unreliable audio "yes I confirm"
+  detector — a real safety regression that was avoided by design, not
+  discovered by testing. Asked to do something destructive by voice, the
+  session is expected to redirect to the text chat panel, which keeps the
+  full existing confirm-dialog flow untouched.
+- **Passive "Hi Dude" wake-word listening is retired, not replaced** —
+  named explicitly, not silently dropped. A Gemini Live connection is
+  metered per minute and capped at 15 minutes; leaving one open 24/7 to
+  listen for a wake phrase is both expensive and a poor fit for that cap.
+  Voice sessions are press-to-talk (click the mic) with a ~30s
+  no-activity auto-end instead. The `wake_word` user field/Settings control
+  is removed from the UI; the DB column itself is left alone rather than
+  migrated away.
+- **Verified live with real audio, not just wired up and assumed**: drove
+  Chromium via Playwright with `--use-fake-device-for-media-stream` /
+  `--use-file-for-fake-audio-capture`, feeding a real synthesized-speech WAV
+  (Windows SAPI TTS, since Piper is gone) as the microphone input — no
+  mocked transport, no stubbed responses. First pass surfaced a real
+  methodology artifact worth recording: Chromium loops the fake-audio file
+  continuously, and a short clip with no trailing silence made Gemini's own
+  VAD repeatedly perceive "new speech" before the model's reply finished,
+  discarding it every cycle — fixed by padding the test WAV with 8s of
+  trailing silence, not by changing any application code. With that fixed,
+  confirmed end to end: the browser's DOM directly (not just a screenshot)
+  showed `inputTranscription` turns tagged and rendered as user messages
+  and `outputTranscription` turns as assistant messages; server logs showed
+  real tool calls (`list_overdue_tasks`, then `list_pending_invoices` on a
+  second turn) grounded in real data (the reply correctly referenced the
+  account's actual 5 pending invoices); barge-in (`voice:interrupted` →
+  immediate playback stop) exercised naturally by the looping audio
+  artifact before it was fixed; a full multi-turn conversation held
+  correctly within one continuous session; typed chat confirmed unaffected
+  by the same regression pass.
+- **Not built in this phase**: persisting voice-session transcripts into
+  the `conversations`/`messages` tables the way typed chat does — Gemini
+  Live sessions don't round-trip through `ai.controller.js`, so transcripts
+  are relayed to the client for live display during the session only.
+  Reloading conversation history afterward won't show a voice-only
+  exchange. A real, named gap for a future phase, not a silent one.
+
 ## Explicitly not built yet
 
 Payroll (12), Support Tickets (13), and the entire Work OS module
@@ -1784,23 +1914,16 @@ on what's already built:**
   proven pattern — extending it further to Support, Marketing,
   Automation, Documents, and Analytics is repetitive work on the
   existing shape, not a new design.
-- **Local voice-stack upgrade** (the "voice stack second" track explicitly
-  deferred at the start of the Phase 27–32 arc): swapping the continuous-
-  whisper-substring wake word for a real always-on detector (e.g.
-  openWakeWord's ONNX models via `onnxruntime-node`, no Python sidecar
-  needed), streaming STT, and multilingual Whisper/Piper models (Phase 32
-  confirmed only the English-only Whisper model is vendored, and Piper is
-  a single English voice). Real, scoped work — not attempted opportunistically
-  mid-phase because it means downloading large model files and can't be
-  verified without live audio in this environment.
-- **A stronger/multilingual chat model**: Phase 32 confirmed by direct
-  testing that the installed `qwen3:latest` (8.2B, Q4_K_M) cannot read
-  native Tamil/Hindi Unicode script, though it handles Spanish and
-  romanized Tanglish correctly. The system prompt's language-matching
-  instruction is correct and will work as-is on a model with real
-  Indic-script support (a larger local model, or the original spec's
-  mentioned OpenRouter free-model fallback) — swapping models is a
-  deployment decision for whoever runs this, not a code change.
+- **Superseded, not pending**: the "local voice-stack upgrade" and
+  "stronger/multilingual chat model" items that used to live here (a
+  real always-on wake-word detector, multilingual Whisper/Piper models,
+  swapping out `qwen3` for a model with real Tamil/Hindi script support)
+  were the whole point of moving to Gemini in Phases 44-45. Gemini's
+  native-audio models handle multilingual speech input/output natively per
+  Google's own documentation, which should resolve Phase 32's confirmed
+  Tamil/Hindi-script gap — but that specific claim hasn't been verified
+  live in this app yet (Phase 45's voice testing used an English test
+  phrase), so it's a real follow-up to actually check, not an assumed win.
 
 **Structurally blocked — need something this environment doesn't have:**
 - **Resume screening / interview scheduling, Legal/Recruitment "agents"**:

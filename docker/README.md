@@ -9,10 +9,7 @@ images used by `deployment/docker-compose.prod.yml` — see that file and
 `deployment/README.md` for how they fit together, and `nginx/nginx.conf`
 for the reverse proxy rules baked into the client image.
 
-**Voice doesn't work in the production image as-is.** `server/vendor/`
-holds Windows `.exe` binaries (whisper.cpp, Piper) for local dev — a Linux
-container can't run those. `voice.service.js` checks for the binaries
-before use and returns 503 on `/api/voice/*` instead of crashing, so this
-only disables voice, not the rest of the app. To enable it in production,
-vendor Linux builds into `server/vendor/` before building the image and
-drop the `.exe` suffix in `voice.service.js`.
+**Voice works the same in production as in dev** — it's Gemini Live API
+over Socket.IO (`server/src/ai-engine/liveVoice.service.js`), not a local
+binary, so there's nothing platform-specific to vendor into the image.
+Just make sure `GEMINI_API_KEY` is set in the production environment.

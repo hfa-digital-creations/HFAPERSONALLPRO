@@ -90,41 +90,21 @@ against this app's database or an HTTP node against `/api/*`.
 
 ## Voice
 
-Fully local — whisper.cpp for speech-to-text, Piper for text-to-speech, no
-audio ever leaves your machine (deliberately not the browser's Web Speech
-API, which routes through Google/Apple's cloud in most browsers). One-time
-setup:
+Realtime, powered by the Gemini Live API — click the mic in the AI CEO
+widget to open a duplex voice session (speech-to-text, tool-calling, and
+text-to-speech all handled by the same Gemini Live connection). The server
+holds the actual Live API connection (needs `GEMINI_API_KEY`, see "AI
+engine" above); the browser streams raw PCM16 mic audio to it and plays
+back PCM16 audio replies over the existing Socket.IO connection
+(`voice:*` events, `server/src/sockets/index.js` +
+`server/src/ai-engine/liveVoice.service.js`).
 
-```bash
-bash scripts/setup-voice.sh
-```
-
-Downloads prebuilt Windows binaries + models into `server/vendor/` (gitignored,
-~250MB total — a `base.en` Whisper model and a medium-quality Piper voice).
-`npm run dev:server` then spawns `whisper-server.exe` automatically and
-keeps it warm; the mic button and voice toggle in the AI Assistant page
-just work once that's done. If the binaries aren't present, voice endpoints
-return a clear 503 instead of breaking anything else — check with:
-
-```bash
-curl http://localhost:4000/api/voice/status
-```
-
-Other platforms/architectures need different release assets — see the
-download URLs in `scripts/setup-voice.sh` and swap in the right ones from
-the [whisper.cpp](https://github.com/ggml-org/whisper.cpp/releases) and
-[Piper](https://github.com/rhasspy/piper/releases) release pages.
-
-### Wake word ("Hi Dude")
-
-Hands-free activation on the AI Assistant page — say your wake phrase
-(default `Hi Dude`, customizable in Settings) instead of clicking the mic.
-It's not a dedicated wake-word model (openWakeWord/Porcupine) — it loops
-~4s audio clips through the same local whisper.cpp pipeline and does plain
-text matching, which is what lets it support any phrase you type into
-Settings with zero training. The trade-off is continuous local
-transcription while listening is on, so it's opt-in per session, not
-always-on by default.
+There's no passive wake-word listening — a Live connection is metered
+per-minute and capped at 15 minutes, a poor fit for an always-on background
+listener, so voice sessions are press-to-talk. A session auto-ends after
+~30s of no activity, and destructive tools (delete, etc.) are excluded from
+what a voice session can call — those still require the text chat panel's
+confirm dialog.
 
 ## Production deploy
 

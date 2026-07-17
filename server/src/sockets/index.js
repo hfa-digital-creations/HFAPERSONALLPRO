@@ -1,6 +1,8 @@
 import { Server } from 'socket.io';
 import { verifyAccessToken } from '../services/token.service.js';
 import { env } from '../config/env.js';
+import { CEO_AGENT_SYSTEM_PROMPT, buildSystemPrompt } from '../ai-engine/index.js';
+import { createLiveVoiceSession } from '../ai-engine/liveVoice.service.js';
 
 // The initSockets() return value was previously discarded by its only
 // caller (server/src/index.js), so nothing outside this module could ever
@@ -58,7 +60,53 @@ export function initSockets(httpServer) {
       if (typeof projectId === 'string') socket.leave(`project:${projectId}`);
     });
 
+    // Gemini Live voice session (Phase 45). One live session per socket at
+    // most — the server holds the actual Live API connection (not the
+    // browser) because tool handlers need server-side DB/auth access. This
+    // socket is purely a duplex audio pipe between the browser and that
+    // session; emitted events are scoped to this one connection
+    // (socket.emit, not room-broadcast), since a voice session is
+    // inherently single-connection.
+    let liveVoiceSession = null;
+
+    socket.on('voice:start', async (payload) => {
+      if (liveVoiceSession) return; // already active — ignore a duplicate start
+      try {
+        liveVoiceSession = await createLiveVoiceSession({
+          userId: socket.user.id,
+          systemPrompt: buildSystemPrompt(payload?.context) || CEO_AGENT_SYSTEM_PROMPT,
+          onAudioChunk: (base64Pcm24k) => socket.emit('voice:audio-out', base64Pcm24k),
+          onTranscript: (turn) => socket.emit('voice:transcript', turn),
+          onInterrupted: () => socket.emit('voice:interrupted'),
+          onThinking: (toolName) => socket.emit('voice:thinking', toolName),
+          onTurnComplete: () => socket.emit('voice:turn-complete'),
+          onClose: () => {
+            liveVoiceSession = null;
+            socket.emit('voice:session-ended');
+          },
+          onError: (err) => {
+            console.error('[voice] live session error:', err?.message || err);
+            socket.emit('voice:error', err?.message || 'Voice session error.');
+          },
+        });
+      } catch (err) {
+        console.error('[voice] failed to start live session:', err.message);
+        socket.emit('voice:error', err.message);
+      }
+    });
+
+    socket.on('voice:audio-in', (base64Pcm16) => {
+      liveVoiceSession?.sendAudioChunk(base64Pcm16);
+    });
+
+    socket.on('voice:stop', () => {
+      liveVoiceSession?.close();
+      liveVoiceSession = null;
+    });
+
     socket.on('disconnect', () => {
+      liveVoiceSession?.close();
+      liveVoiceSession = null;
       console.log(`[socket] user ${socket.user.email} disconnected (${socket.id})`);
     });
   });
