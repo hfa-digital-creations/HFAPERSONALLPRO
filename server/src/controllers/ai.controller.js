@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { CEO_AGENT_SYSTEM_PROMPT, buildSystemPrompt } from '../ai-engine/index.js';
 import { runOrchestrator, executeConfirmedToolCall } from '../ai-engine/orchestrator.js';
+import { geminiProvider } from '../ai-engine/providers/gemini.provider.js';
 import { generateCeoDigest } from '../services/ceoMode.service.js';
 import { searchKnowledge } from '../services/knowledge.service.js';
 import { getIo } from '../sockets/index.js';
@@ -232,5 +233,21 @@ export const ceoDigest = asyncHandler(async (req, res, next) => {
     res.json(result);
   } catch (err) {
     next(new ApiError(502, `Failed to generate CEO digest: ${err.message}`));
+  }
+});
+
+const transcribeSchema = z.object({ audio: z.string().min(1) });
+
+// Backs the wake-word passive-listening loop (useWakeWordListener.ts) —
+// one-shot transcription of a short WAV clip via the cheap non-Live Gemini
+// API, not a Live session (see the "why WAV, why not Live" comment on
+// gemini.provider.js's transcribeWav).
+export const transcribeAudio = asyncHandler(async (req, res, next) => {
+  const { audio } = transcribeSchema.parse(req.body);
+  try {
+    const text = await geminiProvider.transcribeWav(audio);
+    res.json({ text });
+  } catch (err) {
+    next(new ApiError(502, `Transcription failed: ${err.message}`));
   }
 });

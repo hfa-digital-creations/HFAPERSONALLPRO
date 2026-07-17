@@ -7,6 +7,7 @@ import {
   searchMemory,
   ceoDigest,
   removeConversation,
+  transcribeAudio,
 } from '../controllers/ai.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 
@@ -20,3 +21,4 @@ aiRouter.post('/chat', chat);
 aiRouter.post('/chat/confirm', confirmToolCall);
 aiRouter.get('/memory/search', searchMemory);
 aiRouter.get('/ceo-digest', ceoDigest);
+aiRouter.post('/transcribe', transcribeAudio);

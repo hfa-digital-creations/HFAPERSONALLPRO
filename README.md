@@ -99,12 +99,21 @@ back PCM16 audio replies over the existing Socket.IO connection
 (`voice:*` events, `server/src/sockets/index.js` +
 `server/src/ai-engine/liveVoice.service.js`).
 
-There's no passive wake-word listening — a Live connection is metered
-per-minute and capped at 15 minutes, a poor fit for an always-on background
-listener, so voice sessions are press-to-talk. A session auto-ends after
-~30s of no activity, and destructive tools (delete, etc.) are excluded from
-what a voice session can call — those still require the text chat panel's
-confirm dialog.
+Destructive tools (delete, etc.) are excluded from what a voice session can
+call — those still require the text chat panel's confirm dialog.
+
+### Wake word ("Hi Dude")
+
+Say "Hi Dude" to activate hands-free — toggle it on via the ear icon in the
+AI CEO widget. Detection is deliberately *not* a Live connection kept open
+24/7 (metered per-minute, capped at 15 minutes — a poor fit for an
+always-on background listener): `useWakeWordListener.ts` loops ~4s PCM16
+clips through Gemini's cheap regular (non-Live) API for one-shot
+transcription and does plain substring matching, same shape as the old
+whisper.cpp-based detector it replaced. Once heard, it hands off to a
+Gemini Live session (`useGeminiLiveVoice.ts`) for the actual multi-command
+conversation — no need to repeat the wake word between commands — which
+auto-ends after ~2-3s of silence and drops back to passive listening.
 
 ## Production deploy
 

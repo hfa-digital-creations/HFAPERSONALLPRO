@@ -13,27 +13,31 @@ interface VoiceContext {
 
 interface UseGeminiLiveVoiceOptions {
   onTranscript?: (turn: { role: 'user' | 'assistant'; text: string }) => void;
+  /** Called whenever an active session ends, for any reason (idle timeout,
+   * error, or an explicit stop()) — the wake-word listener
+   * (useWakeWordListener.ts) uses this to know when to resume its own
+   * passive listening after handing the mic off for the active
+   * conversation. */
+  onEnd?: () => void;
   /** How long to wait after the last real activity (a transcript or a
-   * completed turn) before auto-ending the session. There's no wake word
-   * to re-arm listening anymore (Phase 45 retired passive wake-word
-   * listening — a Gemini Live connection is metered and capped at 15
-   * minutes, a poor fit for an always-on background listener), so this is
-   * deliberately more generous than the old hands-free session's 3s. */
+   * completed turn) before auto-ending the session and — when this was a
+   * wake-word-triggered session — dropping back to passive wake-word
+   * listening. Matches the "2-3 seconds of silence ends the conversation"
+   * product spec. */
   idleTimeoutMs?: number;
 }
 
-const DEFAULT_IDLE_TIMEOUT_MS = 30000;
+const DEFAULT_IDLE_TIMEOUT_MS = 2500;
 
 /**
  * Owns one Gemini Live voice session end to end: mic capture, the
  * voice:* socket protocol (server/src/sockets/index.js), audio playback,
- * barge-in, and an idle auto-end. Replaces useWakeWordListener.ts +
- * useVoiceRecorder.ts's voice-input role — this is press-to-talk (no
- * passive wake-word listening), symmetric start/stop instead of a
- * multi-state wake/active/capturing machine, since Gemini Live's own
- * server-side VAD now handles turn-taking and interruption.
+ * barge-in, and an idle auto-end. Started either by useWakeWordListener.ts
+ * detecting "Hi Dude" or by clicking the mic directly; symmetric start/
+ * stop, since Gemini Live's own server-side VAD handles turn-taking and
+ * interruption within the session itself.
  */
-export function useGeminiLiveVoice({ onTranscript, idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS }: UseGeminiLiveVoiceOptions = {}) {
+export function useGeminiLiveVoice({ onTranscript, onEnd, idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS }: UseGeminiLiveVoiceOptions = {}) {
   const [status, setStatus] = useState<LiveVoiceStatus>('idle');
   const [error, setError] = useState<string | null>(null);
 
@@ -43,6 +47,8 @@ export function useGeminiLiveVoice({ onTranscript, idleTimeoutMs = DEFAULT_IDLE_
   const activeRef = useRef(false);
   const onTranscriptRef = useRef(onTranscript);
   onTranscriptRef.current = onTranscript;
+  const onEndRef = useRef(onEnd);
+  onEndRef.current = onEnd;
 
   function resetIdleTimer(stop: () => void) {
     if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
@@ -71,6 +77,7 @@ export function useGeminiLiveVoice({ onTranscript, idleTimeoutMs = DEFAULT_IDLE_
       playerRef.current = null;
       cleanupListeners();
       setStatus('idle');
+      onEndRef.current?.();
     }
     stopRef.current = stop;
 

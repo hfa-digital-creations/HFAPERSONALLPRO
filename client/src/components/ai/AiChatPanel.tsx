@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react';
-import { Bot, History, Loader2, Maximize2, Mic, Minimize2, PanelRight, Plus, Send, Square, User, X } from 'lucide-react';
+import { Bot, Ear, EarOff, History, Loader2, Maximize2, Mic, Minimize2, PanelRight, Plus, Send, Square, User, X } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import { useAiChatStore } from '@/store/aiChat.store';
 import { useAiWidgetStore, type AiWidgetMode } from '@/store/aiWidget.store';
@@ -12,6 +12,9 @@ interface AiChatPanelProps {
   onMicClick: () => void;
   liveVoiceStatus: LiveVoiceStatus;
   liveVoiceError: string | null;
+  wakeWordEnabled: boolean;
+  wakeWordError: string | null;
+  onToggleWakeWord: () => void;
   onLoadConversation: (id: string) => void;
   onStartNewChat: () => void;
   onMinimize: () => void;
@@ -28,6 +31,9 @@ export function AiChatPanel({
   onMicClick,
   liveVoiceStatus,
   liveVoiceError,
+  wakeWordEnabled,
+  wakeWordError,
+  onToggleWakeWord,
   onLoadConversation,
   onStartNewChat,
   onMinimize,
@@ -131,11 +137,22 @@ export function AiChatPanel({
           <Plus size={13} />
           New
         </button>
+        <button
+          onClick={onToggleWakeWord}
+          title={wakeWordEnabled ? 'Listening for "Hi Dude" — click to stop' : 'Say "Hi Dude" to activate hands-free'}
+          className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
+            wakeWordEnabled
+              ? 'border-accent bg-accent/15 text-accent-hover'
+              : 'border-surface-border text-slate-400 hover:bg-surface-raised'
+          }`}
+        >
+          {wakeWordEnabled ? <Ear size={13} className="animate-pulse" /> : <EarOff size={13} />}
+        </button>
       </div>
 
-      {liveVoiceError && (
+      {(liveVoiceError || wakeWordError) && (
         <div className="mx-3 mt-2 rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-xs text-red-300">
-          {liveVoiceError}
+          {liveVoiceError || wakeWordError}
         </div>
       )}
 

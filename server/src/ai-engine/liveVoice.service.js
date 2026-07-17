@@ -150,6 +150,23 @@ export async function createLiveVoiceSession({
 
   await connect();
 
+  // Greets proactively at session start, matching the product spec's
+  // expected flow ("Hi Dude" -> "Hello! How can I help you?") rather than
+  // sitting silent until the user speaks first — fires the same way
+  // whether the session was opened by the wake-word listener or a direct
+  // mic click. A text-only turn, not audio, so it never produces an
+  // inputTranscription event and never shows up as a fake user chat
+  // bubble — only the resulting greeting (a real outputTranscription) does.
+  session.sendClientContent({
+    turns: [
+      {
+        role: 'user',
+        parts: [{ text: 'A new voice session just started. Greet the user briefly and ask how you can help.' }],
+      },
+    ],
+    turnComplete: true,
+  });
+
   return {
     sendAudioChunk(base64Pcm16) {
       // Best-effort — during the brief gap of an unexpected-drop reconnect,

@@ -183,4 +183,30 @@ export const geminiProvider = {
     });
     return response.embeddings[0].values;
   },
+
+  // One-shot transcription for the wake-word passive-listening loop
+  // (useWakeWordListener.ts) — deliberately the cheap non-Live API, not a
+  // Gemini Live connection, since that loop runs continuously in the
+  // background and a Live session is metered per-minute + capped at 15
+  // minutes, a poor fit for "always listening for a wake phrase". WAV, not
+  // webm: Gemini's documented supported input formats are WAV/MP3/AIFF/
+  // AAC/OGG/FLAC — webm (MediaRecorder's default) isn't one of them, so
+  // the caller wraps raw PCM16 in a WAV header client-side instead of
+  // using MediaRecorder (reuses the same pcmCapture.ts primitive the Live
+  // path already relies on).
+  async transcribeWav(base64Wav) {
+    const response = await getClient().models.generateContent({
+      model: env.aiEngine.geminiChatModel,
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { inlineData: { data: base64Wav, mimeType: 'audio/wav' } },
+            { text: 'Transcribe this audio verbatim. If there is no discernible speech, respond with an empty string and nothing else.' },
+          ],
+        },
+      ],
+    });
+    return (response.text || '').trim();
+  },
 };

@@ -50,7 +50,8 @@ unmaintainable monolith.
 | **Phase 42** | Enterprise HRMS, part 8: HR help desk (extends the existing support_tickets module with HR categories rather than a parallel system) | ✅ Built |
 | **Phase 43** | Enterprise HRMS, part 9 (final): HR dashboard & analytics (KPI cards, department/gender distribution, employee growth, attendance heatmap, honest all-time attrition rate, AI HR Insights) | ✅ Built |
 | **Phase 44** | Gemini provider swap: chat, tool-calling, and embeddings move from Ollama to the Gemini API; Ollama removed entirely | ✅ Built |
-| **Phase 45** | Gemini Live realtime voice: whisper.cpp/Piper/wake-word listener replaced by one continuous bidirectional Gemini Live audio session | ✅ Built (this commit) |
+| **Phase 45** | Gemini Live realtime voice: whisper.cpp/Piper/wake-word listener replaced by one continuous bidirectional Gemini Live audio session | ✅ Built |
+| **Phase 46** | "Hi Dude" wake word reinstated on Gemini: cheap clip-based passive detection (regular Gemini API) hands off to the Phase 45 Live session for multi-command conversation, ending after ~2-3s of silence | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -1891,6 +1892,65 @@ mistake in a future letter body can't crash the request again.
   are relayed to the client for live display during the session only.
   Reloading conversation history afterward won't show a voice-only
   exchange. A real, named gap for a future phase, not a silent one.
+
+## What "Phase 46 built" means concretely
+
+- **Reverses Phase 45's "wake-word listening is retired" call, on
+  explicit user request** — worth being honest about, not glossing over.
+  Phase 45's stated reasoning was specifically about the cost/session-cap
+  problems of leaving a **Gemini Live** connection open 24/7 to listen for
+  a wake phrase; it was never an objection to wake-word detection itself.
+  This phase resolves that by keeping the two concerns separate: passive
+  listening (`useWakeWordListener.ts`) loops cheap ~4s PCM16 clips through
+  Gemini's regular (non-Live) `generateContent` API for one-shot
+  transcription and plain substring matching against "Hi Dude" — the same
+  shape the old whisper.cpp-based detector used, just re-implemented on
+  Gemini. Only once the wake word is heard does it hand off to a real
+  Gemini Live session (Phase 45's `useGeminiLiveVoice.ts`, unchanged) for
+  the actual multi-command conversation. The expensive, capped resource is
+  never left open in the background.
+- **New capability, not a new pipeline**: `gemini.provider.js` gained
+  `transcribeWav()` (one `generateContent` call with inline WAV audio +
+  a transcription prompt) and a new `POST /ai/transcribe` endpoint — small
+  additions, everything else (tool-calling, the Live session itself)
+  is Phase 44/45's code, reused unchanged.
+- **A real format constraint found before it became a bug**: Gemini's
+  documented supported audio inputs are WAV/MP3/AIFF/AAC/OGG/FLAC — not
+  webm, which is what `MediaRecorder` (and the old whisper-era code) would
+  have produced. Rather than reintroducing a server-side transcoder
+  (`ffmpeg-static` was removed in Phase 45), the passive listener reuses
+  Phase 45's `pcmCapture.ts` primitive (already producing raw PCM16) and a
+  new `lib/wav.ts` wraps it in a minimal WAV header entirely client-side —
+  no MediaRecorder, no webm, no transcoding needed anywhere.
+- **Idle timeout tuned to the product spec**: `useGeminiLiveVoice`'s
+  default dropped from Phase 45's 30s to ~2.5s, matching "if the user
+  doesn't speak for 2-3 seconds, end the conversation." A new `onEnd`
+  callback fires whenever an active session ends for any reason (timeout,
+  error, explicit stop), which `useWakeWordListener.ts` uses to resume
+  passive listening — the handoff between the two hooks is orchestrated by
+  `AiWidget.tsx`, not baked into either hook, keeping both single-purpose.
+- **Proactive greeting on session start**: `liveVoice.service.js` sends a
+  synthetic text-only turn ("greet the user briefly") immediately after
+  connecting, matching the spec's "Hello! How can I help you?" example —
+  text-only, not audio, so it never produces a fake `inputTranscription`
+  user bubble, only the resulting real greeting.
+- **Verified live with real synthesized audio, not mocked**: a WAV saying
+  "Hi Dude" followed by 7s of trailing silence, looped by Chromium's
+  fake-audio-device flags (same methodology as Phase 45's verification).
+  Confirmed via the DOM and screenshots over a 40-second run: the mic
+  button correctly cycled `idle → active → idle → active` in step with
+  each loop (wake detected → live session opens → 2-3s of real silence
+  after the greeting → idle-timeout fires → drops back to passive
+  listening → next loop's "Hi Dude" wakes it again) — the full
+  wake → converse → silence → sleep → wake-again cycle from the product
+  spec, not just the wake-detection half of it. Two independent greeting
+  turns both rendered correctly role-tagged ("Hi dude." as user,
+  "Hi! How can I help you today?"/"Hey there! What can I do for you
+  today?" as assistant — genuinely varied, not a canned string). Zero
+  console errors across the run.
+- **Not built in this phase**: the wake word is a fixed "Hi Dude" (the
+  product spec's literal ask), not restored as a per-user customizable
+  Settings field the way it was before Phase 45 removed that UI.
 
 ## Explicitly not built yet
 

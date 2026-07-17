@@ -6,6 +6,7 @@ import { useAiChatStore, WELCOME_MESSAGE, type ToolResult } from '@/store/aiChat
 import { useAiWidgetStore, type AiStatus } from '@/store/aiWidget.store';
 import { useAiContextStore } from '@/store/aiContext.store';
 import { useGeminiLiveVoice } from '@/hooks/useGeminiLiveVoice';
+import { useWakeWordListener } from '@/hooks/useWakeWordListener';
 import { useAiWidgetShortcut } from '@/hooks/useAiWidgetShortcut';
 import { useAiContextRoute } from '@/hooks/useAiContextRoute';
 import { useAiSocketEvents } from '@/hooks/useAiSocketEvents';
@@ -55,6 +56,24 @@ export function AiWidget() {
   // them; a real gap, named rather than silently glossed over.
   const liveVoice = useGeminiLiveVoice({
     onTranscript: ({ role, text }) => appendMessage({ role, content: text }),
+    // Whether or not wake-word listening happens to be on, resuming it is
+    // a no-op unless it actually is (useWakeWordListener's effect only
+    // runs when both enabled and !paused) — safe to call unconditionally.
+    onEnd: () => wakeWord.resume(),
+  });
+
+  // Passive "Hi Dude" detection — cheap, clip-based, independent of the
+  // (metered, 15-minute-capped) Live connection above. Firing pauses
+  // itself and hands off to the Live session for the actual multi-command
+  // conversation; the Live session's own idle timeout drops back here via
+  // onEnd once the user goes quiet for a couple seconds.
+  const wakeWord = useWakeWordListener({
+    onWake: () => {
+      wakeWord.pause();
+      const { route, routeLabel, entity } = useAiContextStore.getState();
+      open();
+      liveVoice.start({ route, routeLabel, entity });
+    },
   });
 
   useEffect(() => {
@@ -152,6 +171,7 @@ export function AiWidget() {
     if (liveVoice.isActive) {
       liveVoice.stop();
     } else {
+      wakeWord.pause();
       const { route, routeLabel, entity } = useAiContextStore.getState();
       liveVoice.start({ route, routeLabel, entity });
     }
@@ -160,14 +180,16 @@ export function AiWidget() {
   // Single derived status drives the bubble's pulse/wave/glow animation —
   // priority order matters: an in-flight typed-chat request always shows
   // "thinking" even if a voice session happens to be idle-listening at the
-  // same moment.
+  // same moment, and an active Live conversation outranks passive
+  // wake-word listening.
   useEffect(() => {
     let next: AiStatus = 'idle';
     if (sending) next = 'thinking';
     else if (liveVoice.status === 'connecting' || liveVoice.status === 'listening') next = 'listening';
     else if (liveVoice.status === 'speaking') next = 'speaking';
+    else if (wakeWord.enabled && wakeWord.state === 'listening') next = 'listening';
     setStatus(next);
-  }, [sending, liveVoice.status, setStatus]);
+  }, [sending, liveVoice.status, wakeWord.enabled, wakeWord.state, setStatus]);
 
   const status = useAiWidgetStore((s) => s.status);
 
@@ -184,6 +206,9 @@ export function AiWidget() {
             onMicClick={handleMicClick}
             liveVoiceStatus={liveVoice.status}
             liveVoiceError={liveVoice.error}
+            wakeWordEnabled={wakeWord.enabled}
+            wakeWordError={wakeWord.error}
+            onToggleWakeWord={() => (wakeWord.enabled ? wakeWord.stop() : wakeWord.start())}
             onLoadConversation={loadConversation}
             onStartNewChat={startNewChat}
             onMinimize={close}
