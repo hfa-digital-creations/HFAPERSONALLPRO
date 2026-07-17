@@ -1,10 +1,19 @@
-import { useState } from 'react';
-import { Users, DollarSign } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { Users, DollarSign, Facebook } from 'lucide-react';
 import { ClientsPage } from '@/pages/ClientsPage';
 import { DealsBoard } from '@/pages/DealsBoard';
+import { MetaAdsTab } from '@/components/crm/MetaAdsTab';
 
 export function CrmPage() {
-  const [tab, setTab] = useState<'contacts' | 'deals'>('contacts');
+  const [searchParams] = useSearchParams();
+  const [tab, setTab] = useState<'contacts' | 'deals' | 'meta'>('contacts');
+
+  useEffect(() => {
+    if (searchParams.get('tab') === 'meta') {
+      setTab('meta');
+    }
+  }, [searchParams]);
 
   return (
     <div className="space-y-6">
@@ -15,6 +24,7 @@ export function CrmPage() {
           [
             { key: 'contacts', label: 'Contacts', icon: Users },
             { key: 'deals', label: 'Deals', icon: DollarSign },
+            { key: 'meta', label: 'Meta Ads', icon: Facebook },
           ] as const
         ).map(({ key, label, icon: Icon }) => (
           <button
@@ -30,7 +40,7 @@ export function CrmPage() {
         ))}
       </div>
 
-      {tab === 'contacts' ? <ClientsPage /> : <DealsBoard />}
+      {tab === 'contacts' ? <ClientsPage /> : tab === 'deals' ? <DealsBoard /> : <MetaAdsTab />}
     </div>
   );
 }

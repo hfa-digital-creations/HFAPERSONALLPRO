@@ -29,7 +29,12 @@ export function createApp() {
       credentials: true,
     })
   );
-  app.use(express.json({ limit: '5mb' }));
+  // `verify` stashes the exact raw bytes onto req.rawBody alongside the
+  // normal parsed req.body — needed by the Meta webhook route to compute
+  // an HMAC signature over what Meta actually sent (the parsed/
+  // re-serialized JSON isn't guaranteed byte-identical). Harmless no-op
+  // for every other route, which never reads req.rawBody.
+  app.use(express.json({ limit: '5mb', verify: (req, res, buf) => { req.rawBody = buf; } }));
   app.use(cookieParser());
   app.use(morgan(env.nodeEnv === 'development' ? 'dev' : 'combined'));
 

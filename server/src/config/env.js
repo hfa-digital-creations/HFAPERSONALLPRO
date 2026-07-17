@@ -61,4 +61,17 @@ export const env = {
   search: {
     tavilyApiKey: process.env.TAVILY_API_KEY || null,
   },
+
+  // Optional — the CRM's Meta Ads module only works once these are set (a
+  // Meta App at developers.facebook.com). Without them, the connect flow
+  // returns a clear error instead of silently failing partway through an
+  // OAuth redirect.
+  meta: {
+    appId: process.env.META_APP_ID || null,
+    appSecret: process.env.META_APP_SECRET || null,
+    redirectUri: process.env.META_REDIRECT_URI || null,
+    webhookVerifyToken: process.env.META_WEBHOOK_VERIFY_TOKEN || null,
+    tokenEncryptionKey: process.env.META_TOKEN_ENCRYPTION_KEY || null,
+    graphApiVersion: process.env.META_GRAPH_API_VERSION || 'v25.0',
+  },
 };

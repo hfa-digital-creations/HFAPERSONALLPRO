@@ -51,7 +51,8 @@ unmaintainable monolith.
 | **Phase 43** | Enterprise HRMS, part 9 (final): HR dashboard & analytics (KPI cards, department/gender distribution, employee growth, attendance heatmap, honest all-time attrition rate, AI HR Insights) | ✅ Built |
 | **Phase 44** | Gemini provider swap: chat, tool-calling, and embeddings move from Ollama to the Gemini API; Ollama removed entirely | ✅ Built |
 | **Phase 45** | Gemini Live realtime voice: whisper.cpp/Piper/wake-word listener replaced by one continuous bidirectional Gemini Live audio session | ✅ Built |
-| **Phase 46** | "Hi Dude" wake word reinstated on Gemini: cheap clip-based passive detection (regular Gemini API) hands off to the Phase 45 Live session for multi-command conversation, ending after ~2-3s of silence | ✅ Built (this commit) |
+| **Phase 46** | "Hi Dude" wake word reinstated on Gemini: cheap clip-based passive detection (regular Gemini API) hands off to the Phase 45 Live session for multi-command conversation, ending after ~2-3s of silence | ✅ Built |
+| **Phase 47** | Meta Ads integration, part 1: OAuth-connected Meta Business accounts, webhook-driven real-time Facebook/Instagram Lead Ads capture, auto-create CRM clients, connection dashboard + live lead feed | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -1951,6 +1952,120 @@ mistake in a future letter body can't crash the request again.
 - **Not built in this phase**: the wake word is a fixed "Hi Dude" (the
   product spec's literal ask), not restored as a per-user customizable
   Settings field the way it was before Phase 45 removed that UI.
+
+## What "Phase 47 built" means concretely
+
+- **A real "Meta Ads command center", scoped honestly to what a first
+  phase can verify without live Meta credentials in hand yet.** The
+  original spec asked for OAuth connect, real-time webhook lead
+  capture, full CRM automation, AI scoring, campaign analytics,
+  routing/dedup, notifications, and exportable reports, against a
+  Next.js/Prisma/BullMQ stack this app doesn't run. Confirmed via
+  `AskUserQuestion` before writing anything: extend the actual
+  Vite/React/Express/raw-SQL/Socket.io stack (not a parallel Next.js
+  stack), and build it as a phased roadmap starting with the core
+  pipeline — the same resolution pattern used for the original HRMS
+  mega-spec (Phases 35-43) and the Gemini voice arc (Phases 44-46).
+- **Leads become `clients` rows, not a parallel lead system** — a Meta
+  Lead Ad submission creates/links a `clients` row (`status='lead',
+  source='meta_ads'`) and a `client_activities` timeline entry, reusing
+  the CRM pipeline that already exists rather than building a second
+  one next to it. `meta_leads` is the raw/audit copy of exactly what
+  Meta sent (full `field_data`, `custom_fields` for anything not
+  explicitly mapped) with `client_id` linking it to the CRM record it
+  produced.
+- **No BullMQ/Redis job queue introduced**, on the same reasoning
+  `automation.service.js` already documents for this app's actual
+  scale: "the volume here (single-tenant, one team) doesn't need
+  BullMQ/Redis, and synchronous execution means a rule failure
+  surfaces immediately in the request instead of silently vanishing
+  into a worker." Webhook durability instead comes from a
+  `meta_webhook_events` audit table — every delivery is inserted
+  immediately (before Meta's required fast 200 ack), then processed
+  synchronously in the same request, with `processed`/`error` columns
+  recording the outcome so a failure is visible and re-triggerable,
+  not silently lost.
+- **OAuth callback problem this app doesn't normally have**: Meta
+  calls `GET /crm/meta/callback` as a plain unauthenticated browser
+  redirect, but this app has no cookie-based auth (Bearer tokens
+  only — confirmed by reading `middleware/auth.js`/`lib/api.ts`), so
+  there's no way to know which user initiated the connect. Solved by
+  minting a short-lived (10 min), purpose-scoped JWT
+  (`{purpose: 'meta_oauth_state', userId}`, signed with the existing
+  `JWT_ACCESS_SECRET` — no new secret) and passing it as the OAuth
+  `state` parameter, verified on the callback leg.
+- **Token encryption is new**: `encryption.service.js` adds
+  AES-256-GCM `encrypt`/`decrypt` using Node's built-in `crypto` (no
+  new dependency), distinct from this app's pre-existing one-way
+  SHA-256 refresh-token hashing (`token.service.js`) which can't be
+  reversed and so can't hold a Meta access token that must be
+  decrypted back to call the Graph API. Verified directly: a real
+  encrypt→decrypt round-trip returns the original string, and a
+  tampered ciphertext fails to decrypt (GCM's auth tag catches it).
+- **Webhook signature verification** (`X-Hub-Signature-256`,
+  HMAC-SHA256 over the raw request body) needed the exact bytes Meta
+  sent, not a re-serialized `JSON.parse`'d body — `app.js`'s
+  `express.json()` gained a `verify` callback that stashes the raw
+  buffer as `req.rawBody` for this one check. Verified directly
+  against the live server: the `GET` verification challenge 403s
+  without a correct token, and a `POST` with no/invalid signature
+  still gets Meta's required fast `200` ack but is logged to
+  `meta_webhook_events` with `signature_valid=false` and left
+  unprocessed rather than silently accepted.
+- **A refinement over the original plan, found via live doc research
+  while building, not assumed**: `campaign_name`/`ad_name` turned out
+  to be directly fetchable fields on the `/{leadgen-id}` Graph API
+  object without a separate campaign-sync phase, so Phase 47 stores
+  real campaign/ad names immediately instead of only raw IDs.
+  `ad_set_name` specifically is not reliably available the same way
+  (only `ad_set_id` is consistent) and stays null until a later phase
+  syncs the ad-set entities themselves — left honest rather than
+  guessed.
+- **Idempotent by design**: `meta_leads.meta_lead_id` is `UNIQUE`, and
+  `ingestLead()` (the one shared function used by both the webhook
+  path and manual sync, so there's exactly one place a Meta lead
+  becomes a CRM record) checks whether a `client_id` was already
+  linked before re-running the create/link/activity/socket-emit side
+  effects — Meta's documented webhook retries don't produce duplicate
+  CRM clients or duplicate activity-timeline noise.
+- **Dashboard scoped to what's real**: Connected Accounts/Pages/Ad
+  Accounts, Active Lead Forms, Total/Today's/This Week's/This Month's
+  Leads, and a live-updating lead feed (`crm:meta-lead` Socket.io
+  event). Cost Per Lead, Total Spend, Conversion Rate, and Campaign
+  Performance are deliberately absent rather than shown as fake
+  zeros — they need Phase 48's campaign-spend sync to be real numbers.
+- **Verified without needing real Meta credentials yet**: all new
+  server files `node --check`-clean, `tsc --noEmit` clean on the
+  client; the encryption round-trip and tamper-rejection tested
+  directly; the webhook signature algorithm tested against known
+  valid/tampered/wrong-secret/missing-header/malformed-header cases
+  (all five behaved correctly); the live dev server's actual `GET`/
+  `POST /webhooks/meta` endpoints hit directly and confirmed to
+  produce the exact durability-table behavior described above; all
+  new authenticated `/crm/meta/*` routes confirmed to 401 without a
+  token, identically to the pre-existing `/clients`/`/deals` routes
+  (no auth regression); dashboard aggregate queries confirmed to run
+  cleanly against the current real (empty) tables.
+- **Not built in this phase, named explicitly**: campaign/ad-set/ad
+  sync with real spend/reach/impressions/CTR/CPC/CPM/CPL (Phase 48);
+  lead distribution/routing rules and duplicate detection beyond the
+  webhook's own idempotency (Phase 49); AI lead scoring/conversion
+  prediction/salesperson recommendation (Phase 50); Socket.io-pushed
+  notifications/email/browser push (Phase 51); PDF/CSV reports (Phase
+  52); AI CEO Assistant tool integration for natural-language Meta
+  lead/campaign queries (Phase 53). A literal ML conversion-prediction
+  model was never in scope for any phase — Phase 50 will use the
+  existing Gemini provider's reasoning over real lead/CRM data, the
+  same honest stance as this app's HR/Finance AI features.
+- **Hard external dependency, same class as the Gemini API key**: end-
+  to-end live verification (a real OAuth connect, a real test Lead Ad
+  submission, a real webhook delivery) needs a Meta App (App ID/App
+  Secret), a Facebook Page, and — since Meta cannot call `localhost` —
+  a public HTTPS tunnel during local dev. `META_APP_ID`,
+  `META_APP_SECRET`, `META_REDIRECT_URI`, `META_WEBHOOK_VERIFY_TOKEN`,
+  and `META_TOKEN_ENCRYPTION_KEY` are documented in `.env.example` but
+  intentionally left unset until the user provides real values — every
+  code path that doesn't need them has been verified directly instead.
 
 ## Explicitly not built yet
 
