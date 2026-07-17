@@ -46,6 +46,7 @@ export function AiWidget() {
   const setLoadingHistory = useAiChatStore((s) => s.setLoadingHistory);
   const clearStreamingDraft = useAiChatStore((s) => s.clearStreamingDraft);
   const resetToNewChat = useAiChatStore((s) => s.resetToNewChat);
+  const bumpGeneration = useAiChatStore((s) => s.bumpGeneration);
 
   useAiSocketEvents();
 
@@ -93,6 +94,10 @@ export function AiWidget() {
   }, []);
 
   async function loadConversation(id: string) {
+    // Same staleness class as sendMessage below — switching context while
+    // something else async is in flight for the *previous* context must
+    // not let that stale work land here once it resolves.
+    bumpGeneration();
     const { data } = await api.get(`/ai/conversations/${id}`);
     setConversationId(id);
     setMessages(
@@ -117,6 +122,17 @@ export function AiWidget() {
   }
 
   async function sendMessage(text: string) {
+    // Snapshot which "conversation context" this call belongs to. If the
+    // user starts a new chat or loads different history before this
+    // resolves, chatGeneration will have moved on — bail out of every
+    // state-mutating step below rather than let a reply to an old question
+    // silently land in whatever's on screen now. Confirmed live before
+    // this fix: clicking "New" mid-request let the stale reply leak into
+    // the fresh, supposedly-empty conversation (and silently reverted
+    // conversationId back to the old thread).
+    const generation = useAiChatStore.getState().chatGeneration;
+    const isCurrent = () => useAiChatStore.getState().chatGeneration === generation;
+
     appendMessage({ role: 'user', content: text });
     setSending(true);
     clearStreamingDraft();
@@ -128,6 +144,8 @@ export function AiWidget() {
         message: text,
         context: { route, routeLabel, entity },
       });
+      if (!isCurrent()) return;
+
       const isNewConversation = !conversationId;
       setConversationId(data.conversationId);
 
@@ -138,11 +156,13 @@ export function AiWidget() {
           message: data.summary,
           danger: true,
         });
+        if (!isCurrent()) return;
         const { data: confirmData } = await api.post('/ai/chat/confirm', {
           conversationId: data.conversationId,
           confirmationId: data.confirmationId,
           approved,
         });
+        if (!isCurrent()) return;
         clearStreamingDraft();
         appendMessage({ role: 'assistant', content: confirmData.reply, toolResults: confirmData.toolResults });
         applyToolResults(confirmData.toolResults);
@@ -159,11 +179,14 @@ export function AiWidget() {
           .catch(() => {});
       }
     } catch {
+      if (!isCurrent()) return;
       clearStreamingDraft();
       appendMessage({ role: 'assistant', content: 'Something went wrong reaching the AI engine. Please try again.' });
     } finally {
-      setSending(false);
-      setThinkingStatus(null);
+      if (isCurrent()) {
+        setSending(false);
+        setThinkingStatus(null);
+      }
     }
   }
 

@@ -40,6 +40,14 @@ interface AiChatState {
   // stub provider (no streaming support) — those just show the final
   // reply appearing all at once, same as before this phase.
   streamingDraft: string;
+  // Bumped by resetToNewChat() and switchConversation() — anything async
+  // (sendMessage's in-flight POST /ai/chat, most notably) that captured
+  // the generation value before the switch must re-check it before
+  // mutating messages/conversationId, or a reply to a question asked in
+  // the *old* conversation ends up appended to whatever's on screen now.
+  // Confirmed live before this fix: clicking "New" mid-request let the
+  // stale reply silently leak into the fresh, supposedly-empty chat.
+  chatGeneration: number;
   setMessages: (messages: ChatMessage[]) => void;
   appendMessage: (message: ChatMessage) => void;
   setConversationId: (id: string | null) => void;
@@ -49,6 +57,10 @@ interface AiChatState {
   appendStreamingDraft: (delta: string) => void;
   clearStreamingDraft: () => void;
   resetToNewChat: () => void;
+  /** Call before switching to a different conversation's messages (e.g.
+   * loading past history) — same staleness problem resetToNewChat solves,
+   * for the same reason. */
+  bumpGeneration: () => void;
 }
 
 // Lives outside AiAssistantPage (deleted in this phase) so the conversation
@@ -61,6 +73,7 @@ export const useAiChatStore = create<AiChatState>((set) => ({
   sending: false,
   loadingHistory: true,
   streamingDraft: '',
+  chatGeneration: 0,
   setMessages: (messages) => set({ messages }),
   appendMessage: (message) => set((s) => ({ messages: [...s.messages, message] })),
   setConversationId: (conversationId) => set({ conversationId }),
@@ -69,5 +82,13 @@ export const useAiChatStore = create<AiChatState>((set) => ({
   setLoadingHistory: (loadingHistory) => set({ loadingHistory }),
   appendStreamingDraft: (delta) => set((s) => ({ streamingDraft: s.streamingDraft + delta })),
   clearStreamingDraft: () => set({ streamingDraft: '' }),
-  resetToNewChat: () => set({ conversationId: null, messages: [WELCOME_MESSAGE], streamingDraft: '' }),
+  resetToNewChat: () =>
+    set((s) => ({
+      conversationId: null,
+      messages: [WELCOME_MESSAGE],
+      streamingDraft: '',
+      sending: false,
+      chatGeneration: s.chatGeneration + 1,
+    })),
+  bumpGeneration: () => set((s) => ({ chatGeneration: s.chatGeneration + 1 })),
 }));

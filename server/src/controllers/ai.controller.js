@@ -192,13 +192,24 @@ export const confirmToolCall = asyncHandler(async (req, res, next) => {
   }
 
   if (!body.approved) {
-    await resolvePendingAction(pending.id, 'declined');
+    // The above SELECT is just a fast-path/ownership check — the real
+    // concurrency guard is this UPDATE's WHERE status='pending'. Two
+    // concurrent confirms for the same id can both pass the SELECT before
+    // either write commits; only one UPDATE can actually match here, so
+    // the loser gets undefined back and must not act as if it won.
+    const resolved = await resolvePendingAction(pending.id, 'declined');
+    if (!resolved) {
+      throw new ApiError(410, 'This confirmation has expired or was already resolved.');
+    }
     const reply = 'Okay, cancelled — nothing was changed.';
     await appendMessage(pending.conversation_id, 'assistant', reply);
     return res.json({ conversationId: pending.conversation_id, reply, toolResults: [] });
   }
 
-  await resolvePendingAction(pending.id, 'approved');
+  const resolved = await resolvePendingAction(pending.id, 'approved');
+  if (!resolved) {
+    throw new ApiError(410, 'This confirmation has expired or was already resolved.');
+  }
 
   let result;
   try {

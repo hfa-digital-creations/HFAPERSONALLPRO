@@ -112,6 +112,17 @@ export async function getPendingAction(userId, confirmationId) {
   return rows[0] || null;
 }
 
+// WHERE status = 'pending' makes this the actual concurrency guard, not
+// just a state update — two concurrent confirm requests for the same
+// confirmationId can both pass a plain SELECT's "is it still pending?"
+// check before either write commits (confirmed live: 2 of 4 concurrent
+// requests both executed a destructive tool). Only the request whose
+// UPDATE actually matches a still-pending row gets one back; the loser
+// gets undefined and must not proceed to execute anything.
 export async function resolvePendingAction(id, status) {
-  await query(`UPDATE ai_pending_actions SET status = $2, resolved_at = now() WHERE id = $1`, [id, status]);
+  const { rows } = await query(
+    `UPDATE ai_pending_actions SET status = $2, resolved_at = now() WHERE id = $1 AND status = 'pending' RETURNING *`,
+    [id, status]
+  );
+  return rows[0];
 }
