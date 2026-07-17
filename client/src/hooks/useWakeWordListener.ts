@@ -4,7 +4,15 @@ import { startPcmCapture, type PcmCapture } from '@/lib/pcmCapture';
 import { base64ToBytes, pcm16ToWavBase64 } from '@/lib/wav';
 
 const WAKE_WORD = 'Hi Dude';
-const SEGMENT_MS = 4000;
+// "Hi Dude" takes ~1-1.5s to say — a shorter window means we don't sit on
+// captured audio doing nothing before even attempting detection. Trimmed
+// down from 4000ms (most of the reported "takes a while to open after I
+// say Hi Dude" delay was this fixed buffering wait, stacked on top of the
+// transcription API call itself, which is a separate, largely
+// uncontrollable cost). Short enough to keep latency down, still enough
+// margin over the phrase's real length to avoid routinely splitting it
+// across a segment boundary.
+const SEGMENT_MS = 2500;
 const CAPTURE_SAMPLE_RATE = 16000;
 
 function normalize(text: string): string {
@@ -70,11 +78,21 @@ export function useWakeWordListener({ onWake }: UseWakeWordListenerOptions) {
     let byteChunks: Uint8Array[] = [];
     let capture: PcmCapture | null = null;
     let segmentTimer: ReturnType<typeof setInterval> | null = null;
+    // Real transcription latency observed in practice (4-11+ seconds) can
+    // exceed SEGMENT_MS — without this guard, setInterval fires the next
+    // flush before the previous one's API call resolves, stacking up
+    // overlapping /ai/transcribe requests indefinitely (confirmed live:
+    // server logs showed calls piling up faster than they could drain,
+    // eating into the free-tier rate limit for no benefit). Skipping a
+    // tick just means the next successful flush covers a longer window —
+    // fine, since chunks keep accumulating in byteChunks either way.
+    let inFlight = false;
 
     async function flushSegment() {
-      if (byteChunks.length === 0) return;
+      if (inFlight || byteChunks.length === 0) return;
       const chunksToSend = byteChunks;
       byteChunks = [];
+      inFlight = true;
       try {
         const wavBase64 = pcm16ToWavBase64(chunksToSend, CAPTURE_SAMPLE_RATE);
         const { data } = await api.post('/ai/transcribe', { audio: wavBase64 });
@@ -85,6 +103,8 @@ export function useWakeWordListener({ onWake }: UseWakeWordListenerOptions) {
         }
       } catch {
         // Transient network/API hiccup — skip this segment, keep listening.
+      } finally {
+        inFlight = false;
       }
     }
 
