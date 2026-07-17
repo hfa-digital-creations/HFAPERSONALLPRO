@@ -46,7 +46,7 @@ function emitThinking(io, userId, conversationId, toolName) {
 export async function runOrchestrator({ userId, conversationId, systemPrompt, history, io, onToken }) {
   const provider = getAiProvider();
 
-  if (provider.name !== 'ollama') {
+  if (provider.name !== 'gemini') {
     const lastUserMessage = [...history].reverse().find((m) => m.role === 'user');
     const actionResult = lastUserMessage ? await tryHandleAction(lastUserMessage.content, userId) : null;
     if (actionResult) {
@@ -114,7 +114,7 @@ export async function runOrchestrator({ userId, conversationId, systemPrompt, hi
  * token), then makes one more provider call so the final reply reads
  * naturally instead of echoing the tool's raw content.
  */
-export async function executeConfirmedToolCall({ userId, systemPrompt, history, toolName, toolArgs, onToken }) {
+export async function executeConfirmedToolCall({ userId, systemPrompt, history, toolName, toolArgs, toolCallRaw, onToken }) {
   const tool = getToolHandler(toolName);
   if (!tool) throw new Error(`Unknown tool "${toolName}"`);
 
@@ -124,11 +124,18 @@ export async function executeConfirmedToolCall({ userId, systemPrompt, history, 
   const messages = [
     { role: 'system', content: systemPrompt },
     ...history,
-    { role: 'assistant', content: '', tool_calls: [{ function: { name: toolName, arguments: toolArgs } }] },
+    // toolCallRaw is the exact tool_call entry the model originally
+    // returned (persisted verbatim in ai_pending_actions when the
+    // destructive gate paused the turn) — reusing it, not reconstructing a
+    // bare {function:{name,arguments}}, matters for Gemini specifically:
+    // it carries a thoughtSignature the model requires to be echoed back
+    // on any replayed function-call part (confirmed live — a
+    // freshly-built tool_calls entry with no signature gets rejected).
+    { role: 'assistant', content: '', tool_calls: [toolCallRaw || { function: { name: toolName, arguments: toolArgs } }] },
     { role: 'tool', content: JSON.stringify({ content: result.content }) },
   ];
   const message =
-    provider.name === 'ollama' ? await provider.chatStream({ messages }, onToken) : await provider.chat({ messages });
+    provider.name === 'gemini' ? await provider.chatStream({ messages }, onToken) : await provider.chat({ messages });
 
   return {
     reply: message.content || result.content,

@@ -23,30 +23,35 @@ async function checkRedis() {
   }
 }
 
-async function checkOllama() {
-  if (env.aiEngine.provider !== 'ollama') {
-    return { name: 'Ollama', healthy: null, note: `AI_ENGINE_PROVIDER is "${env.aiEngine.provider}", not checked` };
+// Config-presence check, not a live connectivity probe — unlike Ollama
+// (local, free, so a real /api/version call every 15s was cheap), Gemini is
+// a metered remote API and this page polls every 15s (WebsitePage.tsx); a
+// real generateContent call on that cadence would burn quota just to
+// render a status dot. Reporting `healthy: null` + a note when unconfigured
+// mirrors the existing "provider not selected" pattern below rather than
+// fabricating a true/false connectivity result from nothing.
+function checkGemini() {
+  if (env.aiEngine.provider !== 'gemini') {
+    return { name: 'Gemini', healthy: null, note: `AI_ENGINE_PROVIDER is "${env.aiEngine.provider}", not checked` };
   }
-  const start = Date.now();
-  try {
-    const res = await fetch(`${env.aiEngine.ollamaBaseUrl}/api/version`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return { name: 'Ollama', healthy: true, latencyMs: Date.now() - start };
-  } catch (err) {
-    return { name: 'Ollama', healthy: false, error: err.message };
+  if (!env.aiEngine.geminiApiKey) {
+    return { name: 'Gemini', healthy: false, error: 'GEMINI_API_KEY is not set' };
   }
+  return { name: 'Gemini', healthy: null, note: 'API key configured (live connectivity not polled)' };
 }
 
 // This reports the real state of the services this app actually depends on
-// (DB/Redis/Ollama connectivity, this process's own uptime/memory). It does
-// NOT report VPS-level CPU/RAM/SSL/Nginx stats from the original spec's
-// "Website Manager" — this app isn't deployed anywhere with that kind of
-// access yet, and faking those numbers would be worse than not showing them.
+// (DB/Redis connectivity, Gemini configuration, this process's own
+// uptime/memory). It does NOT report VPS-level CPU/RAM/SSL/Nginx stats from
+// the original spec's "Website Manager" — this app isn't deployed anywhere
+// with that kind of access yet, and faking those numbers would be worse
+// than not showing them.
 export const health = asyncHandler(async (req, res) => {
-  const [postgres, redisCheck, ollama] = await Promise.all([checkPostgres(), checkRedis(), checkOllama()]);
+  const [postgres, redisCheck] = await Promise.all([checkPostgres(), checkRedis()]);
+  const gemini = checkGemini();
 
   res.json({
-    services: [postgres, redisCheck, ollama],
+    services: [postgres, redisCheck, gemini],
     process: {
       uptimeSeconds: Math.round(process.uptime()),
       memoryUsedMb: Math.round(process.memoryUsage().rss / 1024 / 1024),

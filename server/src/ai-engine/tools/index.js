@@ -26,7 +26,8 @@ export function getToolHandler(name) {
   return TOOLS_BY_NAME.get(name);
 }
 
-// Ollama's /api/chat `tools` param shape.
+// OpenAI/Ollama-style `tools` param shape — gemini.provider.js translates
+// this internally into Gemini's functionDeclarations shape.
 export function getToolDefinitionsForProvider() {
   return ALL_TOOLS.map((t) => ({
     type: 'function',

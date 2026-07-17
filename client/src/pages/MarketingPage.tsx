@@ -110,9 +110,7 @@ export function MarketingPage() {
           </Button>
         </form>
         {generate.isPending && (
-          <p className="mt-2 text-xs text-slate-500">
-            First generation after Ollama has been idle can take ~15-20s while the model warms up.
-          </p>
+          <p className="mt-2 text-xs text-slate-500">Generating…</p>
         )}
       </Card>
 

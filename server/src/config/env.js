@@ -48,10 +48,11 @@ export const env = {
   },
 
   aiEngine: {
-    provider: process.env.AI_ENGINE_PROVIDER || 'stub',
-    ollamaBaseUrl: process.env.OLLAMA_BASE_URL || 'http://localhost:11434',
-    ollamaChatModel: process.env.OLLAMA_CHAT_MODEL || 'qwen3',
-    ollamaEmbedModel: process.env.OLLAMA_EMBED_MODEL || 'nomic-embed-text',
+    provider: process.env.AI_ENGINE_PROVIDER || 'gemini',
+    geminiApiKey: process.env.GEMINI_API_KEY || null,
+    geminiChatModel: process.env.GEMINI_CHAT_MODEL || 'gemini-3.1-flash-lite',
+    geminiEmbedModel: process.env.GEMINI_EMBED_MODEL || 'gemini-embedding-001',
+    geminiLiveModel: process.env.GEMINI_LIVE_MODEL || 'gemini-3.1-flash-live-preview',
   },
 
   // Optional — the Research Agent only performs live web search when this is
@@ -59,16 +60,5 @@ export const env = {
   // return an explanatory message instead of an LLM hallucinating results.
   search: {
     tavilyApiKey: process.env.TAVILY_API_KEY || null,
-  },
-
-  // Voice: fully local (whisper.cpp for STT, Piper for TTS), vendored under
-  // server/vendor/ rather than a system install — see scripts/setup-voice.sh.
-  // Voice endpoints degrade gracefully (503 with a clear message) if these
-  // binaries/models aren't present rather than crashing the server.
-  voice: {
-    whisperServerHost: process.env.WHISPER_SERVER_HOST || '127.0.0.1',
-    whisperServerPort: Number(process.env.WHISPER_SERVER_PORT || 8090),
-    whisperModel: process.env.WHISPER_MODEL || 'ggml-base.en.bin',
-    piperVoice: process.env.PIPER_VOICE || 'en_US-lessac-medium',
   },
 };

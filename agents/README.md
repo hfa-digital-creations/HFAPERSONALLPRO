@@ -17,7 +17,7 @@ deliberately deferred until there's a real need for one):
   never fabricates results when no key is set.
 
 All three run inline in the API process behind the shared provider
-interface in `server/src/ai-engine/index.js` (`stub` or `ollama`).
+interface in `server/src/ai-engine/index.js` (`stub` or `gemini`).
 
 As later phases land, more specialized agents (Sales, Developer, Finance,
 HR, Social, Meeting, Automation…) will be added the same way, sharing the

@@ -18,8 +18,8 @@ import {
  * Lightweight intent router for the CEO Agent's example flows from the
  * product spec ("Create quotation for AM Properties.", "Show pending
  * quotations."). This is now specifically the fallback path for the `stub`
- * AI provider (no tool-calling capability, used when Ollama isn't running)
- * — the `ollama` provider goes through the real tool-calling orchestrator
+ * AI provider (no tool-calling capability, used when no Gemini key is set)
+ * — the `gemini` provider goes through the real tool-calling orchestrator
  * (server/src/ai-engine/orchestrator.js + tools/) instead, which handles
  * arbitrary phrasing and isn't limited to these fixed patterns. The action
  * bodies themselves live in actionLogic.js and are shared by both paths.

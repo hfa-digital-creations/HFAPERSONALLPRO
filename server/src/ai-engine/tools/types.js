@@ -1,6 +1,6 @@
 /**
  * @typedef {Object} ToolDefinition
- * @property {string} name - unique snake_case name, exactly what the LLM calls (Ollama function-calling)
+ * @property {string} name - unique snake_case name, exactly what the LLM calls (Gemini function-calling)
  * @property {string} module - which module this belongs to (used for the Phase 31 "thinking…" label lookup)
  * @property {string} description - shown to the LLM verbatim; be precise about what it does and when to use it
  * @property {boolean} destructive - if true, the orchestrator pauses for user confirmation instead of executing

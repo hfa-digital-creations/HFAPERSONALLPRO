@@ -53,29 +53,23 @@ npm run dev
 
 ## AI engine
 
-`.env.example` defaults to `AI_ENGINE_PROVIDER=stub` so a fresh clone runs
-without any extra setup. For real responses, install
-[Ollama](https://ollama.com), pull the two models, and set
-`AI_ENGINE_PROVIDER=ollama`:
-
-```bash
-ollama pull qwen3
-ollama pull nomic-embed-text
-```
+`.env.example` defaults to `AI_ENGINE_PROVIDER=gemini`. Get a real API key
+from [Google AI Studio](https://aistudio.google.com/apikey) and set
+`GEMINI_API_KEY` in `.env` — chat, tool-calling, embeddings, and the
+realtime voice assistant all run on Gemini (`gemini-3.5-flash` for text,
+`gemini-embedding-001` for embeddings, `gemini-3.1-flash-live-preview` for
+voice).
 
 Notes from getting this running:
 
-- The first request after Ollama starts pays a one-time model-load cost
-  (tens of seconds on an 8GB GPU with qwen3's ~5GB weights); subsequent
-  requests are fast (~1-3s) while the model stays warm.
-- `server/src/ai-engine/providers/ollama.provider.js` sends `think: false`
-  — qwen3's reasoning/"thinking" mode roughly 10x's latency for little
-  benefit on short assistant replies. Remove that flag if you want visible
-  chain-of-thought instead of speed.
 - Set `AI_ENGINE_PROVIDER=stub` to fall back to canned replies + deterministic
-  embeddings (useful for working on the app without a GPU/Ollama running —
-  the whole chat → memory → pgvector pipeline still works, just not with
-  real model output).
+  embeddings (useful for working on the app without a real API key — the
+  whole chat → memory → pgvector pipeline still works, just not with real
+  model output).
+- If you switch an existing database from an older Ollama-based setup,
+  existing `ai_memory`/`knowledge_chunks` rows were embedded with a
+  different model and are no longer numerically comparable — run
+  `node server/src/scripts/reembed.js` once after adding the key.
 
 ## Research Agent
 

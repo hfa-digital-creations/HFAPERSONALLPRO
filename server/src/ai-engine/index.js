@@ -1,10 +1,10 @@
 import { env } from '../config/env.js';
 import { stubProvider } from './providers/stub.provider.js';
-import { ollamaProvider } from './providers/ollama.provider.js';
+import { geminiProvider } from './providers/gemini.provider.js';
 
 const providers = {
   stub: stubProvider,
-  ollama: ollamaProvider,
+  gemini: geminiProvider,
 };
 
 export function getAiProvider() {

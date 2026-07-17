@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 const EMBED_DIM = 768;
 
 const CANNED_REPLIES = [
-  (msg) => `Got it — noted: "${msg}". (Running on the stub AI engine; switch AI_ENGINE_PROVIDER=ollama once a local model is running to get real reasoning here.)`,
+  (msg) => `Got it — noted: "${msg}". (Running on the stub AI engine; set GEMINI_API_KEY and AI_ENGINE_PROVIDER=gemini to get real reasoning here.)`,
   (msg) => `Understood. I would normally act on "${msg}" using the CEO agent, but I'm currently answering from the stub provider for development purposes.`,
 ];
 

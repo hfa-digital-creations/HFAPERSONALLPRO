@@ -7,7 +7,7 @@ import { createProposalFromDealRecord } from '../controllers/deals.controller.js
  * Pure business-logic bodies behind every CEO Agent action — extracted out
  * of actions.js (the regex router) so both the regex router (still the
  * stub-provider fallback, since stub has no tool-calling capability) and
- * the tool registry (server/src/ai-engine/tools/*.js, real Ollama
+ * the tool registry (server/src/ai-engine/tools/*.js, real Gemini
  * function-calling) call the exact same functions instead of forking
  * logic. Mirrors this project's existing createInvoiceRecord/
  * createProposalRecord extraction pattern (Phases 9–11).

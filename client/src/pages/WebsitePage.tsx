@@ -80,7 +80,7 @@ export function WebsitePage() {
       </Card>
 
       <Card className="text-xs text-slate-500">
-        This page reports real connectivity to Postgres, Redis, and Ollama, plus this Node process's own
+        This page reports real connectivity to Postgres and Redis, Gemini's configuration status, plus this Node process's own
         uptime/memory — not VPS-level CPU/RAM/SSL/Nginx stats, since this app isn't deployed to a VPS yet. That
         monitoring gets built in Phase 5 when there's an actual server to monitor.
       </Card>
