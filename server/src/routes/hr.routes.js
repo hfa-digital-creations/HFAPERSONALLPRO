@@ -91,6 +91,7 @@ import {
   listEmployeeAssets,
   listAssetHistory,
 } from '../controllers/asset.controller.js';
+import { getHrDashboard } from '../controllers/dashboard.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
@@ -98,6 +99,8 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 
 export const hrRouter = Router();
 
 hrRouter.use(requireAuth);
+
+hrRouter.get('/dashboard', getHrDashboard);
 
 hrRouter.get('/departments', listDepartments);
 hrRouter.post('/departments', createDepartment);

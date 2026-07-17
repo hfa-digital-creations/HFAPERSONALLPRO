@@ -25,3 +25,162 @@ export const getDashboardSummary = asyncHandler(async (req, res) => {
     notifications: notifications.rows,
   });
 });
+
+// HR Dashboard (Phase 43): one aggregation endpoint for the HR Dashboard
+// tab. Every number here is a real, directly computable query against
+// tables built in Phases 35-42 -- no new tables, no fabricated metrics.
+// Notably absent: an "employee satisfaction score" (no survey/pulse-check
+// mechanism exists anywhere in this app to source one from) and a rolling
+// 12-month attrition rate (would need parsing employee_events descriptions
+// for status-change dates, which is fragile) -- attritionRate below is
+// deliberately an honest all-time ratio instead.
+export const getHrDashboard = asyncHandler(async (req, res) => {
+  const [
+    headcountResult,
+    newJoinersResult,
+    onLeaveTodayResult,
+    attendanceTodayResult,
+    birthdaysResult,
+    anniversariesResult,
+    holidaysResult,
+    openJobOpeningsResult,
+    pendingLeavesResult,
+    pendingCorrectionsResult,
+    pendingReimbursementsResult,
+    lastPayrollRunResult,
+    departmentDistributionResult,
+    genderDistributionResult,
+    employeeGrowthResult,
+    attritionResult,
+    salaryAnalyticsResult,
+  ] = await Promise.all([
+    query(
+      `SELECT COUNT(*)::int AS total,
+         COUNT(*) FILTER (WHERE status = 'active')::int AS active
+       FROM employees`
+    ),
+    query(
+      `SELECT COUNT(*)::int AS count FROM employees
+       WHERE date_trunc('month', joined_on) = date_trunc('month', CURRENT_DATE)`
+    ),
+    query(
+      `SELECT COUNT(DISTINCT employee_id)::int AS count FROM leaves
+       WHERE status = 'approved' AND CURRENT_DATE BETWEEN start_date AND end_date`
+    ),
+    // is_late computed entirely in SQL (::time extraction), same reasoning
+    // as getAttendanceReport in hr.controller.js -- avoids the JS-vs-SQL
+    // timezone mismatch already found and fixed in that phase.
+    query(
+      `SELECT COUNT(*)::int AS checked_in,
+         COUNT(*) FILTER (
+           WHERE s.start_time < s.end_time AND a.check_in::time > s.start_time
+         )::int AS late_count
+       FROM attendance a
+       LEFT JOIN employees e ON e.id = a.employee_id
+       LEFT JOIN shifts s ON s.id = e.shift_id
+       WHERE a.work_date = CURRENT_DATE AND a.check_in IS NOT NULL`
+    ),
+    query(
+      `SELECT id, name, dob FROM employees
+       WHERE dob IS NOT NULL AND status = 'active'
+         AND (EXTRACT(DOY FROM (dob + ((EXTRACT(YEAR FROM CURRENT_DATE) - EXTRACT(YEAR FROM dob)) || ' years')::interval))
+              - EXTRACT(DOY FROM CURRENT_DATE)) BETWEEN 0 AND 7
+       ORDER BY (EXTRACT(DOY FROM (dob + ((EXTRACT(YEAR FROM CURRENT_DATE) - EXTRACT(YEAR FROM dob)) || ' years')::interval)) - EXTRACT(DOY FROM CURRENT_DATE)) ASC`
+    ),
+    query(
+      `SELECT id, name, joined_on FROM employees
+       WHERE joined_on IS NOT NULL AND status = 'active'
+         AND EXTRACT(YEAR FROM CURRENT_DATE) - EXTRACT(YEAR FROM joined_on) >= 1
+         AND (EXTRACT(DOY FROM (joined_on + ((EXTRACT(YEAR FROM CURRENT_DATE) - EXTRACT(YEAR FROM joined_on)) || ' years')::interval))
+              - EXTRACT(DOY FROM CURRENT_DATE)) BETWEEN 0 AND 7
+       ORDER BY (EXTRACT(DOY FROM (joined_on + ((EXTRACT(YEAR FROM CURRENT_DATE) - EXTRACT(YEAR FROM joined_on)) || ' years')::interval)) - EXTRACT(DOY FROM CURRENT_DATE)) ASC`
+    ),
+    query(
+      `SELECT id, name, holiday_date FROM holidays
+       WHERE holiday_date BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '30 days'
+       ORDER BY holiday_date ASC`
+    ),
+    query(`SELECT COUNT(*)::int AS count FROM job_openings WHERE status = 'open'`),
+    query(`SELECT COUNT(*)::int AS count FROM leaves WHERE status = 'pending'`),
+    query(`SELECT COUNT(*)::int AS count FROM attendance_corrections WHERE status = 'pending'`),
+    query(`SELECT COUNT(*)::int AS count FROM reimbursements WHERE status = 'pending'`),
+    query(
+      `SELECT pr.id, pr.period_month, pr.period_year, pr.run_date,
+         COUNT(p.id)::int AS employee_count, COALESCE(SUM(p.net_pay), 0) AS total_net_pay
+       FROM payroll_runs pr
+       LEFT JOIN payslips p ON p.payroll_run_id = pr.id
+       GROUP BY pr.id
+       ORDER BY pr.period_year DESC, pr.period_month DESC
+       LIMIT 1`
+    ),
+    query(
+      `SELECT COALESCE(d.name, 'Unassigned') AS name, COUNT(*)::int AS value
+       FROM employees e
+       LEFT JOIN departments d ON d.id = e.department_id
+       WHERE e.status = 'active'
+       GROUP BY d.name
+       ORDER BY value DESC`
+    ),
+    query(
+      `SELECT COALESCE(NULLIF(gender, ''), 'Unspecified') AS name, COUNT(*)::int AS value
+       FROM employees
+       WHERE status = 'active'
+       GROUP BY COALESCE(NULLIF(gender, ''), 'Unspecified')
+       ORDER BY value DESC`
+    ),
+    query(
+      `SELECT to_char(gs.month, 'Mon YYYY') AS month, COALESCE(hires.count, 0) AS count
+       FROM generate_series(date_trunc('month', CURRENT_DATE) - INTERVAL '5 months', date_trunc('month', CURRENT_DATE), '1 month') AS gs(month)
+       LEFT JOIN (
+         SELECT date_trunc('month', joined_on) AS month, COUNT(*)::int AS count
+         FROM employees
+         WHERE joined_on >= date_trunc('month', CURRENT_DATE) - INTERVAL '5 months'
+         GROUP BY date_trunc('month', joined_on)
+       ) hires ON hires.month = gs.month
+       ORDER BY gs.month ASC`
+    ),
+    query(
+      `SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE status = 'offboarded')::int AS offboarded
+       FROM employees`
+    ),
+    query(
+      `SELECT COALESCE(SUM(monthly_salary), 0) AS total, COALESCE(AVG(monthly_salary), 0) AS avg
+       FROM employees WHERE status = 'active'`
+    ),
+  ]);
+
+  const headcount = headcountResult.rows[0];
+  const attrition = attritionResult.rows[0];
+  const salary = salaryAnalyticsResult.rows[0];
+
+  res.json({
+    totalEmployees: headcount.total,
+    activeEmployees: headcount.active,
+    newJoinersThisMonth: newJoinersResult.rows[0].count,
+    onLeaveToday: onLeaveTodayResult.rows[0].count,
+    todayAttendance: {
+      checkedIn: attendanceTodayResult.rows[0].checked_in,
+      lateCount: attendanceTodayResult.rows[0].late_count,
+    },
+    birthdaysThisWeek: birthdaysResult.rows,
+    workAnniversariesThisWeek: anniversariesResult.rows,
+    upcomingHolidays: holidaysResult.rows,
+    openJobOpenings: openJobOpeningsResult.rows[0].count,
+    pendingApprovals: {
+      leaves: pendingLeavesResult.rows[0].count,
+      corrections: pendingCorrectionsResult.rows[0].count,
+      reimbursements: pendingReimbursementsResult.rows[0].count,
+    },
+    lastPayrollRun: lastPayrollRunResult.rows[0] || null,
+    departmentDistribution: departmentDistributionResult.rows,
+    genderDistribution: genderDistributionResult.rows,
+    employeeGrowth: employeeGrowthResult.rows,
+    // All-time ratio (offboarded / all employee records ever created), not
+    // a rolling 12-month rate -- see the module-level comment.
+    attritionRate: attrition.total > 0 ? Number(((attrition.offboarded / attrition.total) * 100).toFixed(1)) : 0,
+    salaryAnalytics: {
+      totalMonthlySalary: salary.total,
+      avgSalary: Number(salary.avg),
+    },
+  });
+});

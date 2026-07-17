@@ -1,6 +1,6 @@
 import { Fragment, type FormEvent, type MouseEvent, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, FileText, LogIn, LogOut, Users, Calendar, CalendarDays, Wallet, Download, Trash2, Network, UserPlus, Package, LifeBuoy } from 'lucide-react';
+import { Plus, FileText, LogIn, LogOut, Users, Calendar, CalendarDays, Wallet, Download, Trash2, Network, UserPlus, Package, LifeBuoy, LayoutDashboard } from 'lucide-react';
 import { api } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { confirmAction } from '@/store/confirm.store';
@@ -12,6 +12,7 @@ import { LeaveCalendarTab } from '@/components/hr/LeaveCalendarTab';
 import { RecruitmentTab } from '@/components/hr/RecruitmentTab';
 import { AssetsTab } from '@/components/hr/AssetsTab';
 import { HelpDeskTab } from '@/components/hr/HelpDeskTab';
+import { DashboardTab } from '@/components/hr/DashboardTab';
 import { EmployeeProfileDrawer } from '@/components/hr/EmployeeProfileDrawer';
 import { OrgChartTab } from '@/components/hr/OrgChartTab';
 
@@ -1156,9 +1157,10 @@ function ReimbursementsCard() {
 
 export function HrPage() {
   const [tab, setTab] = useState<
-    'employees' | 'orgchart' | 'attendance' | 'leaves' | 'leavecalendar' | 'payroll' | 'recruitment' | 'assets' | 'helpdesk'
-  >('employees');
+    'dashboard' | 'employees' | 'orgchart' | 'attendance' | 'leaves' | 'leavecalendar' | 'payroll' | 'recruitment' | 'assets' | 'helpdesk'
+  >('dashboard');
   const TABS = [
+    { key: 'dashboard' as const, label: 'Dashboard', icon: LayoutDashboard },
     { key: 'employees' as const, label: 'Employees', icon: Users },
     { key: 'orgchart' as const, label: 'Org Chart', icon: Network },
     { key: 'attendance' as const, label: 'Attendance', icon: LogIn },
@@ -1192,6 +1194,7 @@ export function HrPage() {
         ))}
       </div>
 
+      {tab === 'dashboard' && <DashboardTab />}
       {tab === 'employees' && <EmployeesTab />}
       {tab === 'orgchart' && <OrgChartTab />}
       {tab === 'attendance' && <AttendanceTab />}

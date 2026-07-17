@@ -47,7 +47,8 @@ unmaintainable monolith.
 | **Phase 39** | Enterprise HRMS, part 5: recruitment & onboarding (job openings, candidate pipeline, resume storage, interviews/feedback, offer letters, employee conversion + onboarding checklist) | ✅ Built |
 | **Phase 40** | Enterprise HRMS, part 6: performance management (goals, self/manager/peer reviews, ratings, promotion/increment/PIP recommendations) | ✅ Built |
 | **Phase 41** | Enterprise HRMS, part 7: asset management (inventory, auto-tagging, assignment/return with full history) | ✅ Built |
-| **Phase 42** | Enterprise HRMS, part 8: HR help desk (extends the existing support_tickets module with HR categories rather than a parallel system) | ✅ Built (this commit) |
+| **Phase 42** | Enterprise HRMS, part 8: HR help desk (extends the existing support_tickets module with HR categories rather than a parallel system) | ✅ Built |
+| **Phase 43** | Enterprise HRMS, part 9 (final): HR dashboard & analytics (KPI cards, department/gender distribution, employee growth, attendance heatmap, honest all-time attrition rate, AI HR Insights) | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -1698,6 +1699,69 @@ mistake in a future letter body can't crash the request again.
 - **Not built in this phase**: the HR analytics dashboard remains
   Phase 43, the last phase of this roadmap.
 
+## What "Phase 43 built" means concretely
+
+- **One aggregation endpoint, not a dozen** — `GET /hr/dashboard` runs
+  17 queries in parallel and returns every KPI the tab needs in a
+  single round trip: headcount, new joiners, on-leave-today, today's
+  attendance + late count, birthdays/anniversaries in the next 7 days,
+  upcoming holidays, open job openings, pending approvals (leaves +
+  corrections + reimbursements), the last payroll run, department/
+  gender distribution, 6-month employee growth, attrition rate, and
+  salary analytics — no new tables, every number computed live from
+  Phases 35-42's existing data.
+- **Two real SQL bugs caught by curl before they ever reached the
+  browser**: the employee-growth query joined a `generate_series`
+  alias against itself using an ambiguous bare `month` column name
+  (fixed by aliasing the series as `gs(month)` and qualifying both
+  sides of the join); the gender-distribution query tried to
+  `GROUP BY` the `SELECT` list's alias name for a `COALESCE(NULLIF(...))`
+  expression, which Postgres rejected — fixed by repeating the full
+  expression in `GROUP BY`. Both were caught by running each query
+  directly against Postgres before trusting the endpoint, the same
+  discipline used throughout this arc.
+- **A real edge case caught by seeding actual data, not by inspection**:
+  an employee created today initially showed up in "work anniversaries
+  this week" — technically correct by the DOY-offset math (their
+  0th anniversary is today), but not what "anniversary" means to a
+  human. Fixed by requiring at least one full year to have passed
+  before an employee's join-day counts as an anniversary; birthdays
+  don't need the equivalent guard since employees are never dated from
+  their own birth year in that calculation.
+- **Attendance heatmap reuses Phase 37's `GET /hr/attendance/report`
+  endpoint unchanged** — no new backend aggregation, exactly as
+  scoped. The client fetches the last 30 days, buckets late check-ins
+  per day, and renders a plain-CSS intensity grid (same component
+  style as `LeaveCalendarTab.tsx`'s month grid).
+- **"AI HR Insights" is real, not fabricated**: instead of a second
+  AI-summarization pipeline duplicating the existing orchestrator, the
+  card surfaces example prompts for the AI CEO assistant, which
+  already has live, grounded tools across every HR phase (leave
+  balance, attendance, salary breakdown, performance, assets, open
+  tickets). No new AI code path was introduced.
+- **Two items named and deliberately not built**: an "Employee
+  Satisfaction Score" (no survey/pulse-check mechanism exists anywhere
+  in this app to source a real number from) and a rolling 12-month
+  attrition rate (would require parsing `employee_events` description
+  text for status-change dates, which is fragile). `attritionRate`
+  ships as an honestly-labeled all-time ratio
+  (`offboarded ÷ all employee records ever created × 100`) instead of
+  a falsely-precise windowed figure.
+- **Verified live**: seeded a real department, two employees (one with
+  a birthday and a 3-year-old join date within the next 7 days, one
+  joining today), an approved leave spanning today, a pending leave/
+  correction/reimbursement, and a real payroll run — confirmed every
+  number in the `GET /hr/dashboard` response matched what was actually
+  created, then confirmed the same numbers rendered correctly in the
+  browser (KPI cards, empty-state charts, the heatmap grid, and the AI
+  Insights card), then fully cleaned up all seeded data including an
+  orphaned Finance expense row left behind by the payroll-run delete
+  (payroll run deletion cascades the run and payslips but not the
+  Finance expense it created — cleaned up directly).
+- **This is the last phase of the originally-approved 9-phase HRMS
+  roadmap (35-43)** — every phase from Employee Master through HR
+  Dashboard & Analytics has now shipped.
+
 ## Explicitly not built yet
 
 Payroll (12), Support Tickets (13), and the entire Work OS module
@@ -1716,9 +1780,10 @@ on what's already built:**
   project; the original spec's full workspace-level, multi-channel,
   threaded system (like Slack) is a larger, separate feature on top of it.
 - **Broader AI tool coverage**: Phase 28's tool registry covers Projects/
-  CRM/Finance/Navigation/Search as a first slice on a now-proven pattern —
-  extending it to HR, Support, Marketing, Automation, Documents, and
-  Analytics is repetitive work on the existing shape, not a new design.
+  CRM/Finance/Navigation/Search/HR (extended across Phases 35-42) as a
+  proven pattern — extending it further to Support, Marketing,
+  Automation, Documents, and Analytics is repetitive work on the
+  existing shape, not a new design.
 - **Local voice-stack upgrade** (the "voice stack second" track explicitly
   deferred at the start of the Phase 27–32 arc): swapping the continuous-
   whisper-substring wake word for a real always-on detector (e.g.
