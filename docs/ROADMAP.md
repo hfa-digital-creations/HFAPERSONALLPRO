@@ -43,7 +43,8 @@ unmaintainable monolith.
 | **Phase 35** | Enterprise HRMS, part 1: employee master & org structure (departments/branches/designations, full profile, documents, org chart, timeline) | ✅ Built |
 | **Phase 36** | Enterprise HRMS, part 2: leave management overhaul (leave types, computed balances, holiday calendar, leave calendar view) | ✅ Built |
 | **Phase 37** | Enterprise HRMS, part 3: attendance & shift management (shift assignment, geolocation capture, correction requests, attendance reports) | ✅ Built |
-| **Phase 38** | Enterprise HRMS, part 4: payroll & salary structure (configurable components, itemized payslips, reimbursements, bank transfer export) | ✅ Built (this commit) |
+| **Phase 38** | Enterprise HRMS, part 4: payroll & salary structure (configurable components, itemized payslips, reimbursements, bank transfer export) | ✅ Built |
+| **Phase 39** | Enterprise HRMS, part 5: recruitment & onboarding (job openings, candidate pipeline, resume storage, interviews/feedback, offer letters, employee conversion + onboarding checklist) | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -1523,6 +1524,61 @@ mistake in a future letter body can't crash the request again.
 - **Not built in this phase**: recruitment/onboarding, performance
   reviews, asset management, HR help desk, and the analytics dashboard
   remain Phase 39-43 per the roadmap.
+
+## What "Phase 39 built" means concretely
+
+- **Genuinely greenfield** — confirmed by search before starting, nothing
+  recruitment-related existed anywhere in the codebase. New
+  `server/src/controllers/recruitment.controller.js` (a separate file
+  from the already-1000+-line `hr.controller.js`, mirroring how the
+  Projects module already splits across `projects.controller.js`/
+  `projectChat.controller.js`/`projectDocs.controller.js` under one
+  router) covers job openings, candidates, interviews, feedback, and the
+  offer-to-onboarding bridge.
+- **Resume storage, not resume parsing.** Upload/download only, via the
+  same MinIO/multer pattern as employee documents. AI resume
+  screening/ranking were explicitly scoped out: this app has no PDF
+  text-extraction library (`pdf-lib` only *writes* PDFs), and faking a
+  screening result without real extraction would be exactly the kind of
+  fabricated AI feature this whole arc has consistently refused to ship.
+- **Candidate offer letters reuse the existing employee offer-letter PDF
+  renderer completely unchanged** — `generateOfferLetterFiles` was
+  already duck-typed against `{id, name, role_title, department,
+  joined_on, monthly_salary}` rather than an `employees` row, so a
+  candidate object built from the job opening's title/department slots
+  in directly. Verified by actually reading the rendered PDF: correct
+  name, position, department, proposed start date, and salary.
+- **The offer -> onboarding bridge creates a real `employees` row**,
+  not a placeholder — `convertCandidateToEmployee` runs in a transaction
+  reusing the same employee-code-sequence pattern `createEmployee`
+  established in Phase 35, logs a `joined` timeline event, marks the
+  candidate `hired` with a `converted_employee_id` back-reference, is
+  guarded against double-conversion (verified live: a second attempt
+  correctly returns 409), and seeds a 5-item editable onboarding
+  checklist (not a fabricated policy — same "admin-editable default"
+  stance as every other seeded list this arc). Verified end-to-end
+  through the real UI: job opening -> candidate -> resume upload ->
+  interview -> feedback -> status change -> convert -> the new employee
+  appears in the Employees tab with the checklist visible and toggleable
+  in its profile drawer.
+- **A real bug caught by actually driving the browser, not just
+  checking for console errors**: the "Convert to Employee" confirmation
+  dialog showed a button labeled "Delete" — `confirmAction()`'s
+  `confirmLabel` defaults to `'Delete'` when not explicitly set (it's
+  primarily used for delete flows elsewhere in this app), and this call
+  site never overrode it. A live browser test blocked on exactly this —
+  clicking a `Delete`-labeled button was never going to match a script
+  looking for a `Convert` action — surfacing a real, user-facing
+  mislabeling before it shipped. Fixed by passing `confirmLabel:
+  'Convert'` explicitly.
+- **AI tool registry gained `list_open_job_openings` and
+  `get_candidate_pipeline_summary`** — read-only, matching this arc's
+  established scope for AI tools (safe reads; consequential actions like
+  conversion stay a deliberate human action in the UI). Verified live
+  through `POST /ai/chat` for both.
+- **Not built in this phase**: performance reviews, asset management,
+  HR help desk, and the analytics dashboard remain Phase 40-43 per the
+  roadmap.
 
 ## Explicitly not built yet
 

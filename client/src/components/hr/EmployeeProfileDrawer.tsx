@@ -71,6 +71,12 @@ interface SalaryStructureRow {
   amount: string;
 }
 
+interface OnboardingTask {
+  id: string;
+  task: string;
+  is_done: boolean;
+}
+
 const STATUS_OPTIONS = ['active', 'probation', 'notice_period', 'on_leave', 'offboarded', 'terminated', 'retired'];
 
 const TABS = [
@@ -217,6 +223,18 @@ export function EmployeeProfileDrawer({ employeeId, onClose }: { employeeId: str
           .map((r) => ({ salaryComponentId: r.salaryComponentId, amount: Number(r.amount) })),
       }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['hr-employee-salary-structure', employeeId] }),
+  });
+
+  const { data: onboardingData } = useQuery<{ tasks: OnboardingTask[] }>({
+    queryKey: ['hr-employee-onboarding-tasks', employeeId],
+    queryFn: async () => (await api.get(`/hr/employees/${employeeId}/onboarding-tasks`)).data,
+    enabled: tab === 'employment',
+  });
+
+  const toggleOnboardingTask = useMutation({
+    mutationFn: async ({ taskId, isDone }: { taskId: string; isDone: boolean }) =>
+      api.patch(`/hr/onboarding-tasks/${taskId}`, { isDone }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['hr-employee-onboarding-tasks', employeeId] }),
   });
 
   function addSalaryRow() {
@@ -443,6 +461,7 @@ export function EmployeeProfileDrawer({ employeeId, onClose }: { employeeId: str
               )}
 
               {tab === 'employment' && (
+                <div className="space-y-5">
                 <form onSubmit={handleEmploymentSubmit} className="space-y-3">
                   <label className="block text-xs uppercase text-slate-500">Date of Birth</label>
                   <Input type="date" value={form.dob || ''} onChange={(e) => setForm((f) => ({ ...f, dob: e.target.value }))} />
@@ -488,6 +507,25 @@ export function EmployeeProfileDrawer({ employeeId, onClose }: { employeeId: str
                     {update.isPending ? 'Saving…' : 'Save'}
                   </Button>
                 </form>
+
+                {onboardingData && onboardingData.tasks.length > 0 && (
+                  <div>
+                    <p className="mb-1 text-xs uppercase text-slate-500">Onboarding Checklist</p>
+                    <div className="space-y-1 rounded-lg border border-surface-border p-2">
+                      {onboardingData.tasks.map((t) => (
+                        <label key={t.id} className="flex items-center gap-2 text-xs text-slate-300">
+                          <input
+                            type="checkbox"
+                            checked={t.is_done}
+                            onChange={(e) => toggleOnboardingTask.mutate({ taskId: t.id, isDone: e.target.checked })}
+                          />
+                          <span className={t.is_done ? 'text-slate-500 line-through' : ''}>{t.task}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                </div>
               )}
 
               {tab === 'bank' && (

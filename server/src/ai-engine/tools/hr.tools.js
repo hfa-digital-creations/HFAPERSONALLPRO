@@ -231,4 +231,49 @@ export const hrTools = [
       };
     },
   },
+  {
+    name: 'list_open_job_openings',
+    module: 'hr',
+    description: 'List currently open job openings, with candidate counts.',
+    destructive: false,
+    parameters: { type: 'object', properties: {} },
+    handler: async () => {
+      const { rows } = await query(
+        `SELECT jo.title, jo.openings_count, d.name AS department_name,
+           (SELECT COUNT(*)::int FROM candidates c WHERE c.job_opening_id = jo.id) AS candidate_count
+         FROM job_openings jo
+         LEFT JOIN departments d ON d.id = jo.department_id
+         WHERE jo.status = 'open'
+         ORDER BY jo.created_at DESC`
+      );
+      if (rows.length === 0) return { content: 'No open job openings right now.' };
+      const lines = rows.map(
+        (r) => `- ${r.title}${r.department_name ? ` (${r.department_name})` : ''}: ${r.candidate_count} candidate(s), ${r.openings_count} opening(s)`
+      );
+      return { content: `${rows.length} open job opening(s):\n${lines.join('\n')}`, meta: { kind: 'job_openings', openings: rows } };
+    },
+  },
+  {
+    name: 'get_candidate_pipeline_summary',
+    module: 'hr',
+    description: 'Report how many candidates are at each pipeline stage (applied/screening/interview/offer/hired/rejected), optionally for one job opening.',
+    destructive: false,
+    parameters: {
+      type: 'object',
+      properties: { jobOpeningTitle: { type: 'string', description: 'Optional job opening title or partial title to filter to' } },
+    },
+    handler: async (args) => {
+      const { rows } = await query(
+        `SELECT c.status, COUNT(*)::int AS count
+         FROM candidates c
+         JOIN job_openings jo ON jo.id = c.job_opening_id
+         WHERE ($1::text IS NULL OR jo.title ILIKE $1)
+         GROUP BY c.status`,
+        [args.jobOpeningTitle ? `%${args.jobOpeningTitle}%` : null]
+      );
+      if (rows.length === 0) return { content: 'No candidates found.' };
+      const lines = rows.map((r) => `- ${r.status}: ${r.count}`);
+      return { content: `Candidate pipeline:\n${lines.join('\n')}`, meta: { kind: 'pipeline_summary', stages: rows } };
+    },
+  },
 ];

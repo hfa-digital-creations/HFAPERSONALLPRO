@@ -55,6 +55,25 @@ import {
   updateReimbursementStatus,
   exportPayrollBankTransfer,
 } from '../controllers/hr.controller.js';
+import {
+  listJobOpenings,
+  createJobOpening,
+  updateJobOpeningStatus,
+  listCandidates,
+  createCandidate,
+  updateCandidateStatus,
+  downloadCandidateResume,
+  generateCandidateOfferLetter,
+  downloadCandidateOfferLetter,
+  scheduleInterview,
+  listInterviews,
+  updateInterviewStatus,
+  submitInterviewFeedback,
+  listInterviewFeedback,
+  convertCandidateToEmployee,
+  listOnboardingTasks,
+  toggleOnboardingTask,
+} from '../controllers/recruitment.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
@@ -126,3 +145,24 @@ hrRouter.get('/payroll/runs/:id', getPayrollRun);
 hrRouter.delete('/payroll/runs/:id', deletePayrollRun);
 hrRouter.get('/payroll/runs/:id/bank-transfer', exportPayrollBankTransfer);
 hrRouter.get('/payroll/payslips/:id/download', downloadPayslip);
+
+hrRouter.get('/job-openings', listJobOpenings);
+hrRouter.post('/job-openings', createJobOpening);
+hrRouter.patch('/job-openings/:id/status', updateJobOpeningStatus);
+
+hrRouter.get('/candidates', listCandidates);
+hrRouter.post('/candidates', upload.single('resume'), createCandidate);
+hrRouter.patch('/candidates/:id/status', updateCandidateStatus);
+hrRouter.get('/candidates/:id/resume', downloadCandidateResume);
+hrRouter.post('/candidates/:id/offer-letter', generateCandidateOfferLetter);
+hrRouter.get('/candidates/:id/offer-letter', downloadCandidateOfferLetter);
+hrRouter.post('/candidates/:id/convert', convertCandidateToEmployee);
+
+hrRouter.get('/interviews', listInterviews);
+hrRouter.post('/interviews', scheduleInterview);
+hrRouter.patch('/interviews/:id/status', updateInterviewStatus);
+hrRouter.post('/interviews/:id/feedback', submitInterviewFeedback);
+hrRouter.get('/interviews/:id/feedback', listInterviewFeedback);
+
+hrRouter.get('/employees/:id/onboarding-tasks', listOnboardingTasks);
+hrRouter.patch('/onboarding-tasks/:taskId', toggleOnboardingTask);

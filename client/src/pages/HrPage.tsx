@@ -1,6 +1,6 @@
 import { Fragment, type FormEvent, type MouseEvent, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, FileText, LogIn, LogOut, Users, Calendar, CalendarDays, Wallet, Download, Trash2, Network } from 'lucide-react';
+import { Plus, FileText, LogIn, LogOut, Users, Calendar, CalendarDays, Wallet, Download, Trash2, Network, UserPlus } from 'lucide-react';
 import { api } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { confirmAction } from '@/store/confirm.store';
@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { useDepartments, useDesignations, useLeaveTypes, useSalaryComponents } from '@/hooks/useHrLookups';
 import { LeaveCalendarTab } from '@/components/hr/LeaveCalendarTab';
+import { RecruitmentTab } from '@/components/hr/RecruitmentTab';
 import { EmployeeProfileDrawer } from '@/components/hr/EmployeeProfileDrawer';
 import { OrgChartTab } from '@/components/hr/OrgChartTab';
 
@@ -1152,9 +1153,9 @@ function ReimbursementsCard() {
 }
 
 export function HrPage() {
-  const [tab, setTab] = useState<'employees' | 'orgchart' | 'attendance' | 'leaves' | 'leavecalendar' | 'payroll'>(
-    'employees'
-  );
+  const [tab, setTab] = useState<
+    'employees' | 'orgchart' | 'attendance' | 'leaves' | 'leavecalendar' | 'payroll' | 'recruitment'
+  >('employees');
   const TABS = [
     { key: 'employees' as const, label: 'Employees', icon: Users },
     { key: 'orgchart' as const, label: 'Org Chart', icon: Network },
@@ -1162,6 +1163,7 @@ export function HrPage() {
     { key: 'leaves' as const, label: 'Leaves', icon: Calendar },
     { key: 'leavecalendar' as const, label: 'Leave Calendar', icon: CalendarDays },
     { key: 'payroll' as const, label: 'Payroll', icon: Wallet },
+    { key: 'recruitment' as const, label: 'Recruitment', icon: UserPlus },
   ];
 
   return (
@@ -1192,6 +1194,7 @@ export function HrPage() {
       {tab === 'leaves' && <LeavesTab />}
       {tab === 'leavecalendar' && <LeaveCalendarTab />}
       {tab === 'payroll' && <PayrollTab />}
+      {tab === 'recruitment' && <RecruitmentTab />}
     </div>
   );
 }
