@@ -1,6 +1,6 @@
 import { Fragment, type FormEvent, type MouseEvent, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, FileText, LogIn, LogOut, Users, Calendar, CalendarDays, Wallet, Download, Trash2, Network, UserPlus, Package } from 'lucide-react';
+import { Plus, FileText, LogIn, LogOut, Users, Calendar, CalendarDays, Wallet, Download, Trash2, Network, UserPlus, Package, LifeBuoy } from 'lucide-react';
 import { api } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { confirmAction } from '@/store/confirm.store';
@@ -11,6 +11,7 @@ import { useDepartments, useDesignations, useLeaveTypes, useSalaryComponents } f
 import { LeaveCalendarTab } from '@/components/hr/LeaveCalendarTab';
 import { RecruitmentTab } from '@/components/hr/RecruitmentTab';
 import { AssetsTab } from '@/components/hr/AssetsTab';
+import { HelpDeskTab } from '@/components/hr/HelpDeskTab';
 import { EmployeeProfileDrawer } from '@/components/hr/EmployeeProfileDrawer';
 import { OrgChartTab } from '@/components/hr/OrgChartTab';
 
@@ -1155,7 +1156,7 @@ function ReimbursementsCard() {
 
 export function HrPage() {
   const [tab, setTab] = useState<
-    'employees' | 'orgchart' | 'attendance' | 'leaves' | 'leavecalendar' | 'payroll' | 'recruitment' | 'assets'
+    'employees' | 'orgchart' | 'attendance' | 'leaves' | 'leavecalendar' | 'payroll' | 'recruitment' | 'assets' | 'helpdesk'
   >('employees');
   const TABS = [
     { key: 'employees' as const, label: 'Employees', icon: Users },
@@ -1166,6 +1167,7 @@ export function HrPage() {
     { key: 'payroll' as const, label: 'Payroll', icon: Wallet },
     { key: 'recruitment' as const, label: 'Recruitment', icon: UserPlus },
     { key: 'assets' as const, label: 'Assets', icon: Package },
+    { key: 'helpdesk' as const, label: 'Help Desk', icon: LifeBuoy },
   ];
 
   return (
@@ -1198,6 +1200,7 @@ export function HrPage() {
       {tab === 'payroll' && <PayrollTab />}
       {tab === 'recruitment' && <RecruitmentTab />}
       {tab === 'assets' && <AssetsTab />}
+      {tab === 'helpdesk' && <HelpDeskTab />}
     </div>
   );
 }

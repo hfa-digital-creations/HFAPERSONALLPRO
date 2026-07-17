@@ -341,4 +341,23 @@ export const hrTools = [
       return { content: `${employee.name}'s assigned assets:\n${lines.join('\n')}`, meta: { kind: 'employee_assets', employeeId: employee.id, assets: rows } };
     },
   },
+  {
+    name: 'list_open_hr_tickets',
+    module: 'hr',
+    description: 'List open or in-progress HR help desk tickets (policy questions, IT requests, payroll queries, asset requests, complaints), grouped by category.',
+    destructive: false,
+    parameters: { type: 'object', properties: {} },
+    handler: async () => {
+      const { rows } = await query(
+        `SELECT t.category, COUNT(*)::int AS count
+         FROM support_tickets t
+         WHERE t.category != 'general' AND t.status IN ('open', 'in_progress')
+         GROUP BY t.category
+         ORDER BY count DESC`
+      );
+      if (rows.length === 0) return { content: 'No open HR help desk tickets right now.' };
+      const lines = rows.map((r) => `- ${r.category.replace('hr_', '')}: ${r.count}`);
+      return { content: `Open HR tickets by category:\n${lines.join('\n')}`, meta: { kind: 'hr_ticket_summary', categories: rows } };
+    },
+  },
 ];

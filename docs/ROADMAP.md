@@ -46,7 +46,8 @@ unmaintainable monolith.
 | **Phase 38** | Enterprise HRMS, part 4: payroll & salary structure (configurable components, itemized payslips, reimbursements, bank transfer export) | ✅ Built |
 | **Phase 39** | Enterprise HRMS, part 5: recruitment & onboarding (job openings, candidate pipeline, resume storage, interviews/feedback, offer letters, employee conversion + onboarding checklist) | ✅ Built |
 | **Phase 40** | Enterprise HRMS, part 6: performance management (goals, self/manager/peer reviews, ratings, promotion/increment/PIP recommendations) | ✅ Built |
-| **Phase 41** | Enterprise HRMS, part 7: asset management (inventory, auto-tagging, assignment/return with full history) | ✅ Built (this commit) |
+| **Phase 41** | Enterprise HRMS, part 7: asset management (inventory, auto-tagging, assignment/return with full history) | ✅ Built |
+| **Phase 42** | Enterprise HRMS, part 8: HR help desk (extends the existing support_tickets module with HR categories rather than a parallel system) | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -1656,6 +1657,46 @@ mistake in a future letter body can't crash the request again.
   through `POST /ai/chat`, correctly grounded on the first attempt.
 - **Not built in this phase**: HR help desk and the analytics dashboard
   remain Phase 42-43 per the roadmap.
+
+## What "Phase 42 built" means concretely
+
+- **An extension, not a parallel system** — exactly as scoped. The
+  existing `support_tickets`/`ticket_comments` module (already built,
+  client-tied) gained `category` (defaulting to `'general'`, so every
+  existing ticket is untouched) and an optional `employee_id`. No new
+  controller file, no new table — `support.controller.js`'s
+  `listTickets`/`getTicket`/`createTicket` were extended in place.
+  Verified live that the pre-existing client-ticket flow through
+  `SupportPage.tsx` is completely unaffected: created a plain ticket
+  with no category/employee, confirmed it defaulted to `'general'`
+  exactly as before this phase.
+- **A real bug caught before it ever ran**, not after: the first draft
+  of the new Help Desk tab's "show all HR tickets" query sent a
+  comma-joined category list (`"hr_policy,hr_it,..."`) to a filter that
+  only does an exact match — which would have made the default "All"
+  view silently show zero tickets forever. Caught by reasoning through
+  the query shape before running it, not by a failed test; fixed by
+  fetching unfiltered and narrowing to the 5 HR categories client-side
+  (`?category=` on its own still works for a single exact value, e.g.
+  the AI tool and any future single-category filter).
+- **Escalation and resolution tracking use fields that already
+  existed** — bumping `priority` to `urgent` and reassigning
+  `assigned_to` *is* escalation here; the existing `status` lifecycle
+  plus the comment timeline *is* resolution tracking. No new workflow
+  tables invented for concepts the module already modeled.
+- **New `HelpDeskTab.tsx`** mirrors `SupportPage.tsx`'s exact list/
+  create/comment/status-update shape (deliberately — not reinvented)
+  with a category select and an optional employee-link select added to
+  the create form. `HrPage.tsx` gained a 9th tab. Verified live in the
+  browser: created an HR ticket linked to an employee, confirmed the
+  category label and employee name render in the row, added a comment,
+  and confirmed the pre-existing Support page still loads and behaves
+  identically with zero new console errors.
+- **AI tool registry gained `list_open_hr_tickets`** — verified live
+  through `POST /ai/chat`, correctly grounded and correctly treating
+  `in_progress` as still "open" for reporting purposes.
+- **Not built in this phase**: the HR analytics dashboard remains
+  Phase 43, the last phase of this roadmap.
 
 ## Explicitly not built yet
 

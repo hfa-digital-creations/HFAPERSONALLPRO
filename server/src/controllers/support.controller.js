@@ -4,16 +4,26 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 
 export const listTickets = asyncHandler(async (req, res) => {
-  const statusFilter = req.query.status ? 'AND t.status = $1' : '';
-  const params = req.query.status ? [req.query.status] : [];
+  const conditions = [];
+  const params = [];
+  if (req.query.status) {
+    params.push(req.query.status);
+    conditions.push(`t.status = $${params.length}`);
+  }
+  if (req.query.category) {
+    params.push(req.query.category);
+    conditions.push(`t.category = $${params.length}`);
+  }
+  const whereClause = conditions.length ? `AND ${conditions.join(' AND ')}` : '';
 
   const { rows } = await query(
-    `SELECT t.*, c.name AS client_name, u.name AS assigned_to_name,
+    `SELECT t.*, c.name AS client_name, u.name AS assigned_to_name, e.name AS employee_name,
             (SELECT COUNT(*)::int FROM ticket_comments WHERE ticket_id = t.id) AS comment_count
      FROM support_tickets t
      LEFT JOIN clients c ON c.id = t.client_id
      LEFT JOIN users u ON u.id = t.assigned_to
-     WHERE true ${statusFilter}
+     LEFT JOIN employees e ON e.id = t.employee_id
+     WHERE true ${whereClause}
      ORDER BY
        CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,
        t.created_at DESC`,
@@ -24,10 +34,11 @@ export const listTickets = asyncHandler(async (req, res) => {
 
 export const getTicket = asyncHandler(async (req, res) => {
   const { rows: ticketRows } = await query(
-    `SELECT t.*, c.name AS client_name, u.name AS assigned_to_name
+    `SELECT t.*, c.name AS client_name, u.name AS assigned_to_name, e.name AS employee_name
      FROM support_tickets t
      LEFT JOIN clients c ON c.id = t.client_id
      LEFT JOIN users u ON u.id = t.assigned_to
+     LEFT JOIN employees e ON e.id = t.employee_id
      WHERE t.id = $1`,
     [req.params.id]
   );
@@ -46,6 +57,8 @@ export const getTicket = asyncHandler(async (req, res) => {
 
 const ticketSchema = z.object({
   clientId: z.string().uuid().optional().nullable(),
+  employeeId: z.string().uuid().optional().nullable(),
+  category: z.enum(['general', 'hr_policy', 'hr_it', 'hr_payroll', 'hr_asset', 'hr_complaint']).optional().default('general'),
   subject: z.string().min(1).max(200),
   description: z.string().optional(),
   priority: z.enum(['low', 'medium', 'high', 'urgent']).optional().default('medium'),
@@ -55,9 +68,18 @@ const ticketSchema = z.object({
 export const createTicket = asyncHandler(async (req, res) => {
   const body = ticketSchema.parse(req.body);
   const { rows } = await query(
-    `INSERT INTO support_tickets (client_id, subject, description, priority, assigned_to, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-    [body.clientId || null, body.subject, body.description || null, body.priority, body.assignedTo || null, req.user.id]
+    `INSERT INTO support_tickets (client_id, employee_id, category, subject, description, priority, assigned_to, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+    [
+      body.clientId || null,
+      body.employeeId || null,
+      body.category,
+      body.subject,
+      body.description || null,
+      body.priority,
+      body.assignedTo || null,
+      req.user.id,
+    ]
   );
   res.status(201).json({ ticket: rows[0] });
 });
