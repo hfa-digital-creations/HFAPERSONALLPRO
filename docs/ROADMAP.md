@@ -3050,6 +3050,53 @@ acknowledgment, and daily report has been proven correct in its logic,
 data, and failure-handling — but not yet proven to actually reach a real
 phone.
 
+## Post-Phase-60 fixes: first real WhatsApp send attempt (no new phase number)
+
+The user connected two real WhatsApp Business Accounts (a Meta "Test
+WhatsApp Business Account" and their actual "H F A Digital Creations"
+business) and attempted the first real manual send since Phase 54 — the
+first time this whole arc's WhatsApp code has actually talked to Meta's
+live API with real credentials. It surfaced two real bugs immediately,
+both found and fixed via live testing, not code review:
+
+1. **A systemic error-handling gap**: `WhatsAppApiError` and
+   `MetaApiError` (both existing since Phase 47/54, thrown when Meta's
+   Graph API rejects a request) were never recognized by
+   `errorHandler.js` — every Graph API rejection fell through to a
+   generic "Internal server error" (500) with Meta's actual explanation
+   logged server-side but never shown to the user. Fixed by teaching
+   `errorHandler.js` to recognize both error types and return a `502`
+   with Meta's real message — one fix covering every call site, present
+   and future, not just the one that happened to be hit first.
+2. **`is_default` was computed per-WABA, not globally**: connecting a
+   second WhatsApp Business Account marked a phone number default in
+   *each* account independently, leaving `getDefaultPhoneNumberWithToken()`
+   to pick whichever token row sorted first — unpredictable, and in
+   practice landed on the Test account instead of the real business one.
+   Fixed in `whatsappAuth.controller.js`'s OAuth callback to check
+   globally (`EXISTS(SELECT 1 FROM whatsapp_phone_numbers WHERE
+   is_default = true)`) before marking any number default, and corrected
+   the two already-live rows directly (the real business number is now
+   the sole default).
+
+Also fixed a `.env` typo unrelated to the above but found while
+investigating: `CLIENT_URL==https://...ngrok-free.dev` had a stray extra
+`=`, and — separately — was pointing at the ngrok tunnel that forwards to
+this app's *server* (port 4000), not its client. Any redirect built from
+it (e.g. the WhatsApp OAuth callback's `res.redirect` back to the app)
+would have hit the Express server with a React Router path and 404'd.
+Corrected to `http://localhost:5173`, where the client actually runs.
+
+Verified live end to end: the exact request that previously returned a
+generic 500 now returns a real, actionable Meta error
+(`(#132001) Template name does not exist in the translation` — the
+`hello_world` sample template isn't available on this real WABA, useful
+information the user can now actually act on) at `502`, confirmed both
+via direct API call and a Playwright pass through the real "Send a Test
+Message" UI showing the error banner with Meta's exact message, and the
+account list correctly showing only the real business number tagged
+"(default)".
+
 ## Explicitly not built yet
 
 Payroll (12), Support Tickets (13), and the entire Work OS module

@@ -55,6 +55,17 @@ export const handleCallback = asyncHandler(async (req, res) => {
     // (unlike Meta Ads' user-login token, confirmed in whatsapp.service.js).
     await getMe(accessToken); // fails fast here if the token/scopes are bad, before any writes
 
+    // Global, not per-WABA — index === 0 here used to mean "first number
+    // of *this* WABA," so connecting a second Business Account (as
+    // happened live: a Test WhatsApp Business Account alongside the
+    // real H F A Digital Creations one) marked a phone number default
+    // in *each* account, leaving getDefaultPhoneNumberWithToken() to
+    // pick whichever token row happened to sort first — unpredictable,
+    // and in practice landed on the test account instead of the real one.
+    let hasDefaultPhoneNumber = (
+      await query(`SELECT EXISTS(SELECT 1 FROM whatsapp_phone_numbers WHERE is_default = true) AS exists`)
+    ).rows[0].exists;
+
     const businesses = await getBusinesses(accessToken).catch(() => []);
     for (const business of businesses) {
       const wabas = await listOwnedWabas(business.businessId, accessToken).catch(() => []);
@@ -75,12 +86,14 @@ export const handleCallback = asyncHandler(async (req, res) => {
         ]);
 
         const numbers = await listPhoneNumbers(waba.wabaId, accessToken).catch(() => []);
-        for (const [index, number] of numbers.entries()) {
+        for (const number of numbers) {
+          const makeDefault = !hasDefaultPhoneNumber;
+          if (makeDefault) hasDefaultPhoneNumber = true;
           await query(
             `INSERT INTO whatsapp_phone_numbers (whatsapp_account_id, phone_number_id, display_phone_number, verified_name, quality_rating, is_default, connected_at)
              VALUES ($1,$2,$3,$4,$5,$6, now())
              ON CONFLICT (phone_number_id) DO UPDATE SET display_phone_number = EXCLUDED.display_phone_number, verified_name = EXCLUDED.verified_name, quality_rating = EXCLUDED.quality_rating`,
-            [whatsappAccountId, number.phoneNumberId, number.displayPhoneNumber, number.verifiedName, number.qualityRating, index === 0]
+            [whatsappAccountId, number.phoneNumberId, number.displayPhoneNumber, number.verifiedName, number.qualityRating, makeDefault]
           );
           connectedNumbers += 1;
         }
