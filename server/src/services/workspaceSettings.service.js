@@ -18,3 +18,18 @@ export async function setWhatsappAutonomyMode(mode) {
   );
   return rows[0];
 }
+
+export async function getExecutiveReportSettings() {
+  const { rows } = await query(
+    `SELECT executive_report_phone AS phone, executive_report_time AS time, executive_report_last_sent_date AS "lastSentDate" FROM workspace_settings LIMIT 1`
+  );
+  return rows[0] || { phone: null, time: '18:00', lastSentDate: null };
+}
+
+export async function setExecutiveReportSettings({ phone, time }) {
+  const { rows } = await query(
+    `UPDATE workspace_settings SET executive_report_phone = $1, executive_report_time = $2, updated_at = now() RETURNING *`,
+    [phone, time]
+  );
+  return rows[0];
+}

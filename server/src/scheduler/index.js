@@ -44,6 +44,9 @@ export async function startScheduler() {
   const { register: registerFollowUpCadence } = await import('./jobs/followUpCadence.job.js');
   registerFollowUpCadence();
 
+  const { register: registerDailyExecutiveReport } = await import('./jobs/dailyExecutiveReport.job.js');
+  registerDailyExecutiveReport();
+
   for (const { name, cronExpression, task } of registeredJobs) {
     task.start();
     console.log(`[scheduler] started "${name}" (${cronExpression})`);

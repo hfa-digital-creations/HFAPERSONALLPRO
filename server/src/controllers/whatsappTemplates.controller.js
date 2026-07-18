@@ -10,6 +10,7 @@ const upsertSchema = z.object({
   name: z.string().min(1),
   languageCode: z.string().optional(),
   isWelcomeTemplate: z.boolean().optional(),
+  isReportTemplate: z.boolean().optional(),
 });
 
 // Owner/admin only (gated in the route) — records an already-approved

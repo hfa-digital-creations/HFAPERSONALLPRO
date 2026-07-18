@@ -2922,6 +2922,72 @@ that until now nothing ever actually triggered.
   59, this app's second scheduled job); formalizing the "multi-agent"
   framing and a Conversion Engine analytics dashboard (Phase 60).
 
+## What "Phase 59 built" means concretely
+
+**Scope**: the daily executive summary sent to the owner's personal
+WhatsApp — this app's second scheduled job, and the last piece of net-new
+infrastructure the Phase 54+ roadmap called for.
+
+- **`executiveReport.service.js#buildDailySummary()` reuses Phase 47/48/52's
+  own report functions directly** (`fetchMetaLeadsDashboard`,
+  `fetchCampaignAnalytics`, `getEmployeePerformanceReport`) rather than
+  re-deriving these numbers a second time — the same "one shared place"
+  principle Phase 53's AI tools already followed for the identical data.
+  Deliberately scoped to Meta Ads/CRM numbers this app's Phase 47-58 arc
+  actually built and can honestly report on (leads, campaign spend/
+  conversion, salesperson performance) — not a full business P&L or a
+  PDF/chart attachment, neither of which this roadmap ever built the
+  infrastructure for (WhatsApp media upload doesn't exist in this app;
+  building it speculatively, with no real WhatsApp connection to test it
+  against, would be exactly the kind of unverified infrastructure this
+  session has consistently avoided).
+- **`workspace_settings` gained `executive_report_phone`/`_time`/
+  `_last_sent_date`**, and `whatsapp_templates` gained a second,
+  independent `is_report_template` flag alongside Phase 56/57's
+  `is_welcome_template` — a real second template slot, not a reuse of
+  the welcome one, since an executive report's content/structure is
+  different enough from a short lead-facing message that a real Meta
+  template submission for it would be its own template.
+- **Poll-and-compare against `HH:mm`, not a dynamically re-registered
+  cron expression** — exactly what Design Note B in the Phase 54+ plan
+  called for. The eligibility check is one SQL query
+  (`executive_report_phone IS NOT NULL AND (last_sent_date IS NULL OR
+  last_sent_date < CURRENT_DATE) AND to_char(now(),'HH24:MI') >=
+  executive_report_time`), avoiding JS-side date/timezone comparison
+  bugs entirely by letting Postgres do it.
+- **Deliberately always sends immediately, ignoring the Phase 55
+  autonomy toggle** — the recipient is the business owner, not an
+  external lead, so the "AI messaging a real customer with no human in
+  the loop" risk that toggle exists for doesn't apply here.
+- **A real bug found and fixed via live testing** (this discipline's
+  fourth catch across the WhatsApp arc): the send-failure path wasn't
+  actually caught — a bad token threw straight out of
+  `runDailyExecutiveReport()` uncaught, meaning `last_sent_date` would
+  never be set on failure and the job would silently retry (and fail)
+  every 5 minutes for the rest of the day instead of trying again fresh
+  tomorrow. Fixed by wrapping the send attempt in its own try/catch,
+  recording the failure in `whatsapp_messages` (`status='failed'`,
+  real error message) either way, and setting `last_sent_date`
+  regardless of outcome.
+- **Verified live end to end**: `buildDailySummary()` initially showed 5
+  "leads today" that turned out to be orphaned test data from Phase 56's
+  own testing (`meta_leads.client_id` is `ON DELETE SET NULL`, not
+  `CASCADE`, so deleting a test `clients` row left the `meta_leads` row
+  behind) — caught and cleaned up before it could contaminate a real
+  report, and worth knowing as a standing cleanup gotcha for any future
+  test data touching `ingestLead()`. With a future target time
+  configured, the job correctly waited (`sent:false`); with the time
+  already passed but no WhatsApp connected, it correctly reported why;
+  with a synthetic connection configured, the first run correctly
+  attempted a real send, failed gracefully on the fake token, recorded
+  the failure with the real report text attached, and set the guard;
+  a second run the same day correctly no-op'd immediately. All
+  synthetic test data and settings reset to defaults afterward.
+
+This completes the Phase 54-59 core roadmap. Phase 60 (formalizing the
+"multi-agent" framing as named orchestrator configurations, plus a
+Conversion Engine analytics dashboard tab) remains, not yet started.
+
 ## Explicitly not built yet
 
 Payroll (12), Support Tickets (13), and the entire Work OS module
