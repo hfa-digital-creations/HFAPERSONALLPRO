@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { env } from '../config/env.js';
 
 // Plain fetch wrappers over the Graph API — matching this app's existing
@@ -267,6 +268,34 @@ export async function getCampaignInsights(adAccountId, userAccessToken, { since,
     reach: Number(r.reach || 0),
     clicks: Number(r.clicks || 0),
   }));
+}
+
+function base64UrlDecode(str) {
+  return Buffer.from(str.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+}
+
+// Meta's "Data Deletion Request" / deauthorize callback format — a
+// signed_request POST body, distinct from the leadgen webhook's
+// X-Hub-Signature-256 header scheme above but the same underlying idea
+// (HMAC-SHA256 over something Meta and this app both derive from
+// META_APP_SECRET, constant-time compared). Documented at
+// https://developers.facebook.com/docs/facebook-login/guides/data-deletion.
+export function parseSignedRequest(signedRequest) {
+  requireAppCredentials();
+  const [encodedSig, encodedPayload] = String(signedRequest || '').split('.');
+  if (!encodedSig || !encodedPayload) throw new Error('Malformed signed_request.');
+
+  const data = JSON.parse(base64UrlDecode(encodedPayload).toString('utf8'));
+  if (String(data.algorithm).toUpperCase() !== 'HMAC-SHA256') {
+    throw new Error(`Unsupported signed_request algorithm: ${data.algorithm}`);
+  }
+
+  const expectedSig = crypto.createHmac('sha256', env.meta.appSecret).update(encodedPayload).digest();
+  const actualSig = base64UrlDecode(encodedSig);
+  if (actualSig.length !== expectedSig.length || !crypto.timingSafeEqual(actualSig, expectedSig)) {
+    throw new Error('Invalid signed_request signature.');
+  }
+  return data;
 }
 
 export { MetaApiError };
