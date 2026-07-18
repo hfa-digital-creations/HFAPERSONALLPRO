@@ -2797,6 +2797,72 @@ routing.
   stuck (Phase 55's fix generalizing correctly to the template-send
   branch too). All synthetic test data deleted afterward.
 
+## What "Phase 57 built" means concretely
+
+**Scope**: this app's first-ever time-based/recurring job mechanism, plus
+the automated follow-up cadence it exists for — leads who go quiet after
+a WhatsApp message now get escalating reminders automatically, with
+every real stop condition from the original spec actually enforced.
+
+- **`server/src/scheduler/index.js`** — a small `registerJob(name,
+  cronExpression, handler)` wrapper around `node-cron` (a new, single,
+  well-known dependency — this app already prefers small libraries over
+  hand-rolling when correctness is fiddly, e.g. `pdf-lib` over a
+  headless-browser pipeline), each handler individually try/caught so
+  one job's failure can never take down another or the process.
+  `startScheduler()` is called once from `server/src/index.js`, right
+  after `initSockets()` — the existing place server-lifetime singletons
+  get wired up. Job files are reached via a **lazy dynamic import**
+  inside `startScheduler()`, not a static one, the same circular-import
+  discipline `liveVoice.service.js` established for the tool registry —
+  deliberate, not copied blindly: it means a job file's own import chain
+  can never create a static cycle back through the scheduler module.
+- **Why this isn't the BullMQ/Redis risk this app already rejected**:
+  every tick re-derives "what's currently due" fresh from the database
+  (`findDueConversations()`'s `WHERE` clause) rather than dequeuing a
+  pre-committed job list — no queue depth to lose on a crash, no
+  distributed worker coordination, and a missed tick (process was down)
+  is entirely self-healing on the next one. One in-process timer inside
+  the single Node process this app already runs.
+- **`followUpCadence.service.js`** — escalating cadence (`24, 48, 72, 96`
+  hours since the conversation's last actual outbound message, an
+  anchor now maintained by `sendConversationReply()` itself — Phase
+  55/56's one shared send path — rather than a second place tracking
+  it), 4 stages of increasingly gentle canned messages, then stops (the
+  spec's own "do not spam"). **Every stop condition from the original
+  spec is a real, enforced `WHERE`/`NOT EXISTS` clause, not aspirational
+  text**: `clients.status = 'lead'` stops once won/lost (Phase 52's own
+  conversion definition — status <> 'lead'); `whatsapp_conversations.status
+  = 'bot_active'` stops on human takeover or closed; a `NOT EXISTS`
+  against inbound messages after the last outbound stops once the lead
+  actually replies (and `whatsappWebhook.controller.js` now resets
+  `follow_up_stage` to 0 on any inbound reply, so a lead who re-engages
+  and later goes quiet again gets a fresh cadence, not a continuation of
+  the old one); a second `NOT EXISTS` is a simple opt-out heuristic (a
+  reply containing "stop"); a third prevents double-drafting a stage
+  that already has an unresolved approval-queue entry. Respects the
+  Phase 55 autonomy toggle exactly like the welcome message — reuses
+  Phase 56's approved template (the one template slot this app supports
+  today) since a cadence reminder is just as much a cold, business-
+  initiated message as the welcome text is.
+- **Verified live with 7 seeded scenarios in one pass, not just the
+  happy path**: a genuinely-due conversation, one not due yet, one where
+  the lead already replied, one where the client had converted
+  (`status='active'`), one with an opt-out reply, one already at the max
+  stage (exhausted), and one under human takeover (`pending_human`).
+  Running the job once correctly found and drafted **exactly the one**
+  genuinely-due conversation (stage 0→1, `ai_recommended_follow_up_at`
+  advanced to the next threshold, a real activity note logged) and left
+  all six others completely untouched — confirmed by re-reading every
+  row afterward, not just trusting the job's own summary count. Running
+  the job a second time immediately confirmed idempotency (`due: 0` —
+  the pending-draft guard correctly prevented a duplicate). All
+  synthetic test data deleted afterward.
+- **Explicitly deferred**: buying-intent detection / human handoff
+  (Phase 58, which is what actually sets `pending_human` — this phase
+  only respects that state once something else sets it); the daily
+  executive WhatsApp report (Phase 59, this app's second scheduled job).
+
 ## Explicitly not built yet
 
 Payroll (12), Support Tickets (13), and the entire Work OS module

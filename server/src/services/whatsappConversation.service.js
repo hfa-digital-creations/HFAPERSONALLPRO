@@ -64,6 +64,13 @@ export async function sendConversationReply(conversation, to, body, template = n
       result.waMessageId ? 'sent' : 'failed',
     ]
   );
+  // The anchor followUpCadence.service.js measures every cadence delay
+  // from — updated on every actual outbound send (welcome, a normal AI
+  // reply, or a follow-up itself), not just follow-ups specifically, so
+  // a lead who replies and gets a fresh AI reply always gets a full
+  // cadence window measured from that newest message.
+  await query(`UPDATE whatsapp_conversations SET last_outbound_at = now() WHERE id = $1`, [conversation.id]);
+
   getIo()?.emit('crm:whatsapp-message', { message: rows[0], clientId: conversation.client_id });
   return rows[0];
 }

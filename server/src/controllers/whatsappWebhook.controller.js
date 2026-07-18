@@ -79,6 +79,10 @@ async function processMessagesChange(value) {
   }
 
   if (conversation && rows[0]) {
+    // The lead just engaged — any pending follow-up escalation is moot;
+    // reset to 0 so a fresh cadence window starts if they go quiet again
+    // after whatever reply the AI sends next.
+    await query(`UPDATE whatsapp_conversations SET follow_up_stage = 0 WHERE id = $1`, [conversation.id]);
     await handleInboundTurn(conversation, inbound.from);
   }
 }

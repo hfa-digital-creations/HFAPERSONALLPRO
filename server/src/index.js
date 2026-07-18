@@ -5,6 +5,7 @@ import { initSockets } from './sockets/index.js';
 import { connectRedis } from './config/redis.js';
 import { pool } from './config/db.js';
 import { ensureBucket } from './services/storage.service.js';
+import { startScheduler } from './scheduler/index.js';
 
 async function main() {
   await pool.query('SELECT 1');
@@ -18,6 +19,7 @@ async function main() {
   const app = createApp();
   const httpServer = http.createServer(app);
   initSockets(httpServer);
+  await startScheduler();
 
   httpServer.listen(env.port, () => {
     console.log(`[server] HFA OS API listening on http://localhost:${env.port}`);
