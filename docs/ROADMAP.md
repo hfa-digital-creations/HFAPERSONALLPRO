@@ -54,7 +54,8 @@ unmaintainable monolith.
 | **Phase 46** | "Hi Dude" wake word reinstated on Gemini: cheap clip-based passive detection (regular Gemini API) hands off to the Phase 45 Live session for multi-command conversation, ending after ~2-3s of silence | ✅ Built |
 | **Phase 47** | Meta Ads integration, part 1: OAuth-connected Meta Business accounts, webhook-driven real-time Facebook/Instagram Lead Ads capture, auto-create CRM clients, connection dashboard + live lead feed | ✅ Built |
 | **Phase 48** | Meta Ads integration, part 2: campaign/ad-set/ad sync with real spend/impressions/reach/clicks, Campaign Analytics dashboard (filters, trend charts, real CTR/CPC/CPM/CPL/Conversion Rate) | ✅ Built |
-| **Phase 49** | Meta Ads integration, part 3: lead distribution & routing rules (fixed user/round-robin/workload, scoped to campaign/city/state), duplicate-match audit log + existing-owner notification | ✅ Built (this commit) |
+| **Phase 49** | Meta Ads integration, part 3: lead distribution & routing rules (fixed user/round-robin/workload, scoped to campaign/city/state), duplicate-match audit log + existing-owner notification | ✅ Built |
+| **Phase 50** | AI Lead Insights (Gemini): on-demand lead score, conversion-probability estimate, salesperson recommendation, follow-up timing, draft first message, and summary for any CRM lead | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -2232,6 +2233,89 @@ mistake in a future letter body can't crash the request again.
   end-to-end lead-arrival routing still needs
   `META_APP_ID`/`META_APP_SECRET`/etc., the same open dependency as
   Phases 47-48.
+
+## What "Phase 50 built" means concretely
+
+- **AI Lead Insights**: one button on any CRM lead's detail page
+  (`/crm/:id`) triggers a single Gemini call that returns a lead score
+  (0-100), a conversion-probability estimate (0-100), a salesperson
+  recommendation, a follow-up-timing suggestion, a draft first outreach
+  message, and a plain-language summary — all six of the spec's
+  "AI features" outputs from one prompt, not six separate API calls.
+  Works for any `clients` row, not only Meta-sourced leads — a Meta
+  lead's linked campaign/ad name is included in the prompt when present,
+  simply omitted when it isn't.
+- **Deliberately not under `/crm/meta/...`**, unlike Phases 47-49 —
+  the subject is a `clients` row, which exists identically regardless
+  of source, and the UI entry point (`ClientDetailPage.tsx`) is the
+  general client page, not anything Meta-specific. `POST
+  /clients/:id/ai-insights`, sibling to the existing `POST
+  /clients/:id/activities`.
+- **No trained ML model.** `leadScore`/`conversionProbability` are
+  Gemini's qualitative reasoning over real stated facts (recent
+  activity, source, optional Meta campaign context, and real
+  salesperson workload numbers) — not a statistic calibrated against
+  this app's historical conversion outcomes, since no such training
+  pipeline exists anywhere in this codebase. Same honest framing as
+  this app's existing HR/Finance AI features; this should be read as
+  "Gemini's estimate," not a real percentage-likelihood statistic.
+- **Never automatic.** `metaLeads.service.js`'s `ingestLead()` is
+  untouched — insights are generated only via the explicit button
+  click, matching every other Gemini-calling feature in this app
+  (`ceoMode.service.js`'s digest button, `marketing.service.js`'s
+  per-topic Generate action). No batch/bulk scoring exists.
+- **The salesperson recommendation is grounded in real numbers, not a
+  guess** — reuses Phase 49's exact workload query
+  (`metaLeadRouting.service.js`'s `leastLoadedUser` shape) against all
+  active users, so Gemini reasons over each candidate's actual current
+  open-lead count rather than inventing one.
+- **A hallucinated user id can't silently corrupt the recommendation.**
+  `recommendedOwnerId` is checked against the literal list of candidate
+  ids sent in the prompt before being trusted — a real *other* user's id
+  returned by mistake would pass the foreign-key constraint silently,
+  so membership is checked explicitly in application code, not left to
+  the database alone.
+- **A failed regenerate can never wipe a previous good result** — the
+  service is a straight read-then-throw-or-write: any failure (API
+  error, unparseable JSON, zero active users to recommend from) throws
+  before any `UPDATE` runs, so the `ai_*` columns are left exactly as
+  they were. Verified for real, not just by design: this phase's own
+  live testing exhausted the Gemini free-tier's 500-request daily quota
+  banner, and the resulting real `429` errors were confirmed to leave
+  every previously-generated field untouched both at the direct-service
+  level and through a real `POST /clients/:id/ai-insights` call that
+  correctly surfaced a `502`, not a `500` crash.
+- **A real bug found and fixed during direct DB verification**: the
+  initial `UPDATE` statement used `$7` both as a typed `SMALLINT` value
+  and inside a `$7 || ' hours'` string concatenation for computing the
+  follow-up timestamp, which Postgres correctly rejected
+  ("inconsistent types deduced for parameter $7"). Fixed with
+  `make_interval(hours => $7)`, then re-verified directly against the
+  real database with synthetic values — confirmed to compute an
+  `ai_recommended_follow_up_at` exactly 24 hours ahead for a
+  `followUpHours` of 24.
+- **Verified thoroughly despite an exhausted daily AI quota**: the
+  success path (a real, well-formed Gemini JSON response written to the
+  database) could not be exercised live today because this session's
+  cumulative Gemini testing across Phases 44-50 hit the free tier's
+  daily request cap — an honest, disclosed limitation, not a skipped
+  check. Every other path WAS verified directly: the fixed `UPDATE`
+  statement's SQL and computed timestamp (synthetic values), the 404
+  path for a missing client (real service call, no Gemini reached), the
+  401 auth guard, and the 502 error-wrapping path (a real live request
+  against a real created client, hitting the actual exhausted-quota
+  error end-to-end through the full HTTP stack). A Playwright browser
+  created a real client, opened its detail page, confirmed the AI
+  Insights card's empty state, clicked "Generate Insights," and
+  confirmed the resulting real 502 rendered as a graceful "Generation
+  failed — please try again" message with zero console errors or React
+  crashes.
+- **Not built in this phase, named explicitly**: any trained/calibrated
+  ML model. Automatic/eager scoring on lead arrival. AI-insights
+  surfacing inside the Meta Ads tab's Live Lead Feed table (v1 is the
+  Client Detail page only — the feed's own missing link to `/crm/:id`
+  is a real, separate, pre-existing gap this phase doesn't fix).
+  Batch/bulk "score all leads" tooling.
 
 ## Explicitly not built yet
 

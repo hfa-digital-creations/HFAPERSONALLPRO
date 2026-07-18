@@ -6,6 +6,7 @@ import {
   updateClient,
   deleteClient,
   createActivity,
+  generateInsights,
 } from '../controllers/clients.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 
@@ -18,3 +19,4 @@ clientsRouter.post('/', createClient);
 clientsRouter.patch('/:id', updateClient);
 clientsRouter.delete('/:id', deleteClient);
 clientsRouter.post('/:id/activities', createActivity);
+clientsRouter.post('/:id/ai-insights', generateInsights);

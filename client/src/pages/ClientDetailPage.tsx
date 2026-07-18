@@ -18,6 +18,7 @@ import {
   Check,
   X,
   Trash2,
+  Sparkles,
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { confirmAction } from '@/store/confirm.store';
@@ -39,6 +40,16 @@ interface Client {
   source: string | null;
   next_follow_up_date: string | null;
   owner_name: string | null;
+  ai_lead_score: number | null;
+  ai_conversion_probability: number | null;
+  ai_summary: string | null;
+  ai_recommended_owner_id: string | null;
+  ai_recommended_owner_reason: string | null;
+  ai_follow_up_hours: number | null;
+  ai_follow_up_reason: string | null;
+  ai_recommended_follow_up_at: string | null;
+  ai_first_message: string | null;
+  ai_insights_generated_at: string | null;
 }
 
 interface Activity {
@@ -75,6 +86,16 @@ const ACTIVITY_LABELS: Record<Activity['type'], string> = {
 
 function money(value: string | number) {
   return `₹${Number(value).toLocaleString('en-IN')}`;
+}
+
+function timeAgo(iso: string) {
+  const diffMs = Date.now() - new Date(iso).getTime();
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
 }
 
 export function ClientDetailPage() {
@@ -135,6 +156,17 @@ export function ClientDetailPage() {
       queryClient.invalidateQueries({ queryKey: ['client', id] });
       setActivityContent('');
     },
+  });
+
+  const { data: usersData } = useQuery<{ users: { id: string; name: string; is_active: boolean }[] }>({
+    queryKey: ['users'],
+    queryFn: async () => (await api.get('/auth/users')).data,
+  });
+  const userNameById = new Map((usersData?.users || []).map((u) => [u.id, u.name]));
+
+  const generateInsights = useMutation({
+    mutationFn: async () => (await api.post(`/clients/${id}/ai-insights`)).data,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['client', id] }),
   });
 
   function startEdit() {
@@ -286,6 +318,76 @@ export function ClientDetailPage() {
                 {!client.email && !client.phone && !client.website && !client.address && (
                   <p className="text-slate-500">No contact details yet — click Edit to add some.</p>
                 )}
+              </div>
+            )}
+          </Card>
+
+          <Card>
+            <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-200">
+              <Sparkles size={14} /> AI Insights
+            </h2>
+            {!client.ai_insights_generated_at ? (
+              <div className="space-y-2">
+                <p className="text-xs text-slate-500">
+                  Generate an AI-powered score, conversion estimate, follow-up timing, salesperson match, and a draft
+                  first message for this lead.
+                </p>
+                <Button variant="outline" onClick={() => generateInsights.mutate()} disabled={generateInsights.isPending}>
+                  {generateInsights.isPending ? 'Generating…' : 'Generate Insights'}
+                </Button>
+                {generateInsights.isError && <p className="text-xs text-red-400">Generation failed — please try again.</p>}
+              </div>
+            ) : (
+              <div className="space-y-3 text-sm">
+                <div className="flex gap-4">
+                  <div>
+                    <p className="text-xs text-slate-500">Lead Score</p>
+                    <p className="text-lg font-semibold text-slate-100">{client.ai_lead_score}/100</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-slate-500">Conversion Probability</p>
+                    <p className="text-lg font-semibold text-slate-100">{client.ai_conversion_probability}%</p>
+                  </div>
+                </div>
+                {client.ai_summary && <p className="text-slate-300">{client.ai_summary}</p>}
+                <div>
+                  <p className="text-xs text-slate-500">Recommended Owner</p>
+                  <p className="text-slate-300">
+                    {client.ai_recommended_owner_id
+                      ? userNameById.get(client.ai_recommended_owner_id) || 'Unknown user'
+                      : 'No confident recommendation'}
+                  </p>
+                  {client.ai_recommended_owner_reason && (
+                    <p className="text-xs text-slate-500">{client.ai_recommended_owner_reason}</p>
+                  )}
+                </div>
+                <div>
+                  <p className="text-xs text-slate-500">Follow-up Timing</p>
+                  <p className="text-slate-300">
+                    In {client.ai_follow_up_hours}h
+                    {client.ai_recommended_follow_up_at &&
+                      ` (${new Date(client.ai_recommended_follow_up_at).toLocaleString('en-IN')})`}
+                  </p>
+                  {client.ai_follow_up_reason && <p className="text-xs text-slate-500">{client.ai_follow_up_reason}</p>}
+                </div>
+                {client.ai_first_message && (
+                  <div>
+                    <p className="mb-1 text-xs text-slate-500">Draft First Message</p>
+                    <textarea
+                      readOnly
+                      value={client.ai_first_message}
+                      rows={4}
+                      className="w-full rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-sm text-slate-300"
+                    />
+                  </div>
+                )}
+                <div className="flex items-center justify-between border-t border-surface-border pt-2">
+                  <p className="text-xs text-slate-500">Generated {timeAgo(client.ai_insights_generated_at)}</p>
+                  <Button variant="outline" onClick={() => generateInsights.mutate()} disabled={generateInsights.isPending}>
+                    {generateInsights.isPending ? 'Regenerating…' : 'Regenerate'}
+                  </Button>
+                </div>
+                {generateInsights.isError && <p className="text-xs text-red-400">Regeneration failed — please try again.</p>}
               </div>
             )}
           </Card>

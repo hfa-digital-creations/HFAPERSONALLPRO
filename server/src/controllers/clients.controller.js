@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { query } from '../config/db.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
+import { generateLeadInsights } from '../services/aiLeadInsights.service.js';
 
 const clientSchema = z.object({
   name: z.string().min(1).max(150),
@@ -149,4 +150,18 @@ export const createActivity = asyncHandler(async (req, res) => {
     [req.params.id, body.type, body.content, req.user.id]
   );
   res.status(201).json({ activity: rows[0] });
+});
+
+// A failed generation (bad API key, unparseable response, etc.) throws
+// from the service and is wrapped into a 502 here — a 404 for a missing
+// client is a real ApiError raised by the service itself and is
+// rethrown as-is rather than mislabeled as an AI failure.
+export const generateInsights = asyncHandler(async (req, res, next) => {
+  try {
+    const client = await generateLeadInsights(req.params.id, req.user.id);
+    res.json({ client });
+  } catch (err) {
+    if (err instanceof ApiError) return next(err);
+    next(new ApiError(502, `AI insights generation failed: ${err.message}`));
+  }
 });
