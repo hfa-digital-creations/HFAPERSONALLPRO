@@ -176,4 +176,50 @@ export async function getDefaultPhoneNumberWithToken() {
   return rows[0] || null;
 }
 
+// Makes phoneNumberId the sole is_default=true row (globally, not
+// per-account — see the is_default bug fixed in whatsappAuth.controller.js).
+// Only a number on a still-active account is eligible, so a revoked
+// account's number can never accidentally become the send target.
+// Returns the updated row, or null if the number doesn't exist / its
+// account isn't active.
+export async function setDefaultPhoneNumber(phoneNumberId) {
+  await query(`UPDATE whatsapp_phone_numbers SET is_default = false WHERE is_default = true`);
+  const { rows } = await query(
+    `UPDATE whatsapp_phone_numbers pn SET is_default = true
+     FROM whatsapp_accounts a
+     WHERE pn.id = $1 AND a.id = pn.whatsapp_account_id AND a.status = 'active'
+     RETURNING pn.*`,
+    [phoneNumberId]
+  );
+  return rows[0] || null;
+}
+
+// Called when an account is disconnected — its own numbers can never
+// stay is_default (they'd point getDefaultPhoneNumberWithToken() at a
+// revoked account's number, since that function's own JOIN would then
+// just return nothing). If the disconnected account held the only
+// default, auto-promotes the most-recently-connected number on any
+// other still-active account, so sending self-heals instead of quietly
+// breaking until someone finds the (previously nonexistent) set-default
+// endpoint.
+export async function clearDefaultForAccount(whatsappAccountId) {
+  const { rows: cleared } = await query(
+    `UPDATE whatsapp_phone_numbers SET is_default = false WHERE whatsapp_account_id = $1 AND is_default = true RETURNING id`,
+    [whatsappAccountId]
+  );
+  if (cleared.length === 0) return; // that account wasn't holding the default — nothing to promote
+
+  await query(
+    `UPDATE whatsapp_phone_numbers pn SET is_default = true
+     FROM whatsapp_accounts a
+     WHERE pn.id = (
+       SELECT pn2.id FROM whatsapp_phone_numbers pn2
+       JOIN whatsapp_accounts a2 ON a2.id = pn2.whatsapp_account_id AND a2.status = 'active'
+       WHERE pn2.whatsapp_account_id != $1
+       ORDER BY pn2.connected_at DESC LIMIT 1
+     ) AND a.id = pn.whatsapp_account_id`,
+    [whatsappAccountId]
+  );
+}
+
 export { WhatsAppApiError };

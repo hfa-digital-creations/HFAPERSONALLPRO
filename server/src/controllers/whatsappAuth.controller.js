@@ -3,7 +3,15 @@ import { z } from 'zod';
 import { env } from '../config/env.js';
 import { query } from '../config/db.js';
 import { encrypt } from '../services/encryption.service.js';
-import { getOAuthDialogUrl, exchangeCodeForToken, getMe, listOwnedWabas, listPhoneNumbers } from '../services/whatsapp.service.js';
+import {
+  getOAuthDialogUrl,
+  exchangeCodeForToken,
+  getMe,
+  listOwnedWabas,
+  listPhoneNumbers,
+  setDefaultPhoneNumber,
+  clearDefaultForAccount,
+} from '../services/whatsapp.service.js';
 import { getBusinesses } from '../services/meta.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
@@ -118,5 +126,16 @@ export const listAccounts = asyncHandler(async (req, res) => {
 export const disconnectAccount = asyncHandler(async (req, res) => {
   const { rows } = await query(`UPDATE whatsapp_accounts SET status = 'revoked' WHERE id = $1 RETURNING *`, [req.params.id]);
   if (!rows[0]) throw new ApiError(404, 'WhatsApp account not found');
+  // Previously left this account's phone numbers is_default=true forever,
+  // silently breaking every send once getDefaultPhoneNumberWithToken()'s
+  // active-account JOIN stopped matching them, with no UI/API path to
+  // recover — self-heals by promoting another active number instead.
+  await clearDefaultForAccount(req.params.id);
   res.json({ account: rows[0] });
+});
+
+export const setDefaultNumber = asyncHandler(async (req, res) => {
+  const updated = await setDefaultPhoneNumber(req.params.id);
+  if (!updated) throw new ApiError(404, 'Phone number not found, or its account is not active.');
+  res.json({ phoneNumber: updated });
 });

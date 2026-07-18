@@ -1,6 +1,13 @@
 import { Router } from 'express';
-import { getConnectUrl, handleCallback, listAccounts, disconnectAccount } from '../controllers/whatsappAuth.controller.js';
-import { sendMessage, listPendingDrafts, approveDraft, declineDraft } from '../controllers/whatsappMessages.controller.js';
+import { getConnectUrl, handleCallback, listAccounts, disconnectAccount, setDefaultNumber } from '../controllers/whatsappAuth.controller.js';
+import {
+  sendMessage,
+  listPendingDrafts,
+  approveDraft,
+  declineDraft,
+  listMessagesForClient,
+  listConversations,
+} from '../controllers/whatsappMessages.controller.js';
 import { getSettings, updateSettings } from '../controllers/workspaceSettings.controller.js';
 import { getTemplates, createTemplate } from '../controllers/whatsappTemplates.controller.js';
 import { getOverview } from '../controllers/conversionEngine.controller.js';
@@ -16,7 +23,11 @@ whatsappRouter.get('/callback', handleCallback);
 whatsappRouter.get('/connect-url', requireAuth, getConnectUrl);
 whatsappRouter.get('/accounts', requireAuth, listAccounts);
 whatsappRouter.post('/accounts/:id/disconnect', requireAuth, disconnectAccount);
+whatsappRouter.post('/phone-numbers/:id/set-default', requireAuth, setDefaultNumber);
 whatsappRouter.post('/messages/send', requireAuth, sendMessage);
+
+whatsappRouter.get('/conversations', requireAuth, listConversations);
+whatsappRouter.get('/clients/:id/messages', requireAuth, listMessagesForClient);
 
 whatsappRouter.get('/drafts', requireAuth, listPendingDrafts);
 whatsappRouter.post('/drafts/:id/approve', requireAuth, approveDraft);

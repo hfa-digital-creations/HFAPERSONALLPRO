@@ -3097,6 +3097,74 @@ Message" UI showing the error banner with Meta's exact message, and the
 account list correctly showing only the real business number tagged
 "(default)".
 
+## Post-Phase-60 fixes: senior-tester QA pass on the WhatsApp module (no new phase number)
+
+A full QA pass across every WhatsApp-related page and endpoint (live
+testing against the two real connected accounts, not just a code read)
+found four real gaps — each one a backend feature that worked
+perfectly when called directly but had no way to reach it from the
+app itself:
+
+1. **No UI to manage WhatsApp templates** (`GET/POST /whatsapp/templates`
+   existed since Phase 56/59 with zero frontend) — confirmed live that
+   0 templates had ever been created, meaning the automatic welcome
+   message and daily executive report pipelines were permanently inert
+   with no way to turn them on except a raw API call. Fixed: a new
+   "Message Templates" card in `WhatsAppTab.tsx` lists configured
+   templates (name, language, welcome/report tags) and an owner/admin
+   form to record one, reusing the existing backend unchanged.
+2. **Disconnecting the default WhatsApp account silently broke all
+   sending, with no recovery path**: `disconnectAccount` only ever set
+   `whatsapp_accounts.status = 'revoked'` — it never cleared
+   `is_default` on that account's phone numbers, and no
+   "set default number" endpoint/UI existed at all, so
+   `getDefaultPhoneNumberWithToken()`'s active-account JOIN would just
+   stop matching and every send/welcome/follow-up/report would fail
+   until someone ran a direct DB update. Fixed with two changes to
+   `whatsapp.service.js`: `clearDefaultForAccount()` (called from
+   `disconnectAccount`) clears that account's default and
+   self-heals by auto-promoting the most-recently-connected number on
+   any other still-active account; `setDefaultPhoneNumber()` (new
+   `POST /whatsapp/phone-numbers/:id/set-default` endpoint, surfaced as
+   a "Set default" button next to any non-default number in
+   `WhatsAppTab.tsx`) gives manual control too. Verified live with
+   synthetic accounts sized so the promotion logic would only ever
+   pick between the synthetic rows (newest `connected_at` wins,
+   confirmed the two real accounts' `is_default` were untouched before
+   and after) — real default correctly restored to "H F A Digital
+   Creations" afterward.
+3. **No way anywhere to read a lead's WhatsApp conversation
+   transcript**: `listMessagesForClient` was fully built in Phase 54
+   but never registered as a route — dead code, and a real visibility
+   gap (especially in `fully_autonomous` mode, where there's also no
+   draft-approval queue to review what the AI is saying). Fixed: wired
+   `GET /whatsapp/clients/:id/messages` into `whatsapp.routes.js`, added
+   a new `listConversations()` service function +
+   `GET /whatsapp/conversations` (nothing previously exposed *which*
+   leads have a thread at all), and a new "Lead Conversations" card in
+   `WhatsAppTab.tsx` — an expandable list showing each conversation's
+   status and a chat-style transcript on click.
+4. **No UI to configure the daily executive report's recipient phone
+   or send time** (`workspaceSettings.controller.js` fully supported
+   `executiveReportPhone`/`executiveReportTime` since Phase 59, no
+   frontend fields). Fixed: a new "Daily Executive Report" card in
+   `SettingsPage.tsx`, admin-gated like the autonomy card next to it.
+5. **Minor**: the "Send a Test Message" form's template mode was
+   hardcoded to Meta's sample `hello_world` template — couldn't test a
+   real configured template through the UI. Fixed: an editable
+   "Template name" field (still defaults to `hello_world`), with a
+   datalist suggesting names from #1's configured templates.
+
+Verified live end to end: all new endpoints exercised directly
+(template create/list, conversations list, settings update, set-default
+flip-and-restore) against the real database, a synthetic-account test
+of the disconnect self-heal path with before/after state confirming
+zero impact on the two real connected accounts, a full TypeScript
+build check, and a Playwright pass over both `/settings` and
+`/crm?tab=whatsapp` confirming every new card renders correctly with
+zero console errors. No real account state, template, or setting was
+left changed by testing.
+
 ## Explicitly not built yet
 
 Payroll (12), Support Tickets (13), and the entire Work OS module

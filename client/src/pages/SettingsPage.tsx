@@ -1,11 +1,16 @@
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '@/store/auth.store';
 import { api } from '@/lib/api';
 import { Card } from '@/components/ui/Card';
+import { Input } from '@/components/ui/Input';
+import { Button } from '@/components/ui/Button';
 
 export function SettingsPage() {
   const { user, setUser } = useAuthStore();
   const queryClient = useQueryClient();
+  const [reportPhone, setReportPhone] = useState('');
+  const [reportTime, setReportTime] = useState('18:00');
 
   const toggleEmailNotifications = useMutation({
     mutationFn: async (enabled: boolean) =>
@@ -15,15 +20,38 @@ export function SettingsPage() {
 
   const isAdmin = user?.role === 'owner' || user?.role === 'admin';
 
-  const { data: waSettings } = useQuery<{ whatsappAutonomyMode: 'draft_and_approve' | 'fully_autonomous' }>({
+  const { data: waSettings } = useQuery<{
+    whatsappAutonomyMode: 'draft_and_approve' | 'fully_autonomous';
+    executiveReport: { phone: string | null; time: string; lastSentDate: string | null };
+  }>({
     queryKey: ['workspace-settings'],
     queryFn: async () => (await api.get('/whatsapp/settings')).data,
     enabled: isAdmin,
   });
 
+  useEffect(() => {
+    if (waSettings?.executiveReport) {
+      setReportPhone(waSettings.executiveReport.phone ?? '');
+      setReportTime(waSettings.executiveReport.time ?? '18:00');
+    }
+  }, [waSettings?.executiveReport]);
+
   const updateAutonomy = useMutation({
     mutationFn: async (mode: 'draft_and_approve' | 'fully_autonomous') =>
       (await api.patch('/whatsapp/settings', { whatsappAutonomyMode: mode })).data,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['workspace-settings'] }),
+  });
+
+  const updateExecutiveReport = useMutation({
+    mutationFn: async () => {
+      const digits = reportPhone.replace(/\D/g, '');
+      return (
+        await api.patch('/whatsapp/settings', {
+          ...(digits ? { executiveReportPhone: digits } : {}),
+          executiveReportTime: reportTime,
+        })
+      ).data;
+    },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['workspace-settings'] }),
   });
 
@@ -97,6 +125,33 @@ export function SettingsPage() {
               </span>
             </label>
           </div>
+        </Card>
+      )}
+
+      {isAdmin && (
+        <Card>
+          <h2 className="mb-3 text-sm font-semibold text-slate-200">Daily Executive Report</h2>
+          <p className="mb-3 text-xs text-slate-500">
+            A daily WhatsApp digest of Meta Ads leads, campaign spend, and salesperson performance, sent to the phone
+            number below at the configured time. Requires a WhatsApp report template to be configured.
+          </p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs text-slate-400">Recipient phone (digits, with country code)</label>
+              <Input value={reportPhone} onChange={(e) => setReportPhone(e.target.value)} placeholder="919876543210" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs text-slate-400">Send time (24h)</label>
+              <Input type="time" value={reportTime} onChange={(e) => setReportTime(e.target.value)} />
+            </div>
+          </div>
+          <Button className="mt-3" onClick={() => updateExecutiveReport.mutate()} disabled={updateExecutiveReport.isPending}>
+            {updateExecutiveReport.isPending ? 'Saving…' : 'Save'}
+          </Button>
+          {updateExecutiveReport.isSuccess && <p className="mt-2 text-xs text-emerald-400">Saved.</p>}
+          {waSettings?.executiveReport.lastSentDate && (
+            <p className="mt-2 text-xs text-slate-500">Last sent: {waSettings.executiveReport.lastSentDate}</p>
+          )}
         </Card>
       )}
     </div>

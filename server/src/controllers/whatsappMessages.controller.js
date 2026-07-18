@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { query } from '../config/db.js';
 import { decrypt } from '../services/encryption.service.js';
 import { sendTextMessage, sendTemplateMessage, getDefaultPhoneNumberWithToken } from '../services/whatsapp.service.js';
-import { sendConversationReply } from '../services/whatsappConversation.service.js';
+import { sendConversationReply, listConversations as listConversationsService } from '../services/whatsappConversation.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 
@@ -53,12 +53,18 @@ export const sendMessage = asyncHandler(async (req, res) => {
   res.json({ message: rows[0] });
 });
 
+// Built in Phase 55 but never registered as a route — there was no way,
+// UI or API, to actually read a lead's WhatsApp conversation transcript.
 export const listMessagesForClient = asyncHandler(async (req, res) => {
   const { rows } = await query(
     `SELECT * FROM whatsapp_messages WHERE client_id = $1 ORDER BY created_at ASC`,
     [req.params.id]
   );
   res.json({ messages: rows });
+});
+
+export const listConversations = asyncHandler(async (req, res) => {
+  res.json({ conversations: await listConversationsService() });
 });
 
 // The draft_and_approve-mode queue — every AI-drafted reply currently

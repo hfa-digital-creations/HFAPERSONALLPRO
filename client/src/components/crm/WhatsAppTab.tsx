@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MessageCircle, Phone, Unlink, Send, X, Check, Ban } from 'lucide-react';
+import { MessageCircle, Phone, Unlink, Send, X, Check, Ban, Star, FileText, MessagesSquare, ChevronDown, ChevronUp } from 'lucide-react';
 import { api } from '@/lib/api';
+import { useAuthStore } from '@/store/auth.store';
 import { confirmAction } from '@/store/confirm.store';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -47,6 +48,35 @@ interface WhatsAppDraft {
   created_at: string;
 }
 
+interface WhatsAppTemplate {
+  id: string;
+  name: string;
+  language_code: string;
+  is_welcome_template: boolean;
+  is_report_template: boolean;
+  created_at: string;
+}
+
+interface WhatsAppConversation {
+  id: string;
+  client_id: string;
+  client_name: string;
+  lead_wa_id: string;
+  status: 'bot_active' | 'pending_human' | 'human_active' | 'closed';
+  follow_up_stage: number;
+  last_outbound_at: string | null;
+  updated_at: string;
+  last_message_preview: string | null;
+  last_message_at: string | null;
+}
+
+const STATUS_LABEL: Record<WhatsAppConversation['status'], string> = {
+  bot_active: 'AI active',
+  pending_human: 'Awaiting human',
+  human_active: 'Human active',
+  closed: 'Closed',
+};
+
 function timeAgo(iso: string) {
   const diffMs = Date.now() - new Date(iso).getTime();
   const mins = Math.floor(diffMs / 60000);
@@ -59,11 +89,19 @@ function timeAgo(iso: string) {
 
 export function WhatsAppTab() {
   const queryClient = useQueryClient();
+  const { user } = useAuthStore();
+  const isAdmin = user?.role === 'owner' || user?.role === 'admin';
   const [searchParams, setSearchParams] = useSearchParams();
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [testTo, setTestTo] = useState('');
   const [testMode, setTestMode] = useState<'template' | 'text'>('template');
   const [testBody, setTestBody] = useState('');
+  const [testTemplateName, setTestTemplateName] = useState('hello_world');
+  const [newTemplateName, setNewTemplateName] = useState('');
+  const [newTemplateLang, setNewTemplateLang] = useState('en_US');
+  const [newTemplateIsWelcome, setNewTemplateIsWelcome] = useState(false);
+  const [newTemplateIsReport, setNewTemplateIsReport] = useState(false);
+  const [expandedConversationId, setExpandedConversationId] = useState<string | null>(null);
 
   useEffect(() => {
     if (searchParams.get('connected') === '1') {
@@ -105,6 +143,59 @@ export function WhatsAppTab() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['whatsapp-accounts'] }),
   });
 
+  const setDefaultNumber = useMutation({
+    mutationFn: async (phoneNumberId: string) => api.post(`/whatsapp/phone-numbers/${phoneNumberId}/set-default`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['whatsapp-accounts'] }),
+    onError: (err: unknown) => {
+      const message =
+        (err as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Could not set default number.';
+      setBanner({ type: 'error', message });
+    },
+  });
+
+  const { data: templatesData } = useQuery<{ templates: WhatsAppTemplate[] }>({
+    queryKey: ['whatsapp-templates'],
+    queryFn: async () => (await api.get('/whatsapp/templates')).data,
+  });
+
+  const createTemplate = useMutation({
+    mutationFn: async () =>
+      (
+        await api.post('/whatsapp/templates', {
+          name: newTemplateName,
+          languageCode: newTemplateLang,
+          isWelcomeTemplate: newTemplateIsWelcome,
+          isReportTemplate: newTemplateIsReport,
+        })
+      ).data,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['whatsapp-templates'] });
+      setNewTemplateName('');
+      setNewTemplateIsWelcome(false);
+      setNewTemplateIsReport(false);
+    },
+    onError: (err: unknown) => {
+      const message =
+        (err as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Could not save template.';
+      setBanner({ type: 'error', message });
+    },
+  });
+
+  const { data: conversationsData } = useQuery<{ conversations: WhatsAppConversation[] }>({
+    queryKey: ['whatsapp-conversations'],
+    queryFn: async () => (await api.get('/whatsapp/conversations')).data,
+    refetchInterval: 20000,
+  });
+
+  const { data: threadData } = useQuery<{ messages: WhatsAppMessage[] }>({
+    queryKey: ['whatsapp-thread', expandedConversationId],
+    queryFn: async () => {
+      const conversation = conversationsData?.conversations.find((c) => c.id === expandedConversationId);
+      return (await api.get(`/whatsapp/clients/${conversation?.client_id}/messages`)).data;
+    },
+    enabled: !!expandedConversationId && !!conversationsData,
+  });
+
   const { data: draftsData } = useQuery<{ drafts: WhatsAppDraft[] }>({
     queryKey: ['whatsapp-drafts'],
     queryFn: async () => (await api.get('/whatsapp/drafts')).data,
@@ -127,7 +218,7 @@ export function WhatsAppTab() {
         await api.post('/whatsapp/messages/send', {
           to: testTo.replace(/\D/g, ''),
           mode: testMode,
-          ...(testMode === 'text' ? { body: testBody } : { templateName: 'hello_world' }),
+          ...(testMode === 'text' ? { body: testBody } : { templateName: testTemplateName || 'hello_world' }),
         })
       ).data,
     onError: (err: unknown) => {
@@ -229,7 +320,19 @@ export function WhatsAppTab() {
                           {p.display_phone_number || p.phone_number_id}
                           {p.is_default && <span className="ml-1 text-accent-hover">(default)</span>}
                         </span>
-                        <span className="text-slate-500">{p.quality_rating || '—'}</span>
+                        <span className="flex items-center gap-2">
+                          <span className="text-slate-500">{p.quality_rating || '—'}</span>
+                          {account.status === 'active' && !p.is_default && (
+                            <button
+                              onClick={() => setDefaultNumber.mutate(p.id)}
+                              disabled={setDefaultNumber.isPending}
+                              title="Set as the number all sends use"
+                              className="flex items-center gap-1 text-slate-500 hover:text-accent-hover"
+                            >
+                              <Star size={11} /> Set default
+                            </button>
+                          )}
+                        </span>
                       </div>
                     ))}
                 </div>
@@ -287,10 +390,25 @@ export function WhatsAppTab() {
                   <option value="text">Free text (only inside a 24h open window)</option>
                 </select>
               </div>
-              {testMode === 'text' && (
+              {testMode === 'text' ? (
                 <div>
                   <label className="mb-1 block text-xs text-slate-400">Message</label>
                   <Input value={testBody} onChange={(e) => setTestBody(e.target.value)} placeholder="Hello from HFA OS!" />
+                </div>
+              ) : (
+                <div>
+                  <label className="mb-1 block text-xs text-slate-400">Template name</label>
+                  <Input
+                    value={testTemplateName}
+                    onChange={(e) => setTestTemplateName(e.target.value)}
+                    placeholder="hello_world"
+                    list="whatsapp-template-names"
+                  />
+                  <datalist id="whatsapp-template-names">
+                    {(templatesData?.templates || []).map((t) => (
+                      <option key={t.id} value={t.name} />
+                    ))}
+                  </datalist>
                 </div>
               )}
             </div>
@@ -304,6 +422,155 @@ export function WhatsAppTab() {
               </p>
             )}
           </form>
+        )}
+      </Card>
+
+      <Card>
+        <div className="flex items-center gap-2">
+          <FileText size={18} className="text-accent-hover" />
+          <h2 className="text-sm font-semibold text-slate-200">Message Templates</h2>
+        </div>
+        <p className="mt-1 text-xs text-slate-500">
+          Record the name of a template already approved in Meta's own dashboard — this app doesn't submit templates
+          for approval, only tracks which one to use for welcome messages and the daily executive report.
+        </p>
+
+        {(templatesData?.templates.length ?? 0) === 0 ? (
+          <p className="mt-3 text-sm text-slate-500">No templates configured yet.</p>
+        ) : (
+          <div className="mt-3 space-y-2">
+            {templatesData?.templates.map((t) => (
+              <div key={t.id} className="flex items-center justify-between rounded-md bg-surface px-3 py-2 text-xs">
+                <span className="text-slate-300">
+                  {t.name} <span className="text-slate-500">({t.language_code})</span>
+                </span>
+                <span className="flex gap-1.5">
+                  {t.is_welcome_template && (
+                    <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-400">welcome</span>
+                  )}
+                  {t.is_report_template && (
+                    <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] text-sky-400">report</span>
+                  )}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {isAdmin && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              createTemplate.mutate();
+            }}
+            className="mt-4 space-y-3 border-t border-surface-border pt-4"
+          >
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs text-slate-400">Template name (as approved in Meta)</label>
+                <Input
+                  value={newTemplateName}
+                  onChange={(e) => setNewTemplateName(e.target.value)}
+                  placeholder="lead_welcome_v1"
+                  required
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-slate-400">Language code</label>
+                <Input value={newTemplateLang} onChange={(e) => setNewTemplateLang(e.target.value)} placeholder="en_US" />
+              </div>
+            </div>
+            <div className="flex gap-4">
+              <label className="flex items-center gap-2 text-xs text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={newTemplateIsWelcome}
+                  onChange={(e) => setNewTemplateIsWelcome(e.target.checked)}
+                  className="rounded"
+                />
+                Use for lead welcome / follow-up messages
+              </label>
+              <label className="flex items-center gap-2 text-xs text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={newTemplateIsReport}
+                  onChange={(e) => setNewTemplateIsReport(e.target.checked)}
+                  className="rounded"
+                />
+                Use for the daily executive report
+              </label>
+            </div>
+            <Button type="submit" disabled={createTemplate.isPending || !newTemplateName}>
+              {createTemplate.isPending ? 'Saving…' : 'Save Template'}
+            </Button>
+          </form>
+        )}
+      </Card>
+
+      <Card>
+        <div className="flex items-center gap-2">
+          <MessagesSquare size={18} className="text-accent-hover" />
+          <h2 className="text-sm font-semibold text-slate-200">Lead Conversations</h2>
+        </div>
+
+        {(conversationsData?.conversations.length ?? 0) === 0 ? (
+          <p className="mt-3 text-sm text-slate-500">No WhatsApp conversations yet.</p>
+        ) : (
+          <div className="mt-3 space-y-2">
+            {conversationsData?.conversations.map((c) => {
+              const expanded = expandedConversationId === c.id;
+              return (
+                <div key={c.id} className="rounded-lg border border-surface-border p-3">
+                  <button
+                    onClick={() => setExpandedConversationId(expanded ? null : c.id)}
+                    className="flex w-full items-center justify-between text-left"
+                  >
+                    <div>
+                      <p className="text-sm text-slate-200">
+                        {c.client_name}{' '}
+                        <span className="ml-2 rounded-full bg-slate-700 px-2 py-0.5 text-[10px] uppercase text-slate-400">
+                          {STATUS_LABEL[c.status]}
+                        </span>
+                      </p>
+                      <p className="mt-0.5 truncate text-xs text-slate-500">
+                        {c.last_message_preview || 'No messages yet'}
+                        {c.last_message_at ? ` — ${timeAgo(c.last_message_at)}` : ''}
+                      </p>
+                    </div>
+                    {expanded ? (
+                      <ChevronUp size={14} className="shrink-0 text-slate-500" />
+                    ) : (
+                      <ChevronDown size={14} className="shrink-0 text-slate-500" />
+                    )}
+                  </button>
+                  {expanded && (
+                    <div className="mt-3 max-h-80 space-y-2 overflow-y-auto border-t border-surface-border pt-3">
+                      {(threadData?.messages.length ?? 0) === 0 ? (
+                        <p className="text-xs text-slate-500">No messages in this thread yet.</p>
+                      ) : (
+                        threadData?.messages.map((m) => (
+                          <div
+                            key={m.id}
+                            className={`max-w-[85%] rounded-lg px-3 py-2 text-xs ${
+                              m.direction === 'inbound'
+                                ? 'bg-surface text-slate-300'
+                                : 'ml-auto bg-accent/15 text-slate-200'
+                            }`}
+                          >
+                            <p>{m.body || `(${m.message_type}${m.template_name ? `: ${m.template_name}` : ''})`}</p>
+                            <p className="mt-1 text-[10px] text-slate-500">
+                              {m.direction === 'inbound' ? 'Lead' : 'Sent'} — {timeAgo(m.created_at)}
+                              {m.status === 'failed' ? ' — failed' : ''}
+                            </p>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         )}
       </Card>
     </div>

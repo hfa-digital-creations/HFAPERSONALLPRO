@@ -26,6 +26,26 @@ export async function getOrCreateConversation(clientId, phoneNumberDbId, leadWaI
   return rows[0];
 }
 
+// Previously nothing surfaced whatsapp_conversations at all — there was
+// no way, UI or API, to even discover which leads have a thread, let
+// alone read it. last_message_at/last_message_preview so the UI can
+// render a list without a second round-trip per row.
+export async function listConversations() {
+  const { rows } = await query(
+    `SELECT wc.id, wc.client_id, c.name AS client_name, wc.lead_wa_id, wc.status,
+            wc.follow_up_stage, wc.last_outbound_at, wc.updated_at,
+            m.body AS last_message_preview, m.created_at AS last_message_at
+     FROM whatsapp_conversations wc
+     JOIN clients c ON c.id = wc.client_id
+     LEFT JOIN LATERAL (
+       SELECT body, created_at FROM whatsapp_messages
+       WHERE conversation_id = wc.id ORDER BY created_at DESC LIMIT 1
+     ) m ON true
+     ORDER BY COALESCE(m.created_at, wc.updated_at) DESC`
+  );
+  return rows;
+}
+
 export async function getRecentMessages(conversationId, limit = 20) {
   const { rows } = await query(
     `SELECT sender_type, body, direction, created_at FROM whatsapp_messages
