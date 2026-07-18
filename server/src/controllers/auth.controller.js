@@ -96,6 +96,6 @@ export const setWakeWord = asyncHandler(async (req, res) => {
 });
 
 export const listUsers = asyncHandler(async (req, res) => {
-  const { rows } = await query('SELECT id, name, email, role FROM users ORDER BY name ASC');
+  const { rows } = await query('SELECT id, name, email, role, is_active FROM users ORDER BY name ASC');
   res.json({ users: rows });
 });

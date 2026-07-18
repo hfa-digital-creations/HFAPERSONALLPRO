@@ -8,6 +8,14 @@ import {
 } from '../controllers/metaAuth.controller.js';
 import { listLeads, getDashboard } from '../controllers/metaLeads.controller.js';
 import { syncCampaigns, getCampaignAnalytics } from '../controllers/metaCampaigns.controller.js';
+import {
+  listRoutingRules,
+  createRoutingRule,
+  updateRoutingRule,
+  toggleRoutingRule,
+  deleteRoutingRule,
+  listRoutingLog,
+} from '../controllers/metaRouting.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 
 export const crmMetaRouter = Router();
@@ -25,3 +33,9 @@ crmMetaRouter.get('/leads', requireAuth, listLeads);
 crmMetaRouter.get('/dashboard', requireAuth, getDashboard);
 crmMetaRouter.post('/ad-accounts/:id/sync-campaigns', requireAuth, syncCampaigns);
 crmMetaRouter.get('/campaigns/analytics', requireAuth, getCampaignAnalytics);
+crmMetaRouter.get('/routing/rules', requireAuth, listRoutingRules);
+crmMetaRouter.post('/routing/rules', requireAuth, createRoutingRule);
+crmMetaRouter.patch('/routing/rules/:id', requireAuth, updateRoutingRule);
+crmMetaRouter.patch('/routing/rules/:id/active', requireAuth, toggleRoutingRule);
+crmMetaRouter.delete('/routing/rules/:id', requireAuth, deleteRoutingRule);
+crmMetaRouter.get('/routing/log', requireAuth, listRoutingLog);

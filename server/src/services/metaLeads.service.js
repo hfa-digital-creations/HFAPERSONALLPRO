@@ -1,5 +1,6 @@
 import { query } from '../config/db.js';
 import { getIo } from '../sockets/index.js';
+import { routeLead } from './metaLeadRouting.service.js';
 
 // Meta's documented standard Lead Ads field keys — anything else a form
 // asks (a custom question) falls through to custom_fields instead of
@@ -35,14 +36,19 @@ function mapFieldData(fieldData = []) {
 
 // Exact-match dedup on phone/email, per the product spec's own definition
 // ("Match using: Mobile Number, Email, Meta Lead ID") — no fuzzy matching
-// invented on top of that.
+// invented on top of that. Returns the matched row (not just an id) so
+// ingestLead() can log which field matched and notify the existing
+// owner, if any (Phase 49).
 async function findExistingClient(email, phone) {
   if (!email && !phone) return null;
   const { rows } = await query(
-    `SELECT id FROM clients WHERE ($1::text IS NOT NULL AND email = $1) OR ($2::text IS NOT NULL AND phone = $2) LIMIT 1`,
+    `SELECT id, owner_id,
+            ($1::text IS NOT NULL AND email = $1) AS email_matched,
+            ($2::text IS NOT NULL AND phone = $2) AS phone_matched
+     FROM clients WHERE ($1::text IS NOT NULL AND email = $1) OR ($2::text IS NOT NULL AND phone = $2) LIMIT 1`,
     [email || null, phone || null]
   );
-  return rows[0]?.id || null;
+  return rows[0] || null;
 }
 
 /**
@@ -105,9 +111,10 @@ export async function ingestLead(rawLead, { pageDbId, formDbId, userId = null })
   }
 
   const name = mapped.full_name || [mapped.first_name, mapped.last_name].filter(Boolean).join(' ') || 'Meta Ads Lead';
-  let clientId = await findExistingClient(mapped.email, mapped.phone);
+  const existingMatch = await findExistingClient(mapped.email, mapped.phone);
+  let clientId = existingMatch?.id || null;
 
-  if (clientId) {
+  if (existingMatch) {
     await query(
       `INSERT INTO client_activities (client_id, type, content, created_by)
        VALUES ($1, 'note', $2, $3)`,
@@ -117,6 +124,22 @@ export async function ingestLead(rawLead, { pageDbId, formDbId, userId = null })
         userId,
       ]
     );
+    const matchedField = existingMatch.email_matched && existingMatch.phone_matched ? 'both' : existingMatch.email_matched ? 'email' : 'phone';
+    await query(
+      `INSERT INTO meta_lead_routing_log (meta_lead_id, client_id, event_type, duplicate_match_field, reason)
+       VALUES ($1, $2, 'duplicate', $3, $4)`,
+      [metaLead.id, clientId, matchedField, `Matched existing contact on ${matchedField}`]
+    );
+    if (existingMatch.owner_id) {
+      await query(
+        `INSERT INTO notifications (user_id, title, body) VALUES ($1, $2, $3)`,
+        [
+          existingMatch.owner_id,
+          'New Meta lead for your contact',
+          `${name} submitted a new Meta Ads lead (Campaign: ${rawLead.campaign_name || rawLead.campaign_id || 'unknown'}) — matched your existing contact.`,
+        ]
+      );
+    }
   } else {
     const { rows: created } = await query(
       `INSERT INTO clients (name, email, phone, company, status, source, owner_id)
@@ -134,6 +157,7 @@ export async function ingestLead(rawLead, { pageDbId, formDbId, userId = null })
         userId,
       ]
     );
+    await routeLead({ id: clientId }, metaLead);
   }
 
   await query('UPDATE meta_leads SET client_id = $2 WHERE id = $1', [metaLead.id, clientId]);

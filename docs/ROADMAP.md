@@ -53,7 +53,8 @@ unmaintainable monolith.
 | **Phase 45** | Gemini Live realtime voice: whisper.cpp/Piper/wake-word listener replaced by one continuous bidirectional Gemini Live audio session | ✅ Built |
 | **Phase 46** | "Hi Dude" wake word reinstated on Gemini: cheap clip-based passive detection (regular Gemini API) hands off to the Phase 45 Live session for multi-command conversation, ending after ~2-3s of silence | ✅ Built |
 | **Phase 47** | Meta Ads integration, part 1: OAuth-connected Meta Business accounts, webhook-driven real-time Facebook/Instagram Lead Ads capture, auto-create CRM clients, connection dashboard + live lead feed | ✅ Built |
-| **Phase 48** | Meta Ads integration, part 2: campaign/ad-set/ad sync with real spend/impressions/reach/clicks, Campaign Analytics dashboard (filters, trend charts, real CTR/CPC/CPM/CPL/Conversion Rate) | ✅ Built (this commit) |
+| **Phase 48** | Meta Ads integration, part 2: campaign/ad-set/ad sync with real spend/impressions/reach/clicks, Campaign Analytics dashboard (filters, trend charts, real CTR/CPC/CPM/CPL/Conversion Rate) | ✅ Built |
+| **Phase 49** | Meta Ads integration, part 3: lead distribution & routing rules (fixed user/round-robin/workload, scoped to campaign/city/state), duplicate-match audit log + existing-owner notification | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -2141,6 +2142,96 @@ mistake in a future letter body can't crash the request again.
   per-day sum, like Meta's own multi-day estimates). Real end-to-end
   numbers still need `META_APP_ID`/`META_APP_SECRET`/etc., the same
   open dependency as Phase 47 — the user hasn't provided them yet.
+
+## What "Phase 49 built" means concretely
+
+- **Auto-assignment for new Meta leads, on top of duplicate-detection
+  logic that already worked** — Phase 47's `findExistingClient()`
+  already reused an existing `clients` row on an exact phone/email match
+  and `meta_leads.meta_lead_id UNIQUE` already made webhook retries
+  idempotent; Phase 49 didn't rebuild that matching, it added an audit
+  trail (`meta_lead_routing_log`, recording which field matched —
+  email/phone/both) and a real notification to the existing lead's
+  owner (if any) on top of it, and added the actual missing piece:
+  admin-defined rules that set `clients.owner_id` on genuinely NEW
+  leads via `meta_routing_rules` (fixed user / round-robin / workload,
+  optionally scoped to a Meta campaign ID, city, or state).
+- **Rule matching is against `meta_leads`, not `clients`** — confirmed
+  by reading the schema that `clients` has no `city`/`state` columns at
+  all; `meta_leads.city`/`state` (Phase 47) are the only structured
+  location data available at the moment a lead arrives, so a routing
+  rule's `city`/`state` scope matches those, not anything on the CRM
+  contact record.
+- **`user_pool` is a JSONB array on the rule row, not a join table** —
+  matches the shape of every other JSONB column already in this schema
+  (`meta_lead_forms.questions`, `meta_leads.custom_fields`): a small
+  blob always read/written whole with its parent row. This app has zero
+  join-table precedent even for an existing similar concept (task
+  assignment is a single FK, not a join table), so introducing one here
+  for a first use case would have been premature.
+- **Round-robin state lives on the rule itself**
+  (`last_assigned_user_id`), not derived by re-querying the log —
+  simpler, O(1), and matches this codebase's existing style of
+  mutating state directly on the owning row.
+- **Workload counts a rep's entire open-lead queue, not just
+  Meta-sourced leads** — a deliberate call: scoping the count to
+  `source='meta_ads'` would let the router systematically overload reps
+  who happen to also carry referral/walk-in leads, defeating the point
+  of load-balancing. `SELECT owner_id, COUNT(*) FROM clients WHERE
+  owner_id = ANY(pool) AND status='lead' GROUP BY owner_id` — real
+  numbers, not simulated.
+- **Routing can never break lead capture** — `routeLead()` never
+  throws; a missing rule, an empty/all-inactive user pool, or any
+  internal error all fall back to `owner_id` staying `NULL` (exactly
+  this app's pre-Phase-49 default) with an `unassigned` row logged for
+  visibility, not silence. Verified directly: an all-inactive-pool rule
+  was run against a real synthetic lead and confirmed to leave
+  `owner_id` null and log the correct reason without throwing.
+- **`GET /auth/users` gained `is_active`** (one-line, additive) so the
+  routing-rule UI's user-pool picker can filter out deactivated users —
+  confirmed safe since the endpoint had exactly one existing caller
+  (`TaskDrawer.tsx`, reading named fields, not a fixed tuple).
+- **No new UI dependency** — the user-pool picker is a plain checkbox
+  list (radio-like when the assignment method is `fixed_user`), the
+  `is_active` toggle is a plain `<input type="checkbox">`, and the rule
+  form follows `AutomationRulesView.tsx`'s (Phase 17) exact established
+  shape verbatim. There is no Switch/multi-select component anywhere in
+  `client/src/components/ui/`, and this phase didn't introduce one for
+  a single feature.
+- **Notifications are DB-only, on purpose** — a duplicate hit against a
+  lead with an existing, non-NULL owner inserts a real `notifications`
+  row, matching `automation.service.js`'s existing `notify_assignee`
+  pattern exactly. Real-time Socket.io push onto that table is
+  explicitly Phase 51's job, not built here.
+- **Verified directly against the real database, not just
+  syntax-checked**: `tsc`/`node --check` clean; a live test script
+  exercised `routeLead()` against real synthetic users/leads/clients —
+  round-robin correctly alternated between two active users while
+  skipping a third, inactive one; workload correctly picked the
+  least-loaded rep after two extra leads were assigned to the other;
+  an empty/all-inactive pool logged `unassigned` without throwing. A
+  second live test ran the real `ingestLead()` duplicate path end to
+  end — confirmed the existing client was reused (no duplicate
+  created), the audit log recorded `duplicate_match_field='both'`, and
+  the existing owner received a real `notifications` row. The full
+  `/crm/meta/routing/rules` CRUD + `/routing/log` + `/auth/users`
+  endpoints were hit live with a real auth token (create → list →
+  toggle → delete → delete-again-404). A Playwright browser logged in,
+  opened the new Routing sub-tab, filled and submitted the rule form
+  through the actual UI, and confirmed the created rule rendered
+  correctly with zero console errors.
+- **Not built in this phase, named explicitly**: a full AND/OR
+  multi-condition rule builder ("custom rules" here means admin-composed
+  rules from the existing match/assignment primitives, not a
+  condition-builder DSL — `automation_rules` never had one either).
+  Live Socket.io push for routing/duplicate notifications (Phase 51).
+  Fuzzy/ML duplicate matching beyond exact phone/email/Meta-Lead-ID
+  (ruled out back in Phase 47's own plan too). Drag-to-reorder rule
+  priority UI (a numeric field only). `requireRole` gating on routing
+  CRUD (matches this app's other ungated settings-style CRUD). Real
+  end-to-end lead-arrival routing still needs
+  `META_APP_ID`/`META_APP_SECRET`/etc., the same open dependency as
+  Phases 47-48.
 
 ## Explicitly not built yet
 

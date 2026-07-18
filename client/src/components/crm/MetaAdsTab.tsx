@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { LayoutDashboard, LineChart as LineChartIcon } from 'lucide-react';
+import { LayoutDashboard, LineChart as LineChartIcon, Route } from 'lucide-react';
 import { MetaOverviewTab } from '@/components/crm/MetaOverviewTab';
 import { MetaCampaignAnalyticsTab } from '@/components/crm/MetaCampaignAnalyticsTab';
+import { MetaRoutingTab } from '@/components/crm/MetaRoutingTab';
 
 export function MetaAdsTab() {
-  const [subTab, setSubTab] = useState<'overview' | 'analytics'>('overview');
+  const [subTab, setSubTab] = useState<'overview' | 'analytics' | 'routing'>('overview');
 
   return (
     <div className="space-y-4">
@@ -13,6 +14,7 @@ export function MetaAdsTab() {
           [
             { key: 'overview', label: 'Overview', icon: LayoutDashboard },
             { key: 'analytics', label: 'Campaigns', icon: LineChartIcon },
+            { key: 'routing', label: 'Routing', icon: Route },
           ] as const
         ).map(({ key, label, icon: Icon }) => (
           <button
@@ -28,7 +30,7 @@ export function MetaAdsTab() {
         ))}
       </div>
 
-      {subTab === 'overview' ? <MetaOverviewTab /> : <MetaCampaignAnalyticsTab />}
+      {subTab === 'overview' ? <MetaOverviewTab /> : subTab === 'analytics' ? <MetaCampaignAnalyticsTab /> : <MetaRoutingTab />}
     </div>
   );
 }
