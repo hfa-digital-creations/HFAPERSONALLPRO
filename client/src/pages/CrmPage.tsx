@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Users, DollarSign, Facebook } from 'lucide-react';
+import { Users, IndianRupee, Facebook } from 'lucide-react';
 import { ClientsPage } from '@/pages/ClientsPage';
 import { DealsBoard } from '@/pages/DealsBoard';
 import { MetaAdsTab } from '@/components/crm/MetaAdsTab';
@@ -23,7 +23,7 @@ export function CrmPage() {
         {(
           [
             { key: 'contacts', label: 'Contacts', icon: Users },
-            { key: 'deals', label: 'Deals', icon: DollarSign },
+            { key: 'deals', label: 'Deals', icon: IndianRupee },
             { key: 'meta', label: 'Meta Ads', icon: Facebook },
           ] as const
         ).map(({ key, label, icon: Icon }) => (

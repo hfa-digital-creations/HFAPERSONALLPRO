@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
-import { RefreshCw, DollarSign, Eye, Users, MousePointerClick, Percent, Target, TrendingUp } from 'lucide-react';
+import { RefreshCw, IndianRupee, Eye, Users, MousePointerClick, Percent, Target, TrendingUp } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -63,7 +63,7 @@ function daysAgoIso(days: number) {
 
 function fmtMoney(n: number | null) {
   if (n == null) return '—';
-  return `$${n.toFixed(2)}`;
+  return `₹${n.toFixed(2)}`;
 }
 function fmtNumber(n: number | null) {
   if (n == null) return '—';
@@ -178,13 +178,13 @@ export function MetaCampaignAnalyticsTab() {
       </Card>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard label="Spend" value={fmtMoney(totals?.spend ?? null)} icon={DollarSign} />
+        <StatCard label="Spend" value={fmtMoney(totals?.spend ?? null)} icon={IndianRupee} />
         <StatCard label="Impressions" value={fmtNumber(totals?.impressions ?? null)} icon={Eye} />
         <StatCard label="Reach" value={fmtNumber(totals?.reach ?? null)} icon={Users} hint="Sum of daily reach, not deduplicated across days" />
         <StatCard label="Clicks" value={fmtNumber(totals?.clicks ?? null)} icon={MousePointerClick} />
         <StatCard label="CTR" value={fmtPercent(totals?.ctr ?? null)} icon={Percent} />
-        <StatCard label="CPC" value={fmtMoney(totals?.cpc ?? null)} icon={DollarSign} />
-        <StatCard label="CPM" value={fmtMoney(totals?.cpm ?? null)} icon={DollarSign} />
+        <StatCard label="CPC" value={fmtMoney(totals?.cpc ?? null)} icon={IndianRupee} />
+        <StatCard label="CPM" value={fmtMoney(totals?.cpm ?? null)} icon={IndianRupee} />
         <StatCard label="Cost Per Lead" value={fmtMoney(totals?.cpl ?? null)} icon={Target} />
         <StatCard label="Conversion Rate" value={fmtPercent(totals?.conversionRate ?? null)} icon={TrendingUp} hint="Leads whose CRM contact moved off 'lead'" />
       </div>
