@@ -1,4 +1,5 @@
 import { env } from '../config/env.js';
+import { query } from '../config/db.js';
 
 // Plain fetch wrappers over the Graph API, same style as meta.service.js
 // (no third-party WhatsApp SDK — this app hand-rolls provider calls
@@ -156,6 +157,23 @@ export function parseInboundMessage(value) {
     type: msg.type,
     timestamp: msg.timestamp ? new Date(Number(msg.timestamp) * 1000) : null,
   };
+}
+
+// The connected default send-from number + its decryptable token —
+// duplicated in 3 call sites before this extraction (whatsappMessages
+// .controller.js's manual test-send, whatsappConversation.service.js's
+// conversation-reply send, and now leadWelcome.service.js's welcome
+// send); pulled into the one shared place all three actually reuse.
+export async function getDefaultPhoneNumberWithToken() {
+  const { rows } = await query(
+    `SELECT pn.id, pn.phone_number_id, t.encrypted_token
+     FROM whatsapp_phone_numbers pn
+     JOIN whatsapp_accounts a ON a.id = pn.whatsapp_account_id AND a.status = 'active'
+     JOIN whatsapp_tokens t ON t.whatsapp_account_id = a.id
+     WHERE pn.is_default = true
+     ORDER BY t.created_at DESC LIMIT 1`
+  );
+  return rows[0] || null;
 }
 
 export { WhatsAppApiError };

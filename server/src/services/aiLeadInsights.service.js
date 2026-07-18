@@ -98,9 +98,9 @@ export async function generateLeadInsights(clientId, requestedByUserId) {
        ai_summary = $4,
        ai_recommended_owner_id = $5,
        ai_recommended_owner_reason = $6,
-       ai_follow_up_hours = $7,
+       ai_follow_up_hours = $7::int,
        ai_follow_up_reason = $8,
-       ai_recommended_follow_up_at = now() + make_interval(hours => $7),
+       ai_recommended_follow_up_at = now() + make_interval(hours => $7::int),
        ai_first_message = $9,
        ai_insights_generated_at = now(),
        updated_at = now()

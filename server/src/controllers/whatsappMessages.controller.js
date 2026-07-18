@@ -1,22 +1,10 @@
 import { z } from 'zod';
 import { query } from '../config/db.js';
 import { decrypt } from '../services/encryption.service.js';
-import { sendTextMessage, sendTemplateMessage } from '../services/whatsapp.service.js';
+import { sendTextMessage, sendTemplateMessage, getDefaultPhoneNumberWithToken } from '../services/whatsapp.service.js';
 import { sendConversationReply } from '../services/whatsappConversation.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
-
-async function getDefaultPhoneNumberWithToken() {
-  const { rows } = await query(
-    `SELECT pn.id, pn.phone_number_id, t.encrypted_token
-     FROM whatsapp_phone_numbers pn
-     JOIN whatsapp_accounts a ON a.id = pn.whatsapp_account_id AND a.status = 'active'
-     JOIN whatsapp_tokens t ON t.whatsapp_account_id = a.id
-     WHERE pn.is_default = true
-     ORDER BY t.created_at DESC LIMIT 1`
-  );
-  return rows[0] || null;
-}
 
 const sendSchema = z.object({
   to: z.string().min(8), // WhatsApp's wa_id — digits only, country code included, no leading +
@@ -108,7 +96,8 @@ export const approveDraft = asyncHandler(async (req, res) => {
   if (!conversation) throw new ApiError(404, 'Conversation not found.');
 
   try {
-    const message = await sendConversationReply(conversation, conversation.lead_wa_id, draft.drafted_body);
+    const template = draft.message_type === 'template' ? { name: draft.template_name, languageCode: 'en_US' } : null;
+    const message = await sendConversationReply(conversation, conversation.lead_wa_id, draft.drafted_body, template);
     res.json({ draft, message });
   } catch (err) {
     // The draft was already marked 'approved' above (the concurrency

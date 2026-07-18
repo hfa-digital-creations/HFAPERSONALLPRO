@@ -203,7 +203,7 @@ export const syncPageLeads = asyncHandler(async (req, res) => {
     for (const form of forms) {
       const leads = await getFormLeads(form.form_id, pageAccessToken);
       for (const rawLead of leads) {
-        await ingestLead(rawLead, { pageDbId: page.id, formDbId: form.id, userId: req.user.id });
+        await ingestLead(rawLead, { pageDbId: page.id, formDbId: form.id, userId: req.user.id, triggerWelcome: false });
         totalSynced += 1;
       }
     }

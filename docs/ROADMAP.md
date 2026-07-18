@@ -2725,6 +2725,78 @@ autonomy setting (draft-and-approve by default, or fully-autonomous).
   AI only replies to inbound messages, it doesn't yet initiate or
   follow up on its own.
 
+## What "Phase 56 built" means concretely
+
+**Scope**: wire the automatic pipeline — every genuinely-new Meta lead
+now gets AI-scored and, if a WhatsApp account + approved welcome template
+are configured, a personalized welcome message queued or sent, all
+within the same `ingestLead()` call that already handles capture/dedup/
+routing.
+
+- **`ingestLead()` gained a `triggerWelcome` flag** (default `true`) and,
+  for genuinely-new leads, now calls `leadWelcome.service.js#triggerLeadWelcome()`
+  right after `routeLead()`. Deliberately **not** wired into the manual
+  bulk-sync path (`metaAuth.controller.js#syncPageLeads` now explicitly
+  passes `triggerWelcome: false`) — a manual sync can pull in leads from
+  weeks ago, and auto-"welcoming" someone who already submitted a form a
+  month back would read as broken, not helpful. Verified directly: the
+  same synthetic lead through the real-time path got AI-scored and a
+  conversation/draft created; through the manual-sync flag it got
+  neither.
+- **`triggerLeadWelcome()` is a chain of honest, individually-logged
+  skip conditions**, never a silent no-op and never able to block lead
+  creation/routing: AI scoring fails → logged, stop. No phone on file →
+  logged, stop. AI didn't produce a first message → logged, stop. No
+  WhatsApp account connected → logged, stop. No approved welcome
+  template configured → logged, stop. Only once all of those pass does
+  it create a conversation and either send (fully_autonomous) or draft
+  (draft_and_approve) the message — reusing Phase 55's `sendConversationReply()`
+  and autonomy-mode check unchanged, not a second parallel send path.
+- **New `whatsapp_templates` table** — not a template builder (Meta's own
+  dashboard is where a template actually gets created and submitted for
+  review); just records which already-approved template name to use as
+  the welcome message, via a small owner/admin-gated CRUD API
+  (`GET/POST /whatsapp/templates`). `whatsapp_pending_actions` gained
+  `message_type`/`template_name` columns so an approved welcome draft
+  sends as a template (required for any cold, business-initiated first
+  contact — WhatsApp rejects free-form text outside an already-open 24h
+  window) instead of incorrectly going out as free text.
+- **A real bug found and fixed via live testing** (the third phase in a
+  row where this exact discipline caught something `node --check`
+  couldn't): `generateLeadInsights`'s own `UPDATE clients SET
+  ai_follow_up_hours = $7, ... make_interval(hours => $7)` failed with
+  "inconsistent types deduced for parameter $7" — `ai_follow_up_hours`
+  is `smallint`, `make_interval`'s `hours` parameter is `int`, and using
+  the same placeholder in both positions with no cast left Postgres
+  unable to pick one type. The first fix attempt (casting only the
+  `make_interval` usage) still failed, since that just moved the
+  mismatch instead of resolving it — casting *both* usages to `$7::int`
+  was what actually worked, confirmed by re-running the exact same test
+  and getting a real score/summary/first-message back instead of an
+  error. (This is the same underlying bug class Phase 50 believed it had
+  already fixed and verified — evidently that verification didn't
+  exercise this exact code path with these exact column types, since the
+  bug was still live here.) This also **extracted a shared
+  `getDefaultPhoneNumberWithToken()`** into `whatsapp.service.js`, which
+  had been silently duplicated three times across Phase 54/55's files —
+  fixed opportunistically while touching this code, not a separate pass.
+- **Verified live end to end**: a fabricated Meta lead run through the
+  real `ingestLead()` (not the webhook layer — Meta's leadgen webhook
+  only carries a `leadgen_id` requiring a real page token to resolve,
+  so `ingestLead()` itself, already fully exercised by Phase 47-53's
+  webhook tests, is the correct and more precise thing to test for what
+  this phase actually changed) produced, in order: a real AI lead score
+  (correctly low — the AI itself flagged the synthetic data as a likely
+  test submission), a real follow-up-hours recommendation, and — once a
+  synthetic WhatsApp connection + a real welcome template were
+  configured through the actual API — a real conversation row and a
+  real pending draft with `message_type='template'`. The manual-sync
+  bypass was confirmed to skip both AI scoring and the WhatsApp
+  conversation entirely. Approving a draft against a deliberately-fake
+  token correctly failed and reverted to `pending` rather than getting
+  stuck (Phase 55's fix generalizing correctly to the template-send
+  branch too). All synthetic test data deleted afterward.
+
 ## Explicitly not built yet
 
 Payroll (12), Support Tickets (13), and the entire Work OS module

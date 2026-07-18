@@ -2,6 +2,7 @@ import { query } from '../config/db.js';
 import { getIo } from '../sockets/index.js';
 import { routeLead } from './metaLeadRouting.service.js';
 import { notifyUser } from './notification.service.js';
+import { triggerLeadWelcome } from './leadWelcome.service.js';
 
 // Meta's documented standard Lead Ads field keys — anything else a form
 // asks (a custom question) falls through to custom_fields instead of
@@ -62,7 +63,7 @@ async function findExistingClient(email, phone) {
  * retries webhooks) updates the raw snapshot but does not re-fire
  * client-creation/activity/socket side effects.
  */
-export async function ingestLead(rawLead, { pageDbId, formDbId, userId = null }) {
+export async function ingestLead(rawLead, { pageDbId, formDbId, userId = null, triggerWelcome = true }) {
   const { rows: existingRows } = await query('SELECT id, client_id FROM meta_leads WHERE meta_lead_id = $1', [rawLead.id]);
   const alreadyIngested = existingRows[0]?.client_id;
 
@@ -156,6 +157,11 @@ export async function ingestLead(rawLead, { pageDbId, formDbId, userId = null })
       ]
     );
     await routeLead({ id: clientId }, metaLead);
+    // Real-time arrivals only — a manual bulk sync (syncPageLeads passes
+    // triggerWelcome:false) can pull in leads from weeks ago, and
+    // "welcoming" someone who already submitted a form a month back
+    // would read as broken, not helpful.
+    if (triggerWelcome) await triggerLeadWelcome(clientId);
   }
 
   await query('UPDATE meta_leads SET client_id = $2 WHERE id = $1', [metaLead.id, clientId]);

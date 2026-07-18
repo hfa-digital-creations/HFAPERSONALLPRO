@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { getConnectUrl, handleCallback, listAccounts, disconnectAccount } from '../controllers/whatsappAuth.controller.js';
 import { sendMessage, listPendingDrafts, approveDraft, declineDraft } from '../controllers/whatsappMessages.controller.js';
 import { getSettings, updateSettings } from '../controllers/workspaceSettings.controller.js';
+import { getTemplates, createTemplate } from '../controllers/whatsappTemplates.controller.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 
 export const whatsappRouter = Router();
@@ -22,3 +23,6 @@ whatsappRouter.post('/drafts/:id/decline', requireAuth, declineDraft);
 
 whatsappRouter.get('/settings', requireAuth, getSettings);
 whatsappRouter.patch('/settings', requireAuth, requireRole('owner', 'admin'), updateSettings);
+
+whatsappRouter.get('/templates', requireAuth, getTemplates);
+whatsappRouter.post('/templates', requireAuth, requireRole('owner', 'admin'), createTemplate);

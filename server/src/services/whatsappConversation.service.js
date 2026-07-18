@@ -1,6 +1,6 @@
 import { query } from '../config/db.js';
 import { decrypt } from './encryption.service.js';
-import { sendTextMessage } from './whatsapp.service.js';
+import { sendTextMessage, sendTemplateMessage, getDefaultPhoneNumberWithToken } from './whatsapp.service.js';
 import { runWhatsAppOrchestratorTurn } from '../ai-engine/whatsappOrchestrator.js';
 import { getWhatsappAutonomyMode } from './workspaceSettings.service.js';
 import { getIo } from '../sockets/index.js';
@@ -26,33 +26,43 @@ export async function getRecentMessages(conversationId, limit = 20) {
   return rows.reverse();
 }
 
-async function getDefaultPhoneNumberWithToken() {
-  const { rows } = await query(
-    `SELECT pn.id, pn.phone_number_id, t.encrypted_token
-     FROM whatsapp_phone_numbers pn
-     JOIN whatsapp_accounts a ON a.id = pn.whatsapp_account_id AND a.status = 'active'
-     JOIN whatsapp_tokens t ON t.whatsapp_account_id = a.id
-     WHERE pn.is_default = true
-     ORDER BY t.created_at DESC LIMIT 1`
-  );
-  return rows[0] || null;
-}
-
-// Actually sends a reply and records it — shared by both the fully_autonomous
-// path here and the pending-action approval endpoint (whatsappMessages
-// .controller.js), so there is exactly one place that calls the Graph API
-// for an AI-drafted reply.
-export async function sendConversationReply(conversation, to, body) {
+// Actually sends a reply and records it — shared by the fully_autonomous
+// path here, the pending-action approval endpoint (whatsappMessages
+// .controller.js), and the Phase 56 welcome-message send (leadWelcome
+// .service.js), so there is exactly one place that calls the Graph API
+// for an AI-drafted reply. `template` is required for any cold,
+// business-initiated first contact (welcome messages) — free-form text
+// only works once the lead has messaged first and opened the 24h window
+// (Phase 55's reply-to-inbound case, still the default here).
+export async function sendConversationReply(conversation, to, body, template = null) {
   const target = await getDefaultPhoneNumberWithToken();
   if (!target) throw new ApiError(503, 'No connected WhatsApp phone number — connect a WhatsApp Business Account first.');
 
   const accessToken = decrypt(target.encrypted_token);
-  const result = await sendTextMessage({ phoneNumberId: target.phone_number_id, accessToken, to, body });
+  const result = template
+    ? await sendTemplateMessage({
+        phoneNumberId: target.phone_number_id,
+        accessToken,
+        to,
+        templateName: template.name,
+        languageCode: template.languageCode,
+        params: [body],
+      })
+    : await sendTextMessage({ phoneNumberId: target.phone_number_id, accessToken, to, body });
 
   const { rows } = await query(
-    `INSERT INTO whatsapp_messages (wa_message_id, client_id, phone_number_id, conversation_id, direction, message_type, sender_type, body, status)
-     VALUES ($1,$2,$3,$4,'outbound','text','ai',$5,$6) RETURNING *`,
-    [result.waMessageId, conversation.client_id, target.id, conversation.id, body, result.waMessageId ? 'sent' : 'failed']
+    `INSERT INTO whatsapp_messages (wa_message_id, client_id, phone_number_id, conversation_id, direction, message_type, template_name, sender_type, body, status)
+     VALUES ($1,$2,$3,$4,'outbound',$5,$6,'ai',$7,$8) RETURNING *`,
+    [
+      result.waMessageId,
+      conversation.client_id,
+      target.id,
+      conversation.id,
+      template ? 'template' : 'text',
+      template?.name || null,
+      body,
+      result.waMessageId ? 'sent' : 'failed',
+    ]
   );
   getIo()?.emit('crm:whatsapp-message', { message: rows[0], clientId: conversation.client_id });
   return rows[0];
