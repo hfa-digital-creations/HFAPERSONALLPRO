@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MessageCircle, Phone, Unlink, Send, X } from 'lucide-react';
+import { MessageCircle, Phone, Unlink, Send, X, Check, Ban } from 'lucide-react';
 import { api } from '@/lib/api';
 import { confirmAction } from '@/store/confirm.store';
 import { Card } from '@/components/ui/Card';
@@ -35,6 +35,15 @@ interface WhatsAppMessage {
   body: string | null;
   status: string;
   error: string | null;
+  created_at: string;
+}
+
+interface WhatsAppDraft {
+  id: string;
+  conversation_id: string;
+  client_name: string;
+  lead_wa_id: string;
+  drafted_body: string;
   created_at: string;
 }
 
@@ -94,6 +103,22 @@ export function WhatsAppTab() {
   const disconnect = useMutation({
     mutationFn: async (id: string) => api.post(`/whatsapp/accounts/${id}/disconnect`),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['whatsapp-accounts'] }),
+  });
+
+  const { data: draftsData } = useQuery<{ drafts: WhatsAppDraft[] }>({
+    queryKey: ['whatsapp-drafts'],
+    queryFn: async () => (await api.get('/whatsapp/drafts')).data,
+    refetchInterval: 15000,
+  });
+
+  const approveDraft = useMutation({
+    mutationFn: async (id: string) => api.post(`/whatsapp/drafts/${id}/approve`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['whatsapp-drafts'] }),
+  });
+
+  const declineDraft = useMutation({
+    mutationFn: async (id: string) => api.post(`/whatsapp/drafts/${id}/decline`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['whatsapp-drafts'] }),
   });
 
   const sendTest = useMutation({
@@ -213,6 +238,32 @@ export function WhatsAppTab() {
           </div>
         )}
       </Card>
+
+      {draftsData && draftsData.drafts.length > 0 && (
+        <Card>
+          <h2 className="mb-3 text-sm font-semibold text-slate-200">
+            AI Drafts Awaiting Approval ({draftsData.drafts.length})
+          </h2>
+          <div className="space-y-3">
+            {draftsData.drafts.map((draft) => (
+              <div key={draft.id} className="rounded-lg border border-surface-border p-3">
+                <p className="text-xs text-slate-500">
+                  To <span className="text-slate-300">{draft.client_name}</span> — {timeAgo(draft.created_at)}
+                </p>
+                <p className="mt-1 text-sm text-slate-200">{draft.drafted_body}</p>
+                <div className="mt-2 flex gap-2">
+                  <Button onClick={() => approveDraft.mutate(draft.id)} disabled={approveDraft.isPending}>
+                    <Check size={13} /> Approve &amp; Send
+                  </Button>
+                  <Button variant="outline" onClick={() => declineDraft.mutate(draft.id)} disabled={declineDraft.isPending}>
+                    <Ban size={13} /> Decline
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
 
       <Card>
         <h2 className="mb-3 text-sm font-semibold text-slate-200">Send a Test Message</h2>

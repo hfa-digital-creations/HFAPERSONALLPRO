@@ -2642,6 +2642,89 @@ intelligence on top.
   model, no scheduler — all explicitly later phases (55-60) per the
   roadmap.
 
+## What "Phase 55 built" means concretely
+
+**Scope**: the external-lead conversation model and the AI sales
+conversation agent — a lead's inbound WhatsApp message now drives a real
+Gemini turn and produces a reply, gated by a configurable admin-controlled
+autonomy setting (draft-and-approve by default, or fully-autonomous).
+
+- **New tables** (`043_whatsapp_conversations.sql`): `whatsapp_conversations`
+  (keyed by `client_id`, one thread per client, `lead_wa_id` stored once so
+  replying later never depends on re-deriving a phone number), a
+  `conversation_id`/`sender_type` extension on `whatsapp_messages`,
+  `workspace_settings` (a real DB-enforced singleton row — `id` is a
+  boolean `CHECK`ed to `true`, not just a convention), and
+  `whatsapp_pending_actions` (the WhatsApp-side analogue of
+  `ai_pending_actions` for draft mode).
+- **A real architectural correction made during implementation, not
+  blindly followed from the plan**: the approved plan's Design Note A
+  proposed reusing `orchestrator.js`'s `runOrchestrator()` for the
+  WhatsApp agent. Implementation surfaced that this doesn't actually fit
+  — `runOrchestrator`'s signature and destructive-confirmation gate are
+  both shaped around an authenticated internal `{userId, conversationId}`
+  tied to the `conversations`/`ai_pending_actions` tables, neither of
+  which exists for an external WhatsApp lead. Re-reading
+  `liveVoice.service.js` (the actual precedent for a second channel)
+  showed it never reused `runOrchestrator()` either — only the tool
+  registry. `whatsappOrchestrator.js` follows that real precedent: its
+  own small loop, reusing `getAiProvider()` and a new, deliberately
+  separate, deliberately small `whatsappTools.js` (one read-only
+  `get_client_context` tool — not merged into the main app's
+  `ALL_TOOLS`, since handing an external, unauthenticated conversation
+  the full CRM/Finance/HR tool registry, including destructive tools, is
+  a materially bigger risk surface than this phase needs).
+- **The autonomy toggle lives at the reply layer, not as a tool** — a
+  drafted AI reply's text *is* the outbound message (matching how the
+  existing CEO chat's `reply` field already works), so no
+  `send_whatsapp_message` tool was needed. `handleInboundTurn()` in
+  `whatsappConversation.service.js` checks
+  `workspaceSettings.service.js#getWhatsappAutonomyMode()` after the AI
+  turn completes: `fully_autonomous` sends immediately via the same
+  `sendConversationReply()` the draft-approval endpoint also calls (one
+  shared send path, not two); `draft_and_approve` (the default) parks it
+  in `whatsapp_pending_actions` instead.
+- **New `WhatsApp AI Autonomy` admin setting** in `SettingsPage.tsx`
+  (owner/admin only), and an "AI Drafts Awaiting Approval" queue card in
+  `WhatsAppTab.tsx` with Approve & Send / Decline actions.
+- **Two real bugs found and fixed via live testing** (mirroring Phase
+  54's ON CONFLICT bug — neither would have been caught by `node --check`
+  or a code read alone):
+  1. `approveDraft` marked a pending draft `'approved'` *before*
+     attempting the actual send. When the send failed (no WhatsApp
+     account connected, the expected state right now), the draft was
+     left permanently stuck — no longer `'pending'` so it vanished from
+     the queue, but never actually sent either. Fixed by wrapping the
+     send in a `try`/`catch` that reverts the draft back to `'pending'`
+     on failure, so a real failure is retryable and visible again
+     instead of silently lost.
+  2. That same failure surfaced as a generic "Internal server error"
+     (500) instead of a clear message, because `sendConversationReply`
+     threw a plain `Error` instead of an `ApiError` — the error-handling
+     middleware only special-cases the latter. Fixed to throw
+     `ApiError(503, ...)`, matching the exact message
+     `whatsappMessages.controller.js#sendMessage` already used for the
+     same "no connected WhatsApp account" case.
+- **Verified live end to end**: a fabricated, correctly-signed inbound
+  WhatsApp message (via the real webhook, real HMAC signature) against a
+  synthetic CRM client produced a real `whatsapp_conversations` row, a
+  real Gemini-generated reply referencing conversation context, and (in
+  the default draft-and-approve mode) a real pending draft — confirmed
+  via the drafts API and a Playwright screenshot showing the actual
+  drafted text with working Approve/Decline buttons. Switching to
+  fully-autonomous mode and re-testing confirmed it attempts an
+  immediate send instead of drafting, and fails gracefully (clear error
+  logged, no crash, lead's inbound message still safely stored) since no
+  WhatsApp account is connected yet. The synthetic test client was
+  deleted afterward — it would otherwise have shown up in the real
+  Contacts list.
+- **Explicitly deferred**: real message delivery (same WhatsApp-connection
+  gap as Phase 54); buying-intent detection / human handoff (Phase 58);
+  the automatic welcome-message pipeline on lead arrival (Phase 56); the
+  in-process scheduler and follow-up cadence (Phase 57) — this phase's
+  AI only replies to inbound messages, it doesn't yet initiate or
+  follow up on its own.
+
 ## Explicitly not built yet
 
 Payroll (12), Support Tickets (13), and the entire Work OS module

@@ -3,6 +3,7 @@ import { env } from '../config/env.js';
 import { query } from '../config/db.js';
 import { getIo } from '../sockets/index.js';
 import { parseInboundMessage } from '../services/whatsapp.service.js';
+import { getOrCreateConversation, handleInboundTurn } from '../services/whatsappConversation.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 
 // Meta calls this once when the WhatsApp webhook subscription
@@ -61,15 +62,24 @@ async function processMessagesChange(value) {
   const clientId = await findClientIdByPhone(inbound.from);
   const phoneNumberDbId = await findPhoneNumberDbId(value.metadata?.phone_number_id);
 
+  // whatsapp_conversations.client_id is NOT NULL — a message from a
+  // number that matches no CRM contact is still stored (for visibility/
+  // manual triage) but has no thread to drive an AI turn through.
+  const conversation = clientId ? await getOrCreateConversation(clientId, phoneNumberDbId, inbound.from) : null;
+
   const { rows } = await query(
-    `INSERT INTO whatsapp_messages (wa_message_id, client_id, phone_number_id, direction, message_type, body, status, raw_payload)
-     VALUES ($1,$2,$3,'inbound',$4,$5,'delivered',$6)
+    `INSERT INTO whatsapp_messages (wa_message_id, client_id, phone_number_id, conversation_id, direction, message_type, sender_type, body, status, raw_payload)
+     VALUES ($1,$2,$3,$4,'inbound',$5,'lead',$6,'delivered',$7)
      ON CONFLICT (wa_message_id) WHERE wa_message_id IS NOT NULL DO NOTHING
      RETURNING *`,
-    [inbound.waMessageId, clientId, phoneNumberDbId, inbound.type === 'text' ? 'text' : inbound.type, inbound.body, JSON.stringify(value)]
+    [inbound.waMessageId, clientId, phoneNumberDbId, conversation?.id || null, inbound.type === 'text' ? 'text' : inbound.type, inbound.body, JSON.stringify(value)]
   );
   if (rows[0]) {
     getIo()?.emit('crm:whatsapp-message', { message: rows[0], clientId });
+  }
+
+  if (conversation && rows[0]) {
+    await handleInboundTurn(conversation, inbound.from);
   }
 }
 

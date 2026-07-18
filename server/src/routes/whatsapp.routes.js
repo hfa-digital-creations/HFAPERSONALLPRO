@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { getConnectUrl, handleCallback, listAccounts, disconnectAccount } from '../controllers/whatsappAuth.controller.js';
-import { sendMessage } from '../controllers/whatsappMessages.controller.js';
-import { requireAuth } from '../middleware/auth.js';
+import { sendMessage, listPendingDrafts, approveDraft, declineDraft } from '../controllers/whatsappMessages.controller.js';
+import { getSettings, updateSettings } from '../controllers/workspaceSettings.controller.js';
+import { requireAuth, requireRole } from '../middleware/auth.js';
 
 export const whatsappRouter = Router();
 
@@ -14,3 +15,10 @@ whatsappRouter.get('/connect-url', requireAuth, getConnectUrl);
 whatsappRouter.get('/accounts', requireAuth, listAccounts);
 whatsappRouter.post('/accounts/:id/disconnect', requireAuth, disconnectAccount);
 whatsappRouter.post('/messages/send', requireAuth, sendMessage);
+
+whatsappRouter.get('/drafts', requireAuth, listPendingDrafts);
+whatsappRouter.post('/drafts/:id/approve', requireAuth, approveDraft);
+whatsappRouter.post('/drafts/:id/decline', requireAuth, declineDraft);
+
+whatsappRouter.get('/settings', requireAuth, getSettings);
+whatsappRouter.patch('/settings', requireAuth, requireRole('owner', 'admin'), updateSettings);
