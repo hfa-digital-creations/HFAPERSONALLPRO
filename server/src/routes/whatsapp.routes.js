@@ -9,7 +9,7 @@ import {
   listConversations,
 } from '../controllers/whatsappMessages.controller.js';
 import { getSettings, updateSettings } from '../controllers/workspaceSettings.controller.js';
-import { getTemplates, createTemplate } from '../controllers/whatsappTemplates.controller.js';
+import { getTemplates, createTemplate, getMetaTemplatesForAccount } from '../controllers/whatsappTemplates.controller.js';
 import { getOverview } from '../controllers/conversionEngine.controller.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 
@@ -38,5 +38,6 @@ whatsappRouter.patch('/settings', requireAuth, requireRole('owner', 'admin'), up
 
 whatsappRouter.get('/templates', requireAuth, getTemplates);
 whatsappRouter.post('/templates', requireAuth, requireRole('owner', 'admin'), createTemplate);
+whatsappRouter.get('/accounts/:id/meta-templates', requireAuth, getMetaTemplatesForAccount);
 
 whatsappRouter.get('/conversion-engine', requireAuth, getOverview);

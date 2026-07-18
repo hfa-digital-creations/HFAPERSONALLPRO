@@ -3165,6 +3165,14 @@ build check, and a Playwright pass over both `/settings` and
 zero console errors. No real account state, template, or setting was
 left changed by testing.
 
+## Post-Phase-60 fixes: "(#132001) Template name does not exist" (no new phase number)
+
+The user hit this real Meta error trying to send a manual test message. Diagnosed live against Meta's Graph API directly (not guesswork): the real "H F A Digital Creations" WABA — now correctly the default send-from account — has **zero approved templates**. `hello_world` and every other sample template only exist on the separate "Test WhatsApp Business Account." This surfaced a real design gap: the local `whatsapp_templates` table was purely user-typed text with no verification against what Meta actually approved, so a typo'd name or wrong language code (Meta's `hfaos` template is approved as `en`, not `en_US` — exactly the mismatch the user's own locally-recorded template had) would only ever be caught by a live send failure.
+
+Fixed by adding a live ground-truth source: `whatsapp.service.js#listWabaTemplates()` calls Meta's own `GET /{waba-id}/message_templates`; a new `GET /whatsapp/accounts/:id/meta-templates` endpoint surfaces it per account. `WhatsAppTab.tsx`'s "Send a Test Message" form now shows a real dropdown of the default account's actual approved templates (name + language + status) when any exist, eliminating guesswork entirely — and when none exist (the real account's current state), shows an explicit amber warning naming the exact error this will produce, instead of letting the user discover it only after a failed send. The "Message Templates" card gained a matching "Live from Meta" section with a one-click "Use" button to correctly record a real template's exact name/language once one exists.
+
+Verified live: confirmed via direct Graph API calls that H F A Digital Creations has 0 approved templates while the Test account has 6 (`hello_world`, `hfaos`, and 4 Jasper's Market samples); the new endpoint returns the same data through the app; a Playwright pass confirmed the fallback-with-warning UI renders correctly on both new sections with zero console errors and zero failed network requests. This app still can't get a template approved on the user's behalf — that's done in Meta's own WhatsApp Manager — but it can no longer let someone guess a name/language combination that's silently wrong.
+
 ## Explicitly not built yet
 
 Payroll (12), Support Tickets (13), and the entire Work OS module

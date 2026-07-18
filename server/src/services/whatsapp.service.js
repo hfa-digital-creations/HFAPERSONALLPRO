@@ -101,6 +101,25 @@ export async function listPhoneNumbers(wabaId, accessToken) {
   }));
 }
 
+// Meta's own ground truth for what's actually approved to send on a
+// given WABA — the local whatsapp_templates table only ever records
+// what a human *typed*, with no verification it exists or is spelled/
+// cased correctly, which is exactly how a real send hit
+// "(#132001) Template name does not exist in the translation": the
+// account being sent from had zero approved templates at all, and
+// nothing before this caught that until Meta's API rejected the send.
+export async function listWabaTemplates(wabaId, accessToken) {
+  const data = await graphFetch(
+    `/${wabaId}/message_templates?fields=name,language,status,category&access_token=${encodeURIComponent(accessToken)}`
+  );
+  return (data.data || []).map((t) => ({
+    name: t.name,
+    language: t.language,
+    status: t.status,
+    category: t.category,
+  }));
+}
+
 // Free-form text — only deliverable inside an active 24-hour customer
 // service window (the recipient messaged first). Outside that window,
 // Meta silently rejects it — callers wanting a cold first contact must

@@ -57,6 +57,13 @@ interface WhatsAppTemplate {
   created_at: string;
 }
 
+interface MetaTemplate {
+  name: string;
+  language: string;
+  status: string;
+  category: string;
+}
+
 interface WhatsAppConversation {
   id: string;
   client_id: string;
@@ -97,6 +104,7 @@ export function WhatsAppTab() {
   const [testMode, setTestMode] = useState<'template' | 'text'>('template');
   const [testBody, setTestBody] = useState('');
   const [testTemplateName, setTestTemplateName] = useState('hello_world');
+  const [testLanguageCode, setTestLanguageCode] = useState('en_US');
   const [newTemplateName, setNewTemplateName] = useState('');
   const [newTemplateLang, setNewTemplateLang] = useState('en_US');
   const [newTemplateIsWelcome, setNewTemplateIsWelcome] = useState(false);
@@ -156,6 +164,21 @@ export function WhatsAppTab() {
   const { data: templatesData } = useQuery<{ templates: WhatsAppTemplate[] }>({
     queryKey: ['whatsapp-templates'],
     queryFn: async () => (await api.get('/whatsapp/templates')).data,
+  });
+
+  // The account a real send actually goes out from — whichever phone
+  // number is currently is_default. Meta's own approved-template list
+  // is scoped per-account, so this is the one that matters for
+  // diagnosing/avoiding "(#132001) Template name does not exist".
+  const defaultAccountId = data?.phoneNumbers.find((p) => p.is_default)?.whatsapp_account_id;
+
+  const { data: metaTemplatesData, isLoading: metaTemplatesLoading } = useQuery<{
+    businessName: string;
+    templates: MetaTemplate[];
+  }>({
+    queryKey: ['whatsapp-meta-templates', defaultAccountId],
+    queryFn: async () => (await api.get(`/whatsapp/accounts/${defaultAccountId}/meta-templates`)).data,
+    enabled: !!defaultAccountId,
   });
 
   const createTemplate = useMutation({
@@ -218,7 +241,9 @@ export function WhatsAppTab() {
         await api.post('/whatsapp/messages/send', {
           to: testTo.replace(/\D/g, ''),
           mode: testMode,
-          ...(testMode === 'text' ? { body: testBody } : { templateName: testTemplateName || 'hello_world' }),
+          ...(testMode === 'text'
+            ? { body: testBody }
+            : { templateName: testTemplateName || 'hello_world', languageCode: testLanguageCode || 'en_US' }),
         })
       ).data,
     onError: (err: unknown) => {
@@ -395,20 +420,49 @@ export function WhatsAppTab() {
                   <label className="mb-1 block text-xs text-slate-400">Message</label>
                   <Input value={testBody} onChange={(e) => setTestBody(e.target.value)} placeholder="Hello from HFA OS!" />
                 </div>
-              ) : (
+              ) : metaTemplatesData && metaTemplatesData.templates.length > 0 ? (
                 <div>
-                  <label className="mb-1 block text-xs text-slate-400">Template name</label>
-                  <Input
-                    value={testTemplateName}
-                    onChange={(e) => setTestTemplateName(e.target.value)}
-                    placeholder="hello_world"
-                    list="whatsapp-template-names"
-                  />
-                  <datalist id="whatsapp-template-names">
-                    {(templatesData?.templates || []).map((t) => (
-                      <option key={t.id} value={t.name} />
+                  <label className="mb-1 block text-xs text-slate-400">
+                    Template (live from Meta — {metaTemplatesData.businessName})
+                  </label>
+                  <select
+                    value={JSON.stringify({ name: testTemplateName, language: testLanguageCode })}
+                    onChange={(e) => {
+                      const picked = JSON.parse(e.target.value) as { name: string; language: string };
+                      setTestTemplateName(picked.name);
+                      setTestLanguageCode(picked.language);
+                    }}
+                    className="w-full rounded-lg border border-surface-border bg-surface px-3 py-2 text-sm text-slate-100"
+                  >
+                    {metaTemplatesData.templates.map((t) => (
+                      <option key={`${t.name}:${t.language}`} value={JSON.stringify({ name: t.name, language: t.language })}>
+                        {t.name} ({t.language}) — {t.status}
+                      </option>
                     ))}
-                  </datalist>
+                  </select>
+                </div>
+              ) : (
+                <div className="sm:col-span-1">
+                  <label className="mb-1 block text-xs text-slate-400">Template name / language</label>
+                  <div className="flex gap-2">
+                    <Input
+                      value={testTemplateName}
+                      onChange={(e) => setTestTemplateName(e.target.value)}
+                      placeholder="hello_world"
+                    />
+                    <Input
+                      value={testLanguageCode}
+                      onChange={(e) => setTestLanguageCode(e.target.value)}
+                      placeholder="en_US"
+                      className="w-24"
+                    />
+                  </div>
+                  {!metaTemplatesLoading && defaultAccountId && (
+                    <p className="mt-1 text-[11px] text-amber-400">
+                      No approved templates found on this account via Meta — this send will likely fail with
+                      "(#132001) Template name does not exist." Create/approve one in Meta's WhatsApp Manager first.
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -454,6 +508,46 @@ export function WhatsAppTab() {
                 </span>
               </div>
             ))}
+          </div>
+        )}
+
+        {defaultAccountId && (
+          <div className="mt-4 border-t border-surface-border pt-4">
+            <p className="mb-2 text-xs font-medium text-slate-400">
+              Live from Meta {metaTemplatesData ? `— ${metaTemplatesData.businessName}` : ''}
+            </p>
+            {metaTemplatesLoading ? (
+              <p className="text-sm text-slate-500">Loading…</p>
+            ) : (metaTemplatesData?.templates.length ?? 0) === 0 ? (
+              <p className="text-sm text-amber-400">
+                No approved templates exist on this account yet. Sends using a template name (e.g. the default send
+                target for welcome messages, follow-ups, and the daily report) will fail with
+                "(#132001) Template name does not exist" until one is created and approved in Meta's own WhatsApp
+                Manager, then recorded below.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {metaTemplatesData?.templates.map((t) => (
+                  <div key={`${t.name}:${t.language}`} className="flex items-center justify-between rounded-md bg-surface px-3 py-2 text-xs">
+                    <span className="text-slate-300">
+                      {t.name} <span className="text-slate-500">({t.language}) — {t.status.toLowerCase()}</span>
+                    </span>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewTemplateName(t.name);
+                          setNewTemplateLang(t.language);
+                        }}
+                        className="text-accent-hover hover:underline"
+                      >
+                        Use
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
