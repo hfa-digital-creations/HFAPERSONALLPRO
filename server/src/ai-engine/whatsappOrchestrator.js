@@ -27,7 +27,7 @@ Reply in the same language the lead is writing in.`;
 // itself. Non-streaming provider.chat() is used (not chatStream()) since
 // there's no live UI token-by-token display for a backend-triggered
 // WhatsApp reply to stream into.
-export async function runWhatsAppOrchestratorTurn({ clientId, history }) {
+export async function runWhatsAppOrchestratorTurn({ clientId, conversationId, history }) {
   const provider = getAiProvider();
   if (provider.name !== 'gemini') {
     // Same honest stub-fallback stance as orchestrator.js's non-Gemini
@@ -59,7 +59,7 @@ export async function runWhatsAppOrchestratorTurn({ clientId, history }) {
       let resultPayload;
       try {
         if (!tool) throw new Error(`Unknown tool "${call.function.name}"`);
-        const result = await tool.handler(call.function.arguments || {}, { clientId });
+        const result = await tool.handler(call.function.arguments || {}, { clientId, conversationId });
         resultPayload = { content: result.content };
       } catch (err) {
         resultPayload = { error: err.message };

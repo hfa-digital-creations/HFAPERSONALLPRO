@@ -2863,6 +2863,65 @@ every real stop condition from the original spec actually enforced.
   only respects that state once something else sets it); the daily
   executive WhatsApp report (Phase 59, this app's second scheduled job).
 
+## What "Phase 58 built" means concretely
+
+**Scope**: buying-intent detection and human handoff inside the live
+conversation — the two safety/escalation mechanisms every other phase's
+`bot_active`/`pending_human` gating was already built to respect, but
+that until now nothing ever actually triggered.
+
+- **Two new WhatsApp tools** (`flag_buying_intent`, `request_human_handoff`)
+  in `whatsappTools.js`, the AI's own contextual judgment as the primary
+  mechanism. `flag_buying_intent` calls a new `dealFunnelSync.service.js#advanceDealForBuyingIntent()`
+  — creates a deal at the pipeline's second stage if none exists (past
+  simple qualification, matching what a human salesperson would size up
+  a ready-to-proceed lead as), or advances an existing one's stage —
+  **and deliberately never auto-closes one**: it stops one stage short
+  of any `is_won`/`is_lost` stage, verified live by calling it three
+  times in a row on the same client (create → advance to "Negotiation"
+  → correctly refuse to advance into "Closed Won"). Confirmed visible
+  through the existing `GET /deals` endpoint with zero UI changes, per
+  the roadmap's own "visible on the existing CRM pipeline view unchanged."
+- **`request_human_handoff` has two independent triggers, not just the
+  AI's own discretion**: the tool itself (primary, contextual), plus a
+  deterministic keyword pre-check in `whatsappConversation.service.js#handleInboundTurn()`
+  (`contract|legal|lawsuit|sue|refund|chargeback|discount|lowest price|
+  negotiate|custom quote|cancel my`) that runs **before any Gemini call**
+  — catches obvious cases even if the model doesn't recognize them as
+  handoff-worthy, and skips an unnecessary AI turn entirely when it
+  fires. Both funnel into one shared `humanHandoff.service.js#requestHumanHandoff()`
+  — a new small leaf-level module deliberately kept separate from
+  `whatsappConversation.service.js`/`whatsappTools.js`, since either
+  direction of import between those two would recreate the exact
+  circular-import shape Phase 53 already hit once
+  (`whatsappConversation.service.js` → `whatsappOrchestrator.js` →
+  `whatsappTools.js` → back to `whatsappConversation.service.js`).
+  `WHERE status = 'bot_active'` in the same function is the concurrency
+  guard — whichever trigger gets there first wins, the other silently
+  no-ops instead of double-notifying the salesperson.
+- **The handoff itself does everything the spec asked for in one call**:
+  flips `whatsapp_conversations.status` to `pending_human` (already
+  respected everywhere that matters, unchanged — `handleInboundTurn`'s
+  own early-return, Phase 57's follow-up cadence `WHERE` clause), logs a
+  `client_activities` note, and fires a real `notifyUser()` to the
+  client's assigned salesperson (Phase 51's existing notification
+  infrastructure, unchanged) — verified live: a fabricated inbound
+  message containing "contract" correctly flipped the status, logged
+  the exact reason, created a real notification with the correct title/
+  body/link, and queued a short acknowledgment reply — all without a
+  single Gemini call, confirming the deterministic path is genuinely
+  fast and reliable, not just "usually works."
+- **Verified the block is real, not just the flag being set**: sent a
+  second, unrelated inbound message to the now-`pending_human`
+  conversation and confirmed zero new drafts and zero new outbound
+  messages — the AI stayed completely out of it, exactly as the
+  original spec's "block further AI auto-sends on that thread even in
+  fully_autonomous mode" requires. All synthetic test data (client,
+  conversation, deal, notification) deleted afterward.
+- **Explicitly deferred**: the daily executive WhatsApp report (Phase
+  59, this app's second scheduled job); formalizing the "multi-agent"
+  framing and a Conversion Engine analytics dashboard (Phase 60).
+
 ## Explicitly not built yet
 
 Payroll (12), Support Tickets (13), and the entire Work OS module

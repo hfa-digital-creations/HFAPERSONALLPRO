@@ -1,4 +1,6 @@
 import { query } from '../../config/db.js';
+import { requestHumanHandoff } from '../../services/humanHandoff.service.js';
+import { advanceDealForBuyingIntent } from '../../services/dealFunnelSync.service.js';
 
 // A deliberately small, separate tool list — NOT merged into
 // ai-engine/tools/index.js's ALL_TOOLS, and NOT named *.tools.js like the
@@ -7,8 +9,13 @@ import { query } from '../../config/db.js';
 // agent talks to an external, unauthenticated lead — handing it the full
 // CRM/Finance/HR tool registry (including destructive ones like
 // delete_task) is a materially bigger risk surface than this phase's
-// scope asks for. Read-only lookups only, ctx is {clientId}, not
-// {userId} — there is no authenticated internal user in this flow.
+// scope needs. ctx is {clientId, conversationId}, not {userId} — there
+// is no authenticated internal user in this flow. Phase 58 adds two
+// write-capable tools (advancing a deal stage, flipping a conversation
+// to pending_human) — neither destructive in the delete/damage sense
+// this app's orchestrator.js confirmation gate exists for, and there is
+// no such gate in this loop (see whatsappOrchestrator.js's own comment)
+// — both are intentionally narrow, one-directional, bounded writes.
 export const whatsappTools = [
   {
     name: 'get_client_context',
@@ -28,6 +35,43 @@ export const whatsappTools = [
       if (!client) return { content: 'No CRM record found for this contact.' };
       return {
         content: `Name: ${client.name || 'unknown'}. Company: ${client.company || 'unknown'}. Status: ${client.status}. Source: ${client.source || 'unknown'}.${client.recent_activity ? ` Recent activity: ${client.recent_activity}.` : ''}`,
+      };
+    },
+  },
+  {
+    name: 'flag_buying_intent',
+    description:
+      'Call this when the lead shows clear buying intent — asking about next steps, ready to proceed, requesting a proposal or quote, or otherwise signaling they want to move forward. Advances their deal one stage in the sales pipeline. Never call this just because they asked a general question.',
+    parameters: { type: 'object', properties: {} },
+    handler: async (_args, ctx) => {
+      const result = await advanceDealForBuyingIntent(ctx.clientId);
+      if (!result) return { content: 'Could not update the deal pipeline — no sales pipeline is configured.' };
+      return {
+        content: result.created
+          ? `Noted — created a new deal for this lead in "${result.stageName}".`
+          : result.advanced
+            ? `Noted — moved this lead's deal forward to "${result.stageName}".`
+            : `Noted — this lead's deal is already at "${result.stageName}", the furthest stage that can advance automatically.`,
+      };
+    },
+  },
+  {
+    name: 'request_human_handoff',
+    description:
+      'Call this when the conversation requires a legal commitment, custom pricing outside standard offerings, a contract, refund, or legal matter, or any other high-risk decision you should not make on your own. Hands the conversation off to a human team member — do not continue negotiating after calling this.',
+    parameters: {
+      type: 'object',
+      properties: { reason: { type: 'string', description: 'Brief reason a human needs to take over' } },
+    },
+    handler: async (args, ctx) => {
+      const handedOff = await requestHumanHandoff(
+        { id: ctx.conversationId, client_id: ctx.clientId },
+        args.reason || 'requires human judgment'
+      );
+      return {
+        content: handedOff
+          ? 'A team member has been notified and will take over shortly. Let the lead know someone will follow up — do not attempt to answer their request yourself.'
+          : 'This conversation was already handed off to a human.',
       };
     },
   },
