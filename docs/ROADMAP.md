@@ -56,7 +56,8 @@ unmaintainable monolith.
 | **Phase 48** | Meta Ads integration, part 2: campaign/ad-set/ad sync with real spend/impressions/reach/clicks, Campaign Analytics dashboard (filters, trend charts, real CTR/CPC/CPM/CPL/Conversion Rate) | ✅ Built |
 | **Phase 49** | Meta Ads integration, part 3: lead distribution & routing rules (fixed user/round-robin/workload, scoped to campaign/city/state), duplicate-match audit log + existing-owner notification | ✅ Built |
 | **Phase 50** | AI Lead Insights (Gemini): on-demand lead score, conversion-probability estimate, salesperson recommendation, follow-up timing, draft first message, and summary for any CRM lead | ✅ Built |
-| **Phase 51** | Notification Center: real-time Socket.io push onto the existing DB-only notifications table, a Topbar bell dropdown, and opt-in email that gracefully degrades without SMTP credentials | ✅ Built (this commit) |
+| **Phase 51** | Notification Center: real-time Socket.io push onto the existing DB-only notifications table, a Topbar bell dropdown, and opt-in email that gracefully degrades without SMTP credentials | ✅ Built |
+| **Phase 52** | Reports & Exports: 6 report types (leads over time, campaign performance, employee performance, conversion funnel, revenue by campaign, lead source analysis), PDF (with real pagination) + CSV export | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -2387,6 +2388,89 @@ mistake in a future letter body can't crash the request again.
   values in `.env`, the same open-dependency class as `META_APP_ID` —
   though the code path degrades honestly without them, exactly as
   designed and verified above.
+
+## What "Phase 52 built" means concretely
+
+- **Six report types, all computed live from data Phases 47-51 already
+  persist** — no new tables, no caching. Leads over time (day/week/
+  month grouping), campaign performance (reuses Phase 48's real numbers
+  directly rather than re-deriving them), employee/salesperson
+  performance (leads handled + converted per `clients.owner_id`, Phase
+  49's routing target), a conversion funnel, revenue by campaign, and
+  lead source analysis (by campaign/page/form). Each is exportable as
+  CSV or a paginated PDF alongside an on-screen preview table, as a 4th
+  `MetaAdsTab.tsx` sub-tab.
+- **Campaign performance reuses Phase 48's query, not a copy of it** —
+  `metaCampaigns.controller.js`'s `getCampaignAnalytics` handler was
+  refactored into a thin wrapper around a newly-exported
+  `fetchCampaignAnalytics()`, which the reports service now calls
+  directly. Verified as a pure refactor: `GET /crm/meta/campaigns/
+  analytics` and `POST .../sync-campaigns` were re-tested live
+  afterward and behave identically to before.
+- **The conversion funnel's stages are each mapped to one real,
+  already-tracked signal** — Total (every Meta lead) → Assigned
+  (`clients.owner_id IS NOT NULL`, Phase 49's routing output) →
+  Contacted (a real human logged a `call`/`meeting`/`email` activity —
+  deliberately excluding the `'note'` rows `ingestLead()`/Phase 50 auto-
+  write on every lead, which would otherwise make "Contacted" trivially
+  100% and meaningless) → Converted (`clients.status <> 'lead'`, this
+  app's one existing real definition, unchanged since Phase 48). No
+  stage was invented without a real underlying signal to back it.
+- **Revenue by campaign is an honest last-touch join, not attribution
+  modeling** — `meta_leads.campaign_name` grouped against `SUM(paid
+  invoices)` joined through `meta_leads.client_id`, filtered by the
+  *lead's* date being in range (an invoice can be legitimately paid
+  well after the lead first arrived, and that lag is expected, not a
+  bug) — documented in a code comment as deliberately not a multi-touch
+  attribution engine.
+- **PDF generation gained real pagination — a genuine, necessary
+  addition, not gold-plating.** Every PDF generator in this app before
+  this phase assumed a single page; report row counts can genuinely
+  exceed one A4 page's ~35-row capacity (a 90-day daily report, a full
+  campaign or employee list). The new `generateReportPdfBuffer()`
+  checks for a page break before every row and correctly re-draws the
+  column header on each new page. Verified directly: a synthetic
+  60-row report produced exactly 2 pages with a correctly re-drawn
+  header on page 2 and a mathematically correct bold totals row
+  (183000 = 100 × 1830, matching the synthetic data exactly by hand);
+  a 5-row report stayed on a single page, confirming no regression for
+  small reports.
+- **`csvField` gained a second real consumer and moved to a shared
+  file** (`server/src/utils/csv.js`) — this app's own established
+  trigger for extracting something (already used for `logSync`).
+  `timeTracking.controller.js`'s CSV export now imports the shared
+  version; its behavior is otherwise unchanged.
+- **Verified thoroughly against real synthetic data, not just empty
+  responses**: a full synthetic dataset (2 sales reps, 4 leads across 2
+  campaigns, a mix of paid/unpaid invoices and call/meeting/note
+  activities, assigned/unassigned owners, converted/unconverted
+  clients) was run through all 6 report functions and every number
+  checked by hand — employee leads-handled/converted counts, funnel
+  stage counts (assigned=3, contacted=2 excluding the note-only lead,
+  converted=2), revenue by campaign (paid invoice counted, unpaid
+  correctly excluded), and lead-source groupings by both campaign and
+  page. All matched exactly. Live endpoint checks covered the 401/400
+  paths, all 6 JSON endpoints, and real CSV/PDF downloads with correct
+  headers and filenames. A Playwright browser cycled through all 6
+  report types with zero crashes, confirmed the conditional filters
+  (Group By for leads-over-time, Source for lead-source-analysis,
+  Ad Account/Search for campaign-performance) appear only for their
+  relevant report, and triggered real CSV/PDF downloads through the
+  actual UI.
+- **A second dollar-sign bug found and fixed during this session's
+  broader currency sweep**: `MetaCampaignAnalyticsTab.tsx`'s spend
+  trend chart had a literal `Spend ($)` tooltip label (a Recharts
+  `name` prop, not a formatting function, which is why it wasn't
+  caught by the currency-formatter sweep done earlier this session) —
+  corrected to `Spend (₹)`.
+- **Not built in this phase, named explicitly**: scheduled/emailed
+  recurring reports (needs a scheduler this app doesn't have — same
+  stance as every prior phase against introducing BullMQ/Redis). True
+  Excel `.xlsx` binary export (CSV only, per the roadmap's own explicit
+  note; `exceljs` not added). Report result caching (always computed
+  fresh, matching this app's on-demand-only pattern for expensive
+  aggregates — campaign analytics itself has no cache either). True
+  multi-touch attribution for revenue-by-campaign.
 
 ## Explicitly not built yet
 

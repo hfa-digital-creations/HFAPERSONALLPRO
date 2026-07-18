@@ -174,17 +174,18 @@ const FILTERED_CAMPAIGNS_CTE = `
   )
 `;
 
-// GET /crm/meta/campaigns/analytics — real numbers only. CPL = spend
-// divided by meta_leads matched by campaign_id text-equality within
-// range (meta_leads was deliberately left un-FK'd to campaigns in Phase
-// 47; this keeps that same text-id join rather than retrofitting a FK).
+// Core campaign-analytics query, extracted so metaReports.service.js's
+// campaign-performance report can call the exact same real numbers
+// (spend/impressions/leads/conversions + derived CTR/CPC/CPM/CPL/conv-
+// rate) instead of re-deriving this SQL a second time. getCampaignAnalytics
+// below is now a thin req/res wrapper around this. CPL = spend divided
+// by meta_leads matched by campaign_id text-equality within range
+// (meta_leads was deliberately left un-FK'd to campaigns in Phase 47;
+// this keeps that same text-id join rather than retrofitting a FK).
 // Conversion Rate = leads whose linked clients.status moved off 'lead'
 // (this app's own existing, real definition of "converted") divided by
 // total leads.
-export const getCampaignAnalytics = asyncHandler(async (req, res) => {
-  const parsedQuery = analyticsQuerySchema.parse(req.query);
-  const { adAccountId, campaignId, search } = parsedQuery;
-  const { since, until } = resolveAnalyticsRange(parsedQuery);
+export async function fetchCampaignAnalytics({ since, until, adAccountId, campaignId, search }) {
   const params = [adAccountId || null, campaignId || null, search || null, since, until];
 
   const { rows: campaignRows } = await query(
@@ -288,10 +289,18 @@ export const getCampaignAnalytics = asyncHandler(async (req, res) => {
     { spend: 0, impressions: 0, reach: 0, clicks: 0, leads: 0, conversions: 0 }
   );
 
-  res.json({
+  return {
     range: { since, until },
     totals: { ...totalsRaw, ...deriveMetrics(totalsRaw) },
     timeseries,
     campaigns,
-  });
+  };
+}
+
+// GET /crm/meta/campaigns/analytics
+export const getCampaignAnalytics = asyncHandler(async (req, res) => {
+  const parsedQuery = analyticsQuerySchema.parse(req.query);
+  const { since, until } = resolveAnalyticsRange(parsedQuery);
+  const result = await fetchCampaignAnalytics({ ...parsedQuery, since, until });
+  res.json(result);
 });

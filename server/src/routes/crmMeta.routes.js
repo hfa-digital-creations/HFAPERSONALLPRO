@@ -16,6 +16,7 @@ import {
   deleteRoutingRule,
   listRoutingLog,
 } from '../controllers/metaRouting.controller.js';
+import { getReport, exportReportCsv, exportReportPdf } from '../controllers/metaReports.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 
 export const crmMetaRouter = Router();
@@ -39,3 +40,6 @@ crmMetaRouter.patch('/routing/rules/:id', requireAuth, updateRoutingRule);
 crmMetaRouter.patch('/routing/rules/:id/active', requireAuth, toggleRoutingRule);
 crmMetaRouter.delete('/routing/rules/:id', requireAuth, deleteRoutingRule);
 crmMetaRouter.get('/routing/log', requireAuth, listRoutingLog);
+crmMetaRouter.get('/reports/:type', requireAuth, getReport);
+crmMetaRouter.get('/reports/:type/export.csv', requireAuth, exportReportCsv);
+crmMetaRouter.get('/reports/:type/export.pdf', requireAuth, exportReportPdf);

@@ -402,4 +402,99 @@ export async function generateTimesheetPdfBuffer(projectName, rows) {
   return Buffer.from(await pdfDoc.save());
 }
 
+// Generic report PDF — used by all six Phase 52 report types. Every
+// other PDF generator in this file assumes a single page; reports can
+// genuinely exceed one A4 page's ~35-row capacity (e.g. a 90-day daily
+// report, or a full campaign/employee list), so this is the one
+// generator here with real pagination: checkPageBreak() runs before
+// each row and starts a fresh page (re-drawing the column header) once
+// y crosses the bottom margin.
+export async function generateReportPdfBuffer(title, dateRangeLabel, columns, rows, summary = null) {
+  const pdfDoc = await PDFDocument.create();
+  const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const boldFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+
+  const margin = 50;
+  const pageWidth = 595.28;
+  const usableWidth = pageWidth - margin * 2;
+  const bottomMargin = 60;
+  const rowHeight = 16;
+  const rowFontSize = 8;
+
+  const fallbackWidth = usableWidth / columns.length;
+  const colX = [];
+  let x = margin;
+  for (const c of columns) {
+    colX.push(x);
+    x += c.width || fallbackWidth;
+  }
+
+  let page = pdfDoc.addPage([pageWidth, 841.89]); // A4
+  let y = 792;
+
+  const draw = (text, { size = 11, bold = false, color = rgb(0.1, 0.1, 0.12), x: tx = margin } = {}) => {
+    page.drawText(text, { x: tx, y, size, font: bold ? boldFont : font, color });
+    y -= size + 8;
+  };
+
+  const truncate = (str, width) => {
+    const maxChars = Math.max(4, Math.floor((width || fallbackWidth) / 4.5));
+    return str.length > maxChars ? `${str.slice(0, maxChars - 1)}…` : str;
+  };
+
+  const drawColumnHeaderRow = () => {
+    columns.forEach((c, i) => {
+      page.drawText(c.label, { x: colX[i], y, size: rowFontSize, font: boldFont });
+    });
+    y -= 8;
+    page.drawLine({ start: { x: margin, y }, end: { x: pageWidth - margin, y }, thickness: 0.5, color: rgb(0.7, 0.7, 0.75) });
+    y -= rowHeight;
+  };
+
+  const checkPageBreak = () => {
+    if (y < bottomMargin) {
+      page = pdfDoc.addPage([pageWidth, 841.89]);
+      y = 792;
+      drawColumnHeaderRow();
+    }
+  };
+
+  const drawDataRow = (row, { bold = false } = {}) => {
+    columns.forEach((c, i) => {
+      const value = row[c.key];
+      const text = value === null || value === undefined ? '—' : String(value);
+      page.drawText(truncate(text, c.width), {
+        x: colX[i],
+        y,
+        size: rowFontSize,
+        font: bold ? boldFont : font,
+      });
+    });
+    y -= rowHeight;
+  };
+
+  draw(COMPANY_NAME, { size: 20, bold: true });
+  draw(title, { size: 14, bold: true });
+  draw(`Range: ${dateRangeLabel} — Generated ${new Date().toLocaleDateString('en-IN')}`, {
+    size: 10,
+    color: rgb(0.4, 0.4, 0.45),
+  });
+  y -= 10;
+
+  drawColumnHeaderRow();
+
+  for (const row of rows) {
+    checkPageBreak();
+    drawDataRow(row);
+  }
+
+  if (summary) {
+    checkPageBreak();
+    y -= 6;
+    drawDataRow(summary, { bold: true });
+  }
+
+  return Buffer.from(await pdfDoc.save());
+}
+
 export { computeTotals };

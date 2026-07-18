@@ -201,7 +201,7 @@ export function MetaCampaignAnalyticsTab() {
                 <XAxis dataKey="date" stroke="#64748b" fontSize={11} />
                 <YAxis stroke="#64748b" fontSize={12} />
                 <Tooltip contentStyle={{ background: 'var(--color-chart-tooltip-bg)', border: '1px solid var(--color-chart-tooltip-border)', borderRadius: 8 }} />
-                <Line type="monotone" dataKey="spend" name="Spend ($)" stroke="#f97316" strokeWidth={2} dot={{ r: 2 }} />
+                <Line type="monotone" dataKey="spend" name="Spend (₹)" stroke="#f97316" strokeWidth={2} dot={{ r: 2 }} />
               </LineChart>
             </ResponsiveContainer>
           )}

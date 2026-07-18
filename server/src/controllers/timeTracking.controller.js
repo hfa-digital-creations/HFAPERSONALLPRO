@@ -4,6 +4,7 @@ import { generateTimesheetPdfBuffer } from '../services/documents.service.js';
 import { createInvoiceRecord } from './invoices.controller.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
+import { csvField } from '../utils/csv.js';
 
 export const getRunningTimer = asyncHandler(async (req, res) => {
   const { rows } = await query(
@@ -106,11 +107,6 @@ export const getProjectTimesheet = asyncHandler(async (req, res) => {
   );
   res.json({ timesheet: rows });
 });
-
-function csvField(value) {
-  const str = value === null || value === undefined ? '' : String(value);
-  return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
-}
 
 export const exportTimesheetCsv = asyncHandler(async (req, res) => {
   const { rows: project } = await query('SELECT name FROM projects WHERE id = $1', [req.params.projectId]);
