@@ -2472,6 +2472,84 @@ mistake in a future letter body can't crash the request again.
   aggregates — campaign analytics itself has no cache either). True
   multi-touch attribution for revenue-by-campaign.
 
+## What "Phase 53 built" means concretely
+
+- **Four read-only tools in `meta.tools.js`**, registered in the
+  existing AI tool registry (`tools/index.js`'s `ALL_TOOLS`) alongside
+  Projects/CRM/Finance/Navigation/Search/HR — so the CEO Agent can
+  answer real Meta Ads questions in chat instead of guessing or
+  refusing: `get_meta_leads_summary` (today/week/month/total lead
+  counts), `search_meta_leads` (recent leads, optionally filtered by
+  campaign name), `get_meta_campaign_performance` (last-30-day spend/
+  leads/CPL/conversion rate, reusing Phase 52's `fetchCampaignAnalytics`
+  directly rather than re-deriving it), and
+  `get_meta_salesperson_performance` (last-30-day leads handled/
+  converted per salesperson, reusing Phase 52's
+  `getEmployeePerformanceReport`). All four are `destructive: false` —
+  pure lookups, no confirmation step, matching every other read-only
+  tool already in this registry.
+- **`metaLeads.controller.js`'s dashboard query extracted** into an
+  exported `fetchMetaLeadsDashboard()`, the same "one shared place"
+  move Phase 52 made for campaign analytics — `get_meta_leads_summary`
+  calls the exact function the `GET /crm/meta/dashboard` REST endpoint
+  calls, not a second copy of the same SQL.
+- **A real, latent circular-import bug was found and fixed while
+  wiring this phase in** — `ai-engine/liveVoice.service.js` (Phase 45)
+  had a static top-level `import { getAllTools, getToolHandler } from
+  './tools/index.js'`. That was harmless until this phase: `meta.tools.js`
+  is the first tool file whose import chain (`metaCampaigns.controller.js`
+  → `metaAuth.controller.js` → `metaLeads.service.js` →
+  `sockets/index.js` → `ai-engine/liveVoice.service.js`) reaches back
+  into `tools/index.js` itself, closing a static cycle and throwing
+  `ReferenceError: Cannot access 'metaTools' before initialization` at
+  server boot. Fixed by converting `liveVoice.service.js`'s two usages
+  (both already inside async functions, never at module-evaluation
+  time) to a lazy `await import('./tools/index.js')` at the point of
+  use instead of a static import — confirmed fixed by re-running the
+  same dynamic-import resolution test that first caught it, now
+  loading all 29 registered tools cleanly.
+- **`THINKING_LABELS` in `orchestrator.js`** gained 4 entries (e.g.
+  `get_meta_leads_summary: 'Checking your Meta Ads leads…'`) so the
+  live "thinking…" status matches every other tool's polish.
+- **Verified live through the real Gemini function-calling loop, not
+  just handler code in isolation** — the dev server and its Postgres
+  container had both gone down mid-session (Docker Desktop itself
+  wasn't running); both were restarted before testing. All 4 tools
+  were called directly against real (empty) data first, each returning
+  its honest "no data yet" message with no crash. Then, four separate
+  real questions were sent through `POST /ai/chat` with a real login
+  token: "How many Meta Ads leads do we have today?", "What is our
+  Meta Ads campaign performance for the last 30 days?", "Which
+  salesperson has handled the most Meta Ads leads in the last 30
+  days?", and "Show me Meta leads from the Diwali Sale campaign" — each
+  reply's wording matched that exact tool's own empty-state message
+  almost verbatim (e.g. "no leads currently associated with the
+  'Diwali Sale' campaign", mirroring `search_meta_leads`'s own "No
+  Meta leads found for campaign..." string, correctly extracting
+  "Diwali Sale" as the filter argument), confirming Gemini genuinely
+  selected and called the right tool each time rather than the model
+  answering from guesswork. `GET /crm/meta/dashboard` was re-checked
+  live afterward and behaves identically to before the extraction.
+  Real non-empty-state output (an actual populated leads/campaigns
+  table) wasn't exercised against live Meta data — no Meta account is
+  connected in this environment yet, same standing gap as every prior
+  Meta Ads phase. The AI chat widget's browser UI itself is unchanged
+  by this phase (only new backend tools were added), so a Playwright
+  pass was skipped as redundant given the endpoint-level verification
+  already exercised the full real reply path.
+- **Not built in this phase, named explicitly**: any write/action
+  tools (e.g. "assign this lead to X" or "create a routing rule" via
+  chat) — Phase 53 is read-only lookups only, matching the roadmap's
+  own original examples. Report-export-via-chat (e.g. "email me the
+  campaign performance PDF") — no chat-attachment capability exists
+  anywhere in this app today. Per-module tool filtering by page
+  context — `module` stays a label with no runtime filtering effect,
+  unchanged from before this phase; wiring real context-based tool
+  subsetting would touch every existing tool, not just Meta Ads.
+
+This completes the Phase 47-53 Meta Ads Integration Module roadmap as
+scoped — no further Meta Ads phases remain planned.
+
 ## Explicitly not built yet
 
 Payroll (12), Support Tickets (13), and the entire Work OS module

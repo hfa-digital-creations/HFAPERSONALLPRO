@@ -1,6 +1,5 @@
 import { GoogleGenAI, Modality } from '@google/genai';
 import { env } from '../config/env.js';
-import { getAllTools, getToolHandler } from './tools/index.js';
 
 let client = null;
 function getClient() {
@@ -18,7 +17,13 @@ function getClient() {
 // building a voice-based "yes I confirm" detector would be a real safety
 // regression from the existing UI confirm-dialog gate. Anything that
 // creates/updates/deletes/converts a record stays text-chat-only.
-function buildFunctionDeclarations() {
+// Dynamic import (not a static top-level import) deliberately — this
+// module is reached from sockets/index.js, and the tool registry's own
+// files (e.g. meta.tools.js's controller chain) can transitively import
+// sockets/index.js back, which would otherwise create a real circular
+// static-import cycle. Lazy resolution at call time sidesteps it.
+async function buildFunctionDeclarations() {
+  const { getAllTools } = await import('./tools/index.js');
   return getAllTools()
     .filter((t) => !t.destructive)
     .map((t) => ({ name: t.name, description: t.description, parametersJsonSchema: t.parameters }));
@@ -47,6 +52,7 @@ export async function createLiveVoiceSession({
   let closedByCaller = false;
 
   async function handleToolCall(functionCalls) {
+    const { getToolHandler } = await import('./tools/index.js');
     for (const call of functionCalls) {
       const tool = getToolHandler(call.name);
       console.log(`[voice] tool call: ${call.name}`, call.args || {});
@@ -115,7 +121,7 @@ export async function createLiveVoiceSession({
       config: {
         responseModalities: [Modality.AUDIO],
         systemInstruction: systemPrompt,
-        tools: [{ functionDeclarations: buildFunctionDeclarations() }],
+        tools: [{ functionDeclarations: await buildFunctionDeclarations() }],
         inputAudioTranscription: {},
         outputAudioTranscription: {},
         sessionResumption: handle ? { handle } : {},

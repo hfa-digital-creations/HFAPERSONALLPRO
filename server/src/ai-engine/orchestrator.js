@@ -21,6 +21,10 @@ const THINKING_LABELS = {
   convert_quotation_to_invoice: 'Converting the quotation to an invoice…',
   navigate_to: 'Opening the page…',
   search_records: 'Searching records…',
+  get_meta_leads_summary: 'Checking your Meta Ads leads…',
+  search_meta_leads: 'Searching Meta Ads leads…',
+  get_meta_campaign_performance: 'Checking campaign performance…',
+  get_meta_salesperson_performance: 'Checking salesperson performance…',
 };
 
 function emitThinking(io, userId, conversationId, toolName) {

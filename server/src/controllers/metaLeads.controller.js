@@ -20,7 +20,12 @@ export const listLeads = asyncHandler(async (req, res) => {
 // spend/impressions data. Not blended in here since this endpoint
 // answers "how many leads" and that one answers "how are my campaigns
 // performing financially" — two different questions.
-export const getDashboard = asyncHandler(async (req, res) => {
+//
+// Extracted (Phase 53) so the AI tool registry's get_meta_leads_summary
+// can call the exact same real numbers instead of re-deriving this SQL
+// a second time — same "one shared place" principle as Phase 52's
+// fetchCampaignAnalytics extraction.
+export async function fetchMetaLeadsDashboard() {
   const [accounts, pages, adAccounts, forms, totalLeads, today, week, month, latest] = await Promise.all([
     query(`SELECT COUNT(*)::int AS count FROM meta_accounts WHERE status = 'active'`),
     query(`SELECT COUNT(*)::int AS count FROM meta_pages`),
@@ -38,7 +43,7 @@ export const getDashboard = asyncHandler(async (req, res) => {
     ),
   ]);
 
-  res.json({
+  return {
     connectedAccounts: accounts.rows[0].count,
     connectedPages: pages.rows[0].count,
     connectedAdAccounts: adAccounts.rows[0].count,
@@ -48,5 +53,9 @@ export const getDashboard = asyncHandler(async (req, res) => {
     thisWeekLeads: week.rows[0].count,
     thisMonthLeads: month.rows[0].count,
     latestLeads: latest.rows,
-  });
+  };
+}
+
+export const getDashboard = asyncHandler(async (req, res) => {
+  res.json(await fetchMetaLeadsDashboard());
 });

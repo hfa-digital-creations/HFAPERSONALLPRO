@@ -4,8 +4,9 @@ import { financeTools } from './finance.tools.js';
 import { navigationTools } from './navigation.tools.js';
 import { searchTools } from './search.tools.js';
 import { hrTools } from './hr.tools.js';
+import { metaTools } from './meta.tools.js';
 
-const ALL_TOOLS = [...projectsTools, ...crmTools, ...financeTools, ...navigationTools, ...searchTools, ...hrTools];
+const ALL_TOOLS = [...projectsTools, ...crmTools, ...financeTools, ...navigationTools, ...searchTools, ...hrTools, ...metaTools];
 
 const TOOLS_BY_NAME = new Map(ALL_TOOLS.map((t) => [t.name, t]));
 
