@@ -1,17 +1,19 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Users, IndianRupee, Facebook } from 'lucide-react';
+import { Users, IndianRupee, Facebook, MessageCircle } from 'lucide-react';
 import { ClientsPage } from '@/pages/ClientsPage';
 import { DealsBoard } from '@/pages/DealsBoard';
 import { MetaAdsTab } from '@/components/crm/MetaAdsTab';
+import { WhatsAppTab } from '@/components/crm/WhatsAppTab';
 
 export function CrmPage() {
   const [searchParams] = useSearchParams();
-  const [tab, setTab] = useState<'contacts' | 'deals' | 'meta'>('contacts');
+  const [tab, setTab] = useState<'contacts' | 'deals' | 'meta' | 'whatsapp'>('contacts');
 
   useEffect(() => {
-    if (searchParams.get('tab') === 'meta') {
-      setTab('meta');
+    const requested = searchParams.get('tab');
+    if (requested === 'meta' || requested === 'whatsapp') {
+      setTab(requested);
     }
   }, [searchParams]);
 
@@ -25,6 +27,7 @@ export function CrmPage() {
             { key: 'contacts', label: 'Contacts', icon: Users },
             { key: 'deals', label: 'Deals', icon: IndianRupee },
             { key: 'meta', label: 'Meta Ads', icon: Facebook },
+            { key: 'whatsapp', label: 'WhatsApp', icon: MessageCircle },
           ] as const
         ).map(({ key, label, icon: Icon }) => (
           <button
@@ -40,7 +43,15 @@ export function CrmPage() {
         ))}
       </div>
 
-      {tab === 'contacts' ? <ClientsPage /> : tab === 'deals' ? <DealsBoard /> : <MetaAdsTab />}
+      {tab === 'contacts' ? (
+        <ClientsPage />
+      ) : tab === 'deals' ? (
+        <DealsBoard />
+      ) : tab === 'meta' ? (
+        <MetaAdsTab />
+      ) : (
+        <WhatsAppTab />
+      )}
     </div>
   );
 }

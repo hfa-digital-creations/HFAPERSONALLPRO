@@ -1,0 +1,161 @@
+import { env } from '../config/env.js';
+
+// Plain fetch wrappers over the Graph API, same style as meta.service.js
+// (no third-party WhatsApp SDK — this app hand-rolls provider calls
+// elsewhere too, e.g. gemini.provider.js/ollama.provider.js). Pinned to
+// a specific API version so a Meta-side bump can't silently change
+// behavior underneath this.
+const GRAPH_BASE = () => `https://graph.facebook.com/${env.whatsapp.graphApiVersion}`;
+const OAUTH_DIALOG_BASE = () => `https://www.facebook.com/${env.whatsapp.graphApiVersion}/dialog/oauth`;
+
+// Scopes needed to list/manage the connected WhatsApp Business Account
+// and its phone numbers, and to send/receive messages. No ads/leads
+// scopes here — WhatsApp Embedded Signup is a separate consent screen
+// from the Meta Ads connect flow even though both go through the same
+// Meta App.
+const OAUTH_SCOPES = ['whatsapp_business_management', 'whatsapp_business_messaging', 'business_management'].join(',');
+
+class WhatsAppApiError extends Error {
+  constructor(message, details) {
+    super(message);
+    this.name = 'WhatsAppApiError';
+    this.details = details;
+  }
+}
+
+async function graphFetchUrl(url, { method = 'GET', body } = {}) {
+  const res = await fetch(url, {
+    method,
+    ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
+  });
+  const data = await res.json();
+  if (!res.ok || data.error) {
+    throw new WhatsAppApiError(data.error?.message || `Graph API request failed (${res.status})`, data.error);
+  }
+  return data;
+}
+
+async function graphFetch(pathAndQuery, opts) {
+  return graphFetchUrl(`${GRAPH_BASE()}${pathAndQuery}`, opts);
+}
+
+function requireAppCredentials() {
+  if (!env.meta.appId || !env.meta.appSecret || !env.whatsapp.redirectUri) {
+    throw new Error('WhatsApp is not configured — set META_APP_ID, META_APP_SECRET, and WHATSAPP_REDIRECT_URI.');
+  }
+}
+
+// Reuses the same Meta App as Meta Ads (env.meta.appId/appSecret) — only
+// the redirect_uri and scope differ, since WhatsApp Embedded Signup is a
+// separate OAuth dialog against that same app.
+export function getOAuthDialogUrl(state) {
+  requireAppCredentials();
+  const params = new URLSearchParams({
+    client_id: env.meta.appId,
+    redirect_uri: env.whatsapp.redirectUri,
+    state,
+    scope: OAUTH_SCOPES,
+    response_type: 'code',
+  });
+  return `${OAUTH_DIALOG_BASE()}?${params.toString()}`;
+}
+
+export async function exchangeCodeForToken(code) {
+  requireAppCredentials();
+  const params = new URLSearchParams({
+    client_id: env.meta.appId,
+    client_secret: env.meta.appSecret,
+    redirect_uri: env.whatsapp.redirectUri,
+    code,
+  });
+  const data = await graphFetch(`/oauth/access_token?${params.toString()}`);
+  return data.access_token;
+}
+
+// WhatsApp Cloud API system-user tokens issued via Embedded Signup are
+// already long-lived (not the ~1-2h short-lived tokens Meta Ads' user
+// login flow returns) — no separate long-lived-exchange step needed,
+// unlike meta.service.js's exchangeForLongLivedToken().
+export async function getMe(accessToken) {
+  const data = await graphFetch(`/me?fields=id,name&access_token=${encodeURIComponent(accessToken)}`);
+  return { metaUserId: data.id, name: data.name };
+}
+
+export async function listOwnedWabas(businessId, accessToken) {
+  const data = await graphFetch(
+    `/${businessId}/owned_whatsapp_business_accounts?fields=id,name&access_token=${encodeURIComponent(accessToken)}`
+  );
+  return (data.data || []).map((w) => ({ wabaId: w.id, name: w.name }));
+}
+
+export async function listPhoneNumbers(wabaId, accessToken) {
+  const data = await graphFetch(
+    `/${wabaId}/phone_numbers?fields=id,display_phone_number,verified_name,quality_rating&access_token=${encodeURIComponent(accessToken)}`
+  );
+  return (data.data || []).map((p) => ({
+    phoneNumberId: p.id,
+    displayPhoneNumber: p.display_phone_number || null,
+    verifiedName: p.verified_name || null,
+    qualityRating: p.quality_rating || null,
+  }));
+}
+
+// Free-form text — only deliverable inside an active 24-hour customer
+// service window (the recipient messaged first). Outside that window,
+// Meta silently rejects it — callers wanting a cold first contact must
+// use sendTemplateMessage() instead.
+export async function sendTextMessage({ phoneNumberId, accessToken, to, body }) {
+  const data = await graphFetchUrl(`${GRAPH_BASE()}/${phoneNumberId}/messages`, {
+    method: 'POST',
+    body: {
+      messaging_product: 'whatsapp',
+      to,
+      type: 'text',
+      text: { body },
+      access_token: accessToken,
+    },
+  });
+  return { waMessageId: data.messages?.[0]?.id || null };
+}
+
+// Required for any business-initiated first contact. `hello_world` is
+// Meta's default sample template, pre-approved on every WABA with zero
+// setup — used by Phase 54's manual test-send so the pipeline is
+// testable before any custom template exists/is approved.
+export async function sendTemplateMessage({ phoneNumberId, accessToken, to, templateName, languageCode = 'en_US', params = [] }) {
+  const data = await graphFetchUrl(`${GRAPH_BASE()}/${phoneNumberId}/messages`, {
+    method: 'POST',
+    body: {
+      messaging_product: 'whatsapp',
+      to,
+      type: 'template',
+      template: {
+        name: templateName,
+        language: { code: languageCode },
+        ...(params.length ? { components: [{ type: 'body', parameters: params.map((text) => ({ type: 'text', text })) }] } : {}),
+      },
+      access_token: accessToken,
+    },
+  });
+  return { waMessageId: data.messages?.[0]?.id || null };
+}
+
+// Normalizes one webhook `entry[].changes[].value` object (for the
+// 'messages' field) into the shape whatsappWebhook.controller.js persists.
+// Meta's inbound-message and delivery-status payloads are structurally
+// different, so this only handles the former — status updates are read
+// directly off `value.statuses` by the controller since there's nothing
+// to normalize beyond picking fields.
+export function parseInboundMessage(value) {
+  const msg = value.messages?.[0];
+  if (!msg) return null;
+  return {
+    waMessageId: msg.id,
+    from: msg.from,
+    body: msg.text?.body || null,
+    type: msg.type,
+    timestamp: msg.timestamp ? new Date(Number(msg.timestamp) * 1000) : null,
+  };
+}
+
+export { WhatsAppApiError };

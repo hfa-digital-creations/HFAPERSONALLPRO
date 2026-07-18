@@ -2550,6 +2550,98 @@ mistake in a future letter body can't crash the request again.
 This completes the Phase 47-53 Meta Ads Integration Module roadmap as
 scoped — no further Meta Ads phases remain planned.
 
+## Post-Phase-53 fixes (Meta Ads, no new phase number)
+
+Two small follow-ups landed after Phase 53 closed, while getting the
+Meta Ads module actually connected to a real account: the **Connect
+Meta Account** button had no `onError` handler on its mutation, so a
+misconfigured Meta App (missing credentials) silently did nothing on
+click instead of showing the backend's already-correct 503 message —
+fixed by reusing the existing banner pattern. Separately, Meta's App
+Dashboard requires either a Data Deletion Callback URL or an
+Instructions URL before certain permissions are usable — built the
+callback option (`POST /api/webhooks/meta/data-deletion`, HMAC-verified
+via `META_APP_SECRET`, deletes the requesting user's `meta_accounts` row
+and everything cascading from it, logs to a new
+`meta_data_deletion_requests` table) plus two public React pages
+(`/data-deletion` instructions, `/data-deletion-status/:code` status)
+backed by a small public info/status JSON API — verified live against
+synthetic accounts (real deletion, forged-signature rejection,
+not-found handling).
+
+Once real Meta App credentials were obtained, the Connect flow was
+exercised for real: a real Business account connected (3 pages, 3 ad
+accounts), and "Sync Campaigns" pulled 22 real campaigns/ad sets/ads
+with real spend/impression/click data into the Campaigns and Reports
+tabs — confirming the whole Phase 47-53 pipeline actually works end to
+end against live Meta data, not just synthetic fixtures.
+
+## What "Phase 54 built" means concretely
+
+**Scope**: the AI CEO Autonomous Meta Lead Conversion Engine — a large
+mega-spec (auto-qualify leads, assign a salesperson, converse with
+leads over WhatsApp, automated follow-ups, a daily executive WhatsApp
+report) — was scoped into a Phase 54+ roadmap the same way the original
+Meta Ads spec became Phases 47-53: three architectural decisions
+(WhatsApp credentials not yet available — build code-complete now;
+full automatic scheduling via a new in-process scheduler, not n8n;
+a configurable draft-and-approve/fully-autonomous toggle, defaulting
+to draft-and-approve) were confirmed via AskUserQuestion before any
+code, informed by three parallel research agents confirming what
+already existed (fully-automatic lead capture/dedup/routing since
+Phase 47/49; AI lead scoring that's manual-button-only since Phase 50;
+zero existing messaging/scheduling infrastructure). Phase 54 itself is
+the foundational WhatsApp Business Cloud API plumbing only — no AI, no
+scheduler, no conversation concept yet, mirroring how Phase 47 was pure
+OAuth/webhook plumbing for Meta Ads before any later phase added
+intelligence on top.
+
+- **New tables** (`042_whatsapp_integration.sql`): `whatsapp_accounts`,
+  `whatsapp_tokens` (encrypted via the same `encryption.service.js`/
+  `META_TOKEN_ENCRYPTION_KEY` Meta Ads already uses — no new secret
+  surface), `whatsapp_phone_numbers`, `whatsapp_webhook_events`
+  (durable log, mirrors `meta_webhook_events` exactly), and
+  `whatsapp_messages` (one row per message, either direction).
+- **Reuses the existing Meta App** — WhatsApp's OAuth (`whatsapp.service.js`,
+  closely mirroring `meta.service.js`'s shape) authenticates through the
+  same `META_APP_ID`/`META_APP_SECRET`, just with WhatsApp scopes and a
+  distinct `WHATSAPP_REDIRECT_URI` callback path, not a second app.
+- **`whatsappWebhook.controller.js`'s signature verification is
+  copy-identical to the leadgen webhook's** (`X-Hub-Signature-256`
+  HMAC-SHA256 over `req.rawBody`, constant-time compared) since both are
+  signed with the same App Secret — same "log first, ack fast, process
+  after" durability pattern.
+- **A new `WhatsAppTab.tsx`** alongside `MetaAdsTab.tsx` in the CRM
+  section — connect button, connected account/phone-number display, and
+  a manual test-send form (supports Meta's pre-approved `hello_world`
+  sample template, so the send pipeline is testable before any custom
+  template exists/is approved).
+- **A real bug found and fixed via live testing, not just `node --check`**:
+  the inbound-message insert's `ON CONFLICT (wa_message_id)` didn't match
+  the partial unique index (`WHERE wa_message_id IS NOT NULL`, needed
+  since failed outbound sends can have a NULL id) — Postgres rejected it
+  with "no unique or exclusion constraint matching." Fixed by adding the
+  matching `WHERE` clause to the `ON CONFLICT` target itself. Only
+  surfaced because verification went beyond syntax checking to an actual
+  fabricated, correctly-HMAC-signed webhook POST exercising the real
+  insert path — exactly the discipline that caught Phase 53's
+  circular-import bug earlier in this project.
+- **Verified live**: webhook GET verify handshake (correct + wrong
+  token), a fabricated correctly-signed inbound-message POST (confirmed
+  processed, row landed with the right fields), a forged/invalid
+  signature (confirmed rejected internally while still acking 200, per
+  Meta's requirement), and `connect-url` (now returns a real Facebook
+  OAuth dialog URL with WhatsApp scopes, since real Meta credentials are
+  configured). A Playwright pass confirmed the new tab renders correctly
+  with zero console errors.
+- **Explicitly deferred, honestly**: real end-to-end message delivery to
+  a real phone — this app's WhatsApp product hasn't been added/verified
+  on the Meta App yet, so the OAuth connect flow and a real send haven't
+  been exercised against Meta's live API, same gap Phase 47 shipped with
+  before real `META_APP_ID`/`SECRET` existed. No AI, no conversation
+  model, no scheduler — all explicitly later phases (55-60) per the
+  roadmap.
+
 ## Explicitly not built yet
 
 Payroll (12), Support Tickets (13), and the entire Work OS module

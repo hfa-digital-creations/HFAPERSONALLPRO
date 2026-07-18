@@ -8,6 +8,7 @@ import {
   createActivity,
   generateInsights,
 } from '../controllers/clients.controller.js';
+import { listMessagesForClient } from '../controllers/whatsappMessages.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 
 export const clientsRouter = Router();
@@ -20,3 +21,4 @@ clientsRouter.patch('/:id', updateClient);
 clientsRouter.delete('/:id', deleteClient);
 clientsRouter.post('/:id/activities', createActivity);
 clientsRouter.post('/:id/ai-insights', generateInsights);
+clientsRouter.get('/:id/whatsapp-messages', listMessagesForClient);

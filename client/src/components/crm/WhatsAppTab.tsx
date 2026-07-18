@@ -1,0 +1,260 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { MessageCircle, Phone, Unlink, Send, X } from 'lucide-react';
+import { api } from '@/lib/api';
+import { confirmAction } from '@/store/confirm.store';
+import { Card } from '@/components/ui/Card';
+import { Button } from '@/components/ui/Button';
+import { Input } from '@/components/ui/Input';
+
+interface WhatsAppAccount {
+  id: string;
+  waba_id: string;
+  business_name: string;
+  status: 'active' | 'revoked';
+  connected_at: string;
+}
+
+interface WhatsAppPhoneNumber {
+  id: string;
+  whatsapp_account_id: string;
+  phone_number_id: string;
+  display_phone_number: string | null;
+  verified_name: string | null;
+  quality_rating: string | null;
+  is_default: boolean;
+}
+
+interface WhatsAppMessage {
+  id: string;
+  wa_message_id: string | null;
+  direction: 'inbound' | 'outbound';
+  message_type: string;
+  template_name: string | null;
+  body: string | null;
+  status: string;
+  error: string | null;
+  created_at: string;
+}
+
+function timeAgo(iso: string) {
+  const diffMs = Date.now() - new Date(iso).getTime();
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
+
+export function WhatsAppTab() {
+  const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [banner, setBanner] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [testTo, setTestTo] = useState('');
+  const [testMode, setTestMode] = useState<'template' | 'text'>('template');
+  const [testBody, setTestBody] = useState('');
+
+  useEffect(() => {
+    if (searchParams.get('connected') === '1') {
+      const wabas = searchParams.get('wabas');
+      const numbers = searchParams.get('numbers');
+      setBanner({ type: 'success', message: `WhatsApp connected — ${wabas ?? 0} account(s), ${numbers ?? 0} phone number(s).` });
+      searchParams.delete('connected');
+      searchParams.delete('wabas');
+      searchParams.delete('numbers');
+      setSearchParams(searchParams, { replace: true });
+    } else if (searchParams.get('error')) {
+      setBanner({ type: 'error', message: `Connection failed: ${searchParams.get('error')}` });
+      searchParams.delete('error');
+      setSearchParams(searchParams, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const { data } = useQuery<{ accounts: WhatsAppAccount[]; phoneNumbers: WhatsAppPhoneNumber[] }>({
+    queryKey: ['whatsapp-accounts'],
+    queryFn: async () => (await api.get('/whatsapp/accounts')).data,
+  });
+
+  const connect = useMutation({
+    mutationFn: async () => (await api.get('/whatsapp/connect-url')).data as { url: string },
+    onSuccess: ({ url }) => {
+      window.location.href = url;
+    },
+    onError: (err: unknown) => {
+      const message =
+        (err as { response?: { data?: { error?: string } } })?.response?.data?.error ||
+        'Could not start the WhatsApp connect flow — please try again.';
+      setBanner({ type: 'error', message });
+    },
+  });
+
+  const disconnect = useMutation({
+    mutationFn: async (id: string) => api.post(`/whatsapp/accounts/${id}/disconnect`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['whatsapp-accounts'] }),
+  });
+
+  const sendTest = useMutation({
+    mutationFn: async () =>
+      (
+        await api.post('/whatsapp/messages/send', {
+          to: testTo.replace(/\D/g, ''),
+          mode: testMode,
+          ...(testMode === 'text' ? { body: testBody } : { templateName: 'hello_world' }),
+        })
+      ).data,
+    onError: (err: unknown) => {
+      const message =
+        (err as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Send failed — please try again.';
+      setBanner({ type: 'error', message });
+    },
+  });
+
+  async function handleDisconnect(account: WhatsAppAccount) {
+    if (
+      await confirmAction({
+        title: 'Disconnect WhatsApp account?',
+        message: `"${account.business_name}" will stop sending/receiving messages through this connection.`,
+        confirmLabel: 'Disconnect',
+        danger: true,
+      })
+    ) {
+      disconnect.mutate(account.id);
+    }
+  }
+
+  function handleTestSend(e: FormEvent) {
+    e.preventDefault();
+    sendTest.mutate();
+  }
+
+  const accounts = data?.accounts || [];
+  const phoneNumbers = data?.phoneNumbers || [];
+  const hasConnection = accounts.some((a) => a.status === 'active') && phoneNumbers.length > 0;
+
+  return (
+    <div className="space-y-6">
+      {banner && (
+        <div
+          className={`flex items-center justify-between rounded-lg border px-4 py-2.5 text-sm ${
+            banner.type === 'success'
+              ? 'border-emerald-500/30 bg-emerald-500/5 text-emerald-300'
+              : 'border-red-500/30 bg-red-500/5 text-red-300'
+          }`}
+        >
+          {banner.message}
+          <button onClick={() => setBanner(null)} className="text-current opacity-70 hover:opacity-100">
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      <Card>
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <MessageCircle size={18} className="text-accent-hover" />
+            <h2 className="text-sm font-semibold text-slate-200">Connected WhatsApp Accounts</h2>
+          </div>
+          <Button onClick={() => connect.mutate()} disabled={connect.isPending}>
+            {connect.isPending ? 'Redirecting…' : '+ Connect WhatsApp Account'}
+          </Button>
+        </div>
+
+        {accounts.length === 0 ? (
+          <p className="mt-4 text-sm text-slate-500">
+            No WhatsApp accounts connected yet. Connect a WhatsApp Business Account to start sending and receiving
+            messages with your leads.
+          </p>
+        ) : (
+          <div className="mt-4 space-y-3">
+            {accounts.map((account) => (
+              <div key={account.id} className="rounded-lg border border-surface-border p-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-sm font-medium text-slate-200">
+                      {account.business_name}{' '}
+                      <span
+                        className={`ml-2 rounded-full px-2 py-0.5 text-[10px] uppercase ${
+                          account.status === 'active' ? 'bg-emerald-500/15 text-emerald-400' : 'bg-slate-700 text-slate-400'
+                        }`}
+                      >
+                        {account.status}
+                      </span>
+                    </p>
+                    <p className="text-xs text-slate-500">Connected {timeAgo(account.connected_at)}</p>
+                  </div>
+                  {account.status === 'active' && (
+                    <button
+                      onClick={() => handleDisconnect(account)}
+                      className="flex items-center gap-1.5 text-xs text-slate-500 hover:text-red-400"
+                    >
+                      <Unlink size={13} /> Disconnect
+                    </button>
+                  )}
+                </div>
+                <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {phoneNumbers
+                    .filter((p) => p.whatsapp_account_id === account.id)
+                    .map((p) => (
+                      <div key={p.id} className="flex items-center justify-between rounded-md bg-surface px-3 py-2 text-xs">
+                        <span className="flex items-center gap-1.5 text-slate-300">
+                          <Phone size={12} />
+                          {p.display_phone_number || p.phone_number_id}
+                          {p.is_default && <span className="ml-1 text-accent-hover">(default)</span>}
+                        </span>
+                        <span className="text-slate-500">{p.quality_rating || '—'}</span>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      <Card>
+        <h2 className="mb-3 text-sm font-semibold text-slate-200">Send a Test Message</h2>
+        {!hasConnection ? (
+          <p className="text-sm text-slate-500">Connect a WhatsApp account with a phone number first.</p>
+        ) : (
+          <form onSubmit={handleTestSend} className="space-y-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-xs text-slate-400">To (digits, with country code)</label>
+                <Input value={testTo} onChange={(e) => setTestTo(e.target.value)} placeholder="919876543210" required />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-slate-400">Mode</label>
+                <select
+                  value={testMode}
+                  onChange={(e) => setTestMode(e.target.value as 'template' | 'text')}
+                  className="w-full rounded-lg border border-surface-border bg-surface px-3 py-2 text-sm text-slate-100"
+                >
+                  <option value="template">Template (hello_world — works cold)</option>
+                  <option value="text">Free text (only inside a 24h open window)</option>
+                </select>
+              </div>
+              {testMode === 'text' && (
+                <div>
+                  <label className="mb-1 block text-xs text-slate-400">Message</label>
+                  <Input value={testBody} onChange={(e) => setTestBody(e.target.value)} placeholder="Hello from HFA OS!" />
+                </div>
+              )}
+            </div>
+            <Button type="submit" disabled={sendTest.isPending}>
+              <Send size={14} /> {sendTest.isPending ? 'Sending…' : 'Send Test Message'}
+            </Button>
+            {sendTest.isSuccess && (
+              <p className="text-xs text-emerald-400">
+                Send attempted — status: {sendTest.data.message.status}
+                {sendTest.data.message.wa_message_id ? ` (${sendTest.data.message.wa_message_id})` : ''}.
+              </p>
+            )}
+          </form>
+        )}
+      </Card>
+    </div>
+  );
+}
