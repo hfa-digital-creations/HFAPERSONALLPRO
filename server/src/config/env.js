@@ -74,4 +74,16 @@ export const env = {
     tokenEncryptionKey: process.env.META_TOKEN_ENCRYPTION_KEY || null,
     graphApiVersion: process.env.META_GRAPH_API_VERSION || 'v25.0',
   },
+
+  // Optional — notification emails only send once all three of these are
+  // set. Without them, notifyUser() still creates the in-app row and
+  // pushes the Socket.io event; the email attempt just no-ops (same
+  // stance as TAVILY_API_KEY for the Research Agent).
+  email: {
+    host: process.env.SMTP_HOST || null,
+    port: Number(process.env.SMTP_PORT || 587),
+    user: process.env.SMTP_USER || null,
+    pass: process.env.SMTP_PASS || null,
+    from: process.env.SMTP_FROM || null,
+  },
 };

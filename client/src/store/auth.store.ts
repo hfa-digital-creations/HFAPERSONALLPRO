@@ -7,6 +7,7 @@ export interface AuthUser {
   role: 'owner' | 'admin' | 'employee';
   avatar_url: string | null;
   wake_word: string;
+  email_notifications_enabled: boolean;
 }
 
 interface AuthState {

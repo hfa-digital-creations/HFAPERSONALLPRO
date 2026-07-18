@@ -1,4 +1,5 @@
 import { query } from '../config/db.js';
+import { notifyUser } from './notification.service.js';
 
 /**
  * Flat trigger -> action rule engine for tasks. Runs synchronously right
@@ -20,10 +21,11 @@ async function executeAction(rule, task) {
   switch (rule.action_type) {
     case 'notify_assignee': {
       if (!task.assignee_id) return 'skipped: task has no assignee';
-      await query(
-        `INSERT INTO notifications (user_id, title, body) VALUES ($1, $2, $3)`,
-        [task.assignee_id, `Automation: ${rule.name}`, `Task "${task.title}" — ${rule.action_value || 'update'}`]
-      );
+      await notifyUser(task.assignee_id, {
+        title: `Automation: ${rule.name}`,
+        body: `Task "${task.title}" — ${rule.action_value || 'update'}`,
+        link: `/projects/${task.project_id}`,
+      });
       return `notified assignee of task "${task.title}"`;
     }
     case 'set_priority': {

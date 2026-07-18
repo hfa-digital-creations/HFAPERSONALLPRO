@@ -16,6 +16,7 @@ import { dealsRouter } from './deals.routes.js';
 import { supportRouter } from './support.routes.js';
 import { crmMetaRouter } from './crmMeta.routes.js';
 import { metaWebhookRouter } from './metaWebhook.routes.js';
+import { notificationsRouter } from './notifications.routes.js';
 
 export const apiRouter = Router();
 
@@ -38,3 +39,4 @@ apiRouter.use('/system', systemRouter);
 apiRouter.use('/support', supportRouter);
 apiRouter.use('/crm/meta', crmMetaRouter);
 apiRouter.use('/webhooks/meta', metaWebhookRouter);
+apiRouter.use('/notifications', notificationsRouter);

@@ -55,7 +55,8 @@ unmaintainable monolith.
 | **Phase 47** | Meta Ads integration, part 1: OAuth-connected Meta Business accounts, webhook-driven real-time Facebook/Instagram Lead Ads capture, auto-create CRM clients, connection dashboard + live lead feed | ✅ Built |
 | **Phase 48** | Meta Ads integration, part 2: campaign/ad-set/ad sync with real spend/impressions/reach/clicks, Campaign Analytics dashboard (filters, trend charts, real CTR/CPC/CPM/CPL/Conversion Rate) | ✅ Built |
 | **Phase 49** | Meta Ads integration, part 3: lead distribution & routing rules (fixed user/round-robin/workload, scoped to campaign/city/state), duplicate-match audit log + existing-owner notification | ✅ Built |
-| **Phase 50** | AI Lead Insights (Gemini): on-demand lead score, conversion-probability estimate, salesperson recommendation, follow-up timing, draft first message, and summary for any CRM lead | ✅ Built (this commit) |
+| **Phase 50** | AI Lead Insights (Gemini): on-demand lead score, conversion-probability estimate, salesperson recommendation, follow-up timing, draft first message, and summary for any CRM lead | ✅ Built |
+| **Phase 51** | Notification Center: real-time Socket.io push onto the existing DB-only notifications table, a Topbar bell dropdown, and opt-in email that gracefully degrades without SMTP credentials | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -2316,6 +2317,76 @@ mistake in a future letter body can't crash the request again.
   Client Detail page only — the feed's own missing link to `/crm/:id`
   is a real, separate, pre-existing gap this phase doesn't fix).
   Batch/bulk "score all leads" tooling.
+
+## What "Phase 51 built" means concretely
+
+- **Real-time push needed zero new socket infrastructure** — a per-user
+  Socket.io room (`user:${userId}`) already existed and was already in
+  use for AI chat token streaming; this phase just added a second emit
+  onto the same room (`notification:new`), reusing infrastructure
+  rather than building parallel plumbing.
+- **One shared creation path replaces two duplicated raw INSERTs** —
+  `notification.service.js`'s `notifyUser(userId, {title, body, link})`
+  is now the only place a notification gets created; both prior writers
+  (`automation.service.js`'s `notify_assignee` action, Phase 49's
+  Meta-lead duplicate-owner notification) were switched over to it,
+  same "one shared place" principle already used repeatedly in this
+  app (`ingestLead`, `logSync`, `routeLead`). Both gained a real `link`
+  (`/projects/:id` and `/crm?tab=meta` respectively) so a notification
+  is now something you can click somewhere, not just read.
+- **Email is opt-in and fails silently, on purpose** — a new
+  `email.service.js` mirrors the Research Agent's `TAVILY_API_KEY`
+  pattern exactly: missing SMTP config or a real send failure both
+  return `{sent: false, reason}` without ever throwing, so a broken or
+  unconfigured mail server can never block the in-app notification that
+  had already been created and pushed by the time email is even
+  attempted (the email attempt is fire-and-forget, not awaited, in the
+  request's critical path). Verified directly: `sendEmail()` called
+  with no SMTP env vars set returned the graceful no-op immediately,
+  and `notifyUser()` calls with the opt-in flag both on and off both
+  completed the in-app row + socket push without incident.
+- **A real bug found and fixed during live verification, not
+  application code**: the first two live Socket.io end-to-end attempts
+  showed the notification row being created correctly (confirmed in the
+  database, `link` populated) but the `notification:new` event never
+  reaching a connected test client. Root-caused to a long-lived dev
+  server process that had been through many `node --watch` restarts
+  over this session's many prior phases — restarting it cleanly and
+  re-running the identical test delivered the event correctly on the
+  first try. Documented here because the diagnostic process itself
+  (ruling out a room-name/JWT-claim mismatch, a CORS rejection, and a
+  code-level bug before concluding it was stale process state) is what
+  makes the "it actually works" claim below trustworthy rather than
+  assumed.
+- **Verified thoroughly, including the hard-to-fake case**: cross-user
+  isolation on `PATCH /notifications/:id/read` was tested with a real
+  second registered user's token against the first user's real
+  notification id — confirmed `404`, not a leaked "exists but
+  forbidden" response. `GET /notifications`, `PATCH .../read-all`,
+  `PATCH /auth/notification-preferences` (round-tripped through `GET
+  /auth/me`) were all hit live with real auth tokens. A real
+  `notification:new` event was captured end-to-end by an actual
+  Socket.io client connected to the actual running server, triggered by
+  a real automation rule firing off a real task status change — not
+  simulated. A Playwright browser exercised the bell badge, dropdown
+  open/close (including click-outside), the empty state, and the
+  Settings toggle's persistence across a reload, all with zero console
+  errors.
+- **Not built in this phase, named explicitly**: HTML-templated email
+  (plain text only). Browser push notifications (needs VAPID keys + a
+  service worker, already out of scope in the broader roadmap).
+  Per-notification-type email opt-in (one global toggle, not granular).
+  Cross-tab/cross-device real-time read-state sync (marking read only
+  updates the acting client's own cache). Deep-linking automation
+  notifications to the exact task rather than the project board
+  (`ProjectDetailPage.tsx` has no `?task=` query-param handling today —
+  a small, separate follow-up). A dedicated `/notifications` page (v1
+  stays a Topbar dropdown, consistent with this app's other
+  panel/modal-based ephemeral UI). Real email delivery itself is still
+  unverified live — needs real `SMTP_HOST`/`SMTP_USER`/`SMTP_PASS`
+  values in `.env`, the same open-dependency class as `META_APP_ID` —
+  though the code path degrades honestly without them, exactly as
+  designed and verified above.
 
 ## Explicitly not built yet
 

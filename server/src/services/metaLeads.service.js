@@ -1,6 +1,7 @@
 import { query } from '../config/db.js';
 import { getIo } from '../sockets/index.js';
 import { routeLead } from './metaLeadRouting.service.js';
+import { notifyUser } from './notification.service.js';
 
 // Meta's documented standard Lead Ads field keys — anything else a form
 // asks (a custom question) falls through to custom_fields instead of
@@ -131,14 +132,11 @@ export async function ingestLead(rawLead, { pageDbId, formDbId, userId = null })
       [metaLead.id, clientId, matchedField, `Matched existing contact on ${matchedField}`]
     );
     if (existingMatch.owner_id) {
-      await query(
-        `INSERT INTO notifications (user_id, title, body) VALUES ($1, $2, $3)`,
-        [
-          existingMatch.owner_id,
-          'New Meta lead for your contact',
-          `${name} submitted a new Meta Ads lead (Campaign: ${rawLead.campaign_name || rawLead.campaign_id || 'unknown'}) — matched your existing contact.`,
-        ]
-      );
+      await notifyUser(existingMatch.owner_id, {
+        title: 'New Meta lead for your contact',
+        body: `${name} submitted a new Meta Ads lead (Campaign: ${rawLead.campaign_name || rawLead.campaign_id || 'unknown'}) — matched your existing contact.`,
+        link: '/crm?tab=meta',
+      });
     }
   } else {
     const { rows: created } = await query(

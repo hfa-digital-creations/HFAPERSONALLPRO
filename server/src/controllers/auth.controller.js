@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { query } from '../config/db.js';
-import { createUser, verifyCredentials, getUserById, updateWakeWord } from '../services/auth.service.js';
+import { createUser, verifyCredentials, getUserById, updateWakeWord, updateNotificationPreferences } from '../services/auth.service.js';
 import {
   signAccessToken,
   issueRefreshToken,
@@ -92,6 +92,14 @@ const wakeWordSchema = z.object({ wakeWord: z.string().min(2).max(50) });
 export const setWakeWord = asyncHandler(async (req, res) => {
   const { wakeWord } = wakeWordSchema.parse(req.body);
   const user = await updateWakeWord(req.user.id, wakeWord);
+  res.json({ user });
+});
+
+const notificationPreferencesSchema = z.object({ emailNotificationsEnabled: z.boolean() });
+
+export const setNotificationPreferences = asyncHandler(async (req, res) => {
+  const { emailNotificationsEnabled } = notificationPreferencesSchema.parse(req.body);
+  const user = await updateNotificationPreferences(req.user.id, emailNotificationsEnabled);
   res.json({ user });
 });
 

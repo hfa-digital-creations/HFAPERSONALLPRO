@@ -1,0 +1,32 @@
+import nodemailer from 'nodemailer';
+import { env } from '../config/env.js';
+
+let transporter = null;
+function getTransporter() {
+  if (!transporter) {
+    transporter = nodemailer.createTransport({
+      host: env.email.host,
+      port: env.email.port,
+      secure: env.email.port === 465,
+      auth: { user: env.email.user, pass: env.email.pass },
+    });
+  }
+  return transporter;
+}
+
+// Same graceful-degradation shape as research.service.js's Tavily check —
+// never throws. Missing SMTP config and a real send failure both return
+// {sent: false, reason} so a caller (notification.service.js's
+// maybeEmailUser) can log it without an email problem ever blocking
+// whatever already-successful thing triggered the send attempt.
+export async function sendEmail({ to, subject, text }) {
+  if (!env.email.host || !env.email.user || !env.email.pass) {
+    return { sent: false, reason: 'SMTP not configured' };
+  }
+  try {
+    await getTransporter().sendMail({ from: env.email.from || env.email.user, to, subject, text });
+    return { sent: true };
+  } catch (err) {
+    return { sent: false, reason: err.message };
+  }
+}
