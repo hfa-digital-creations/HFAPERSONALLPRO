@@ -133,6 +133,12 @@ export function MetaOverviewTab() {
     onSuccess: ({ url }) => {
       window.location.href = url;
     },
+    onError: (err: unknown) => {
+      const message =
+        (err as { response?: { data?: { error?: string } } })?.response?.data?.error ||
+        'Could not start the Meta connect flow — please try again.';
+      setBanner({ type: 'error', message });
+    },
   });
 
   const disconnect = useMutation({
