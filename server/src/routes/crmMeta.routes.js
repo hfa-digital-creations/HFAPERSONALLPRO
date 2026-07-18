@@ -7,6 +7,7 @@ import {
   syncPageLeads,
 } from '../controllers/metaAuth.controller.js';
 import { listLeads, getDashboard } from '../controllers/metaLeads.controller.js';
+import { syncCampaigns, getCampaignAnalytics } from '../controllers/metaCampaigns.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 
 export const crmMetaRouter = Router();
@@ -22,3 +23,5 @@ crmMetaRouter.post('/accounts/:id/disconnect', requireAuth, disconnectAccount);
 crmMetaRouter.post('/pages/:pageId/sync-leads', requireAuth, syncPageLeads);
 crmMetaRouter.get('/leads', requireAuth, listLeads);
 crmMetaRouter.get('/dashboard', requireAuth, getDashboard);
+crmMetaRouter.post('/ad-accounts/:id/sync-campaigns', requireAuth, syncCampaigns);
+crmMetaRouter.get('/campaigns/analytics', requireAuth, getCampaignAnalytics);

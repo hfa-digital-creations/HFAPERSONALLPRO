@@ -14,9 +14,12 @@ export const listLeads = asyncHandler(async (req, res) => {
   res.json({ leads: rows });
 });
 
-// Scoped to what's real without a campaign-spend sync (a later phase) —
-// Cost Per Lead / Total Spend / Conversion Rate / Campaign Performance
-// intentionally aren't here yet rather than being faked with zeros.
+// Lead-funnel dashboard only — Cost Per Lead, Total Spend, Conversion
+// Rate, and Campaign Performance now live in GET /crm/meta/campaigns/
+// analytics (Phase 48), which joins meta_campaign_insights with real
+// spend/impressions data. Not blended in here since this endpoint
+// answers "how many leads" and that one answers "how are my campaigns
+// performing financially" — two different questions.
 export const getDashboard = asyncHandler(async (req, res) => {
   const [accounts, pages, adAccounts, forms, totalLeads, today, week, month, latest] = await Promise.all([
     query(`SELECT COUNT(*)::int AS count FROM meta_accounts WHERE status = 'active'`),

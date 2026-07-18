@@ -9,12 +9,11 @@ import { env } from '../config/env.js';
 const GRAPH_BASE = () => `https://graph.facebook.com/${env.meta.graphApiVersion}`;
 const OAUTH_DIALOG_BASE = () => `https://www.facebook.com/${env.meta.graphApiVersion}/dialog/oauth`;
 
-// Scopes needed for the core pipeline: list pages, read their leadgen
-// forms/leads, read ad account/business metadata for the connection
-// wizard. Campaign-level insights (a later phase) will need
-// ads_read/ads_management added when that phase actually uses them —
-// not requested here since an app shouldn't ask for permissions it
-// doesn't yet use.
+// Scopes needed for the core pipeline plus campaign/insights reads
+// (Phase 48): list pages, read their leadgen forms/leads, read ad
+// account/business metadata, and read campaign/ad-set/ad entities +
+// performance via ads_read. Write scopes (ads_management) are still not
+// requested — nothing in this app creates or edits Meta campaigns.
 const OAUTH_SCOPES = [
   'pages_show_list',
   'pages_read_engagement',
@@ -32,8 +31,7 @@ class MetaApiError extends Error {
   }
 }
 
-async function graphFetch(pathAndQuery, { method = 'GET', body } = {}) {
-  const url = `${GRAPH_BASE()}${pathAndQuery}`;
+async function graphFetchUrl(url, { method = 'GET', body } = {}) {
   const res = await fetch(url, {
     method,
     ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
@@ -43,6 +41,29 @@ async function graphFetch(pathAndQuery, { method = 'GET', body } = {}) {
     throw new MetaApiError(data.error?.message || `Graph API request failed (${res.status})`, data.error);
   }
   return data;
+}
+
+async function graphFetch(pathAndQuery, opts) {
+  return graphFetchUrl(`${GRAPH_BASE()}${pathAndQuery}`, opts);
+}
+
+// Follows Graph API cursor pagination (paging.next is a complete URL)
+// until exhausted or maxPages is hit — a safety cap so one manual sync
+// click can't trigger unbounded API calls against a huge account. 20
+// pages * up to 100/page = 2000 rows per entity type per sync, well
+// above what a single-tenant account's campaign/ad-set/ad counts
+// should reach.
+async function fetchAllPages(pathAndQuery, { maxPages = 20 } = {}) {
+  const results = [];
+  let data = await graphFetch(pathAndQuery);
+  results.push(...(data.data || []));
+  let pages = 1;
+  while (data.paging?.next && pages < maxPages) {
+    data = await graphFetchUrl(data.paging.next);
+    results.push(...(data.data || []));
+    pages += 1;
+  }
+  return results;
 }
 
 function requireAppCredentials() {
@@ -165,6 +186,87 @@ export async function getFormLeads(formId, pageAccessToken, { limit = 100 } = {}
     `/${formId}/leads?fields=${LEADGEN_FIELDS}&limit=${limit}&access_token=${encodeURIComponent(pageAccessToken)}`
   );
   return data.data || [];
+}
+
+// Campaign/ad-set/ad sync + insights (Phase 48). All called at the
+// ad-account level rather than per-campaign — one paginated call per
+// entity type per sync, not N calls per campaign. Uses the long-lived
+// USER access token (not a page token) since ad account edges are
+// scoped to the user/business, not a page.
+export async function getCampaigns(adAccountId, userAccessToken, { limit = 100 } = {}) {
+  const fields = 'id,name,status,objective,buying_type,daily_budget,lifetime_budget,start_time,stop_time,created_time';
+  const rows = await fetchAllPages(
+    `/${adAccountId}/campaigns?fields=${fields}&limit=${limit}&access_token=${encodeURIComponent(userAccessToken)}`
+  );
+  return rows.map((c) => ({
+    campaignId: c.id,
+    name: c.name,
+    status: c.status || null,
+    objective: c.objective || null,
+    buyingType: c.buying_type || null,
+    dailyBudget: c.daily_budget != null ? Number(c.daily_budget) : null,
+    lifetimeBudget: c.lifetime_budget != null ? Number(c.lifetime_budget) : null,
+    startTime: c.start_time || null,
+    stopTime: c.stop_time || null,
+    createdTime: c.created_time || null,
+  }));
+}
+
+export async function getAdSets(adAccountId, userAccessToken, { limit = 100 } = {}) {
+  const fields =
+    'id,campaign_id,name,status,daily_budget,lifetime_budget,optimization_goal,billing_event,start_time,end_time,created_time';
+  const rows = await fetchAllPages(
+    `/${adAccountId}/adsets?fields=${fields}&limit=${limit}&access_token=${encodeURIComponent(userAccessToken)}`
+  );
+  return rows.map((s) => ({
+    adSetId: s.id,
+    campaignId: s.campaign_id,
+    name: s.name,
+    status: s.status || null,
+    dailyBudget: s.daily_budget != null ? Number(s.daily_budget) : null,
+    lifetimeBudget: s.lifetime_budget != null ? Number(s.lifetime_budget) : null,
+    optimizationGoal: s.optimization_goal || null,
+    billingEvent: s.billing_event || null,
+    startTime: s.start_time || null,
+    endTime: s.end_time || null,
+    createdTime: s.created_time || null,
+  }));
+}
+
+export async function getAds(adAccountId, userAccessToken, { limit = 100 } = {}) {
+  const fields = 'id,adset_id,campaign_id,name,status,created_time';
+  const rows = await fetchAllPages(
+    `/${adAccountId}/ads?fields=${fields}&limit=${limit}&access_token=${encodeURIComponent(userAccessToken)}`
+  );
+  return rows.map((a) => ({
+    adId: a.id,
+    adSetId: a.adset_id,
+    campaignId: a.campaign_id,
+    name: a.name,
+    status: a.status || null,
+    createdTime: a.created_time || null,
+  }));
+}
+
+// level=campaign + time_increment=1 on the ad account's own insights edge
+// returns one row per (campaign, day) for every campaign in the account
+// in a single paginated call — not one insights call per campaign. An
+// account with 50 campaigns over a 30-day window still costs ~1-2
+// requests here, not 50.
+export async function getCampaignInsights(adAccountId, userAccessToken, { since, until, limit = 100 } = {}) {
+  const fields = 'campaign_id,spend,impressions,reach,clicks,date_start,date_stop';
+  const timeRange = encodeURIComponent(JSON.stringify({ since, until }));
+  const rows = await fetchAllPages(
+    `/${adAccountId}/insights?level=campaign&time_increment=1&fields=${fields}&time_range=${timeRange}&limit=${limit}&access_token=${encodeURIComponent(userAccessToken)}`
+  );
+  return rows.map((r) => ({
+    campaignId: r.campaign_id,
+    date: r.date_start, // time_increment=1 => date_start === date_stop
+    spend: Number(r.spend || 0),
+    impressions: Number(r.impressions || 0),
+    reach: Number(r.reach || 0),
+    clicks: Number(r.clicks || 0),
+  }));
 }
 
 export { MetaApiError };

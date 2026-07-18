@@ -39,7 +39,9 @@ function verifyOAuthState(state) {
   return payload.userId;
 }
 
-async function logSync(metaAccountId, syncType, status, details) {
+// Exported so metaCampaigns.controller.js can log its own sync runs
+// through the same one shared function, instead of duplicating it.
+export async function logSync(metaAccountId, syncType, status, details) {
   await query(
     `INSERT INTO meta_sync_logs (meta_account_id, sync_type, status, details, finished_at) VALUES ($1,$2,$3,$4, now())`,
     [metaAccountId, syncType, status, details]

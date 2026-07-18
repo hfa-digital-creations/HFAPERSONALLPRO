@@ -52,7 +52,8 @@ unmaintainable monolith.
 | **Phase 44** | Gemini provider swap: chat, tool-calling, and embeddings move from Ollama to the Gemini API; Ollama removed entirely | ✅ Built |
 | **Phase 45** | Gemini Live realtime voice: whisper.cpp/Piper/wake-word listener replaced by one continuous bidirectional Gemini Live audio session | ✅ Built |
 | **Phase 46** | "Hi Dude" wake word reinstated on Gemini: cheap clip-based passive detection (regular Gemini API) hands off to the Phase 45 Live session for multi-command conversation, ending after ~2-3s of silence | ✅ Built |
-| **Phase 47** | Meta Ads integration, part 1: OAuth-connected Meta Business accounts, webhook-driven real-time Facebook/Instagram Lead Ads capture, auto-create CRM clients, connection dashboard + live lead feed | ✅ Built (this commit) |
+| **Phase 47** | Meta Ads integration, part 1: OAuth-connected Meta Business accounts, webhook-driven real-time Facebook/Instagram Lead Ads capture, auto-create CRM clients, connection dashboard + live lead feed | ✅ Built |
+| **Phase 48** | Meta Ads integration, part 2: campaign/ad-set/ad sync with real spend/impressions/reach/clicks, Campaign Analytics dashboard (filters, trend charts, real CTR/CPC/CPM/CPL/Conversion Rate) | ✅ Built (this commit) |
 
 ## What "Phase 1 built" means concretely
 
@@ -2066,6 +2067,80 @@ mistake in a future letter body can't crash the request again.
   and `META_TOKEN_ENCRYPTION_KEY` are documented in `.env.example` but
   intentionally left unset until the user provides real values — every
   code path that doesn't need them has been verified directly instead.
+
+## What "Phase 48 built" means concretely
+
+- **Real campaign/ad-set/ad sync plus a Campaign Analytics dashboard**,
+  the second half of the Meta Ads mega-spec's phased roadmap. A manual
+  "Sync Campaigns" button (per ad account) pulls campaigns → ad sets →
+  ads → daily performance from the Graph API and upserts them into four
+  new tables (`meta_campaigns`, `meta_ad_sets`, `meta_ads`,
+  `meta_campaign_insights`) — no scheduler introduced, same reasoning
+  Phase 47 already established against BullMQ/Redis at this app's
+  single-tenant scale.
+- **Entity metadata synced at all three levels, but daily performance
+  captured at campaign granularity only** — ad-set/ad-level daily
+  insight rows would multiply row volume 10-50x for a dashboard that
+  only needs "how is this campaign doing"; per-ad-set/ad-level *lead
+  counts* already come free from `meta_leads.ad_set_id`/`ad_id` without
+  needing their own spend history.
+- **One efficient API call shape, not N+1**: every sync function is
+  called at the ad-account level (`/{ad_account_id}/campaigns`,
+  `/adsets`, `/ads`, and `/insights?level=campaign&time_increment=1`) —
+  an account with 50 campaigns over 30 days costs a small handful of
+  requests, not 50+ nested per-campaign calls. A new pagination-following
+  helper (`fetchAllPages`, capped at 20 pages) was added to
+  `meta.service.js` since every Phase 47 call was single-page.
+- **A real, honest Conversion Rate — not invented infrastructure**: a
+  Meta lead's linked `clients` row moving off `status='lead'` is this
+  app's own pre-existing definition of "converted" (`002_crm_projects.sql`).
+  Conversion Rate and Cost Per Lead are computed at read time by joining
+  `meta_campaign_insights` spend against real `meta_leads`/`clients`
+  counts — no new status, table, or ML model needed.
+- **CTR/CPC/CPM/CPL intentionally not stored** — only raw
+  spend/impressions/reach/clicks are persisted per campaign per day;
+  every ratio is derived at query time in `metaCampaigns.controller.js`,
+  avoiding drift between a day's raw numbers and its derived ones (and
+  avoiding a wrong average-of-averages when aggregating a date range).
+- **`meta_leads.ad_set_name` finally backfilled** — it's been null since
+  Phase 47 because Meta doesn't return it directly on the leadgen
+  object, only `ad_set_id`. Now that ad sets are actually synced, the
+  sync endpoint backfills any matching lead's name in the same request,
+  self-healing on every future sync too.
+- **Two single-series charts, not one dual-axis chart** — spend ($) and
+  leads (count) get their own trend charts side by side, matching
+  `AnalyticsPage.tsx`'s existing layout/styling exactly (same
+  `LineChart`/`CartesianGrid`/CSS-variable tooltip), rather than forcing
+  two different-scale measures onto shared axes.
+  `MetaAdsTab.tsx` split into a thin container with two sub-tabs
+  (Overview | Campaigns) since the combined surface had grown too large
+  for one screen — the new `MetaCampaignAnalyticsTab.tsx` only mounts
+  (and only fetches) once a user actually opens it.
+- **No new date-range-picker component** — paired `<input type="date">`
+  fields, matching `DealsBoard.tsx`'s existing precedent; no such shared
+  component exists anywhere in this app yet.
+- **Verified directly, same standard as Phase 47**: `tsc --noEmit`
+  clean, all new/changed server files `node --check`-clean; every new
+  upsert/conflict query (`meta_campaigns`, `meta_ad_sets`, `meta_ads`,
+  `meta_campaign_insights`), the FK-cascade delete, the `ad_set_name`
+  backfill, and the CTR/CPC/CPM/CPL/Conversion-Rate math were run
+  against real synthetic rows in the live database and the numbers
+  checked by hand (e.g. 250 clicks / 10,000 impressions → exactly 2.5%
+  CTR); the live dev server's actual `/crm/meta/campaigns/analytics`
+  and `/crm/meta/ad-accounts/:id/sync-campaigns` endpoints were hit
+  directly with a real auth token (zero-filled 30-day range, correct
+  404 on an unknown ad account, no auth regression vs. existing CRM
+  routes); a Playwright-driven Chromium browser logged in, opened both
+  Meta Ads sub-tabs, and typed into the new filter controls — zero
+  console errors or React crashes, only pre-existing, unrelated React
+  Router future-flag warnings.
+- **Not built in this phase, named explicitly**: ad-set/ad-level daily
+  spend history (only entity metadata + lead counts). Scheduled/
+  automatic sync. A dedicated date-range-picker component. Lead/campaign
+  detail drawers. True cross-day-deduplicated reach (stored as a
+  per-day sum, like Meta's own multi-day estimates). Real end-to-end
+  numbers still need `META_APP_ID`/`META_APP_SECRET`/etc., the same
+  open dependency as Phase 47 — the user hasn't provided them yet.
 
 ## Explicitly not built yet
 
