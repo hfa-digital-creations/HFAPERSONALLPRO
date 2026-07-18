@@ -3,6 +3,8 @@ import { AppShell } from '@/components/layout/AppShell';
 import { ProtectedRoute } from '@/routes/ProtectedRoute';
 import { LoginPage } from '@/pages/LoginPage';
 import { RegisterPage } from '@/pages/RegisterPage';
+import { DataDeletionPage } from '@/pages/DataDeletionPage';
+import { DataDeletionStatusPage } from '@/pages/DataDeletionStatusPage';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { CrmPage } from '@/pages/CrmPage';
 import { SupportPage } from '@/pages/SupportPage';
@@ -26,6 +28,8 @@ export default function App() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
+      <Route path="/data-deletion" element={<DataDeletionPage />} />
+      <Route path="/data-deletion-status/:confirmationCode" element={<DataDeletionStatusPage />} />
 
       <Route element={<ProtectedRoute />}>
         <Route element={<AppShell />}>

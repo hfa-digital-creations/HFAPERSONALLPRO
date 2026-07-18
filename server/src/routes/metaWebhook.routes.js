@@ -1,5 +1,11 @@
 import { Router, urlencoded } from 'express';
-import { verifyWebhook, receiveWebhook, handleDataDeletion, getDataDeletionStatus } from '../controllers/metaWebhook.controller.js';
+import {
+  verifyWebhook,
+  receiveWebhook,
+  handleDataDeletion,
+  getDataDeletionStatus,
+  getDataDeletionInfo,
+} from '../controllers/metaWebhook.controller.js';
 
 // Deliberately outside requireAuth entirely — this is Meta's own server
 // calling us, not a logged-in user. Signature verification
@@ -15,4 +21,5 @@ metaWebhookRouter.post('/', receiveWebhook);
 // only, rather than adding it to the global app.js middleware stack for
 // one route.
 metaWebhookRouter.post('/data-deletion', urlencoded({ extended: false }), handleDataDeletion);
-metaWebhookRouter.get('/data-deletion-status', getDataDeletionStatus);
+metaWebhookRouter.get('/data-deletion-status/:code', getDataDeletionStatus);
+metaWebhookRouter.get('/data-deletion-info', getDataDeletionInfo);

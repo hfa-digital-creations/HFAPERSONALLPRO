@@ -73,6 +73,11 @@ export const env = {
     webhookVerifyToken: process.env.META_WEBHOOK_VERIFY_TOKEN || null,
     tokenEncryptionKey: process.env.META_TOKEN_ENCRYPTION_KEY || null,
     graphApiVersion: process.env.META_GRAPH_API_VERSION || 'v25.0',
+    // Shown on the public /data-deletion instructions page as the address
+    // a user emails to request their data be removed. Falls back to a
+    // sane default so the page still renders something real if unset.
+    supportEmail: process.env.SUPPORT_EMAIL || 'support@hfadigital.in',
+    privacyPolicyUrl: process.env.PRIVACY_POLICY_URL || null,
   },
 
   // Optional — notification emails only send once all three of these are

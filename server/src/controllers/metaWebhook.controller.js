@@ -123,36 +123,36 @@ export const handleDataDeletion = asyncHandler(async (req, res) => {
     [metaUserId, confirmationCode, deletedRows.length]
   );
 
+  // Points at the React app's own status page (not a server-rendered one)
+  // so this and the public /data-deletion instructions page share one
+  // visual design instead of two different-looking implementations of the
+  // same "here's what happened to your data" concept.
   res.json({
-    url: `${req.protocol}://${req.get('host')}/api/webhooks/meta/data-deletion-status?id=${confirmationCode}`,
+    url: `${env.clientUrl}/data-deletion-status/${confirmationCode}`,
     confirmation_code: confirmationCode,
   });
 });
 
-// The page Meta links a user to (from the response above, or from its own
-// "View Removal Request Status" UI) to confirm the deletion actually
-// happened — public, unauthenticated by design, same as the callback
-// itself. Plain server-rendered HTML: this status check has no reason to
-// round-trip through the client SPA.
+// JSON, not HTML — consumed by the React status page (DataDeletionStatusPage.tsx).
+// Public/unauthenticated by design, same as the callback above: whoever Meta
+// (or the user, via Meta's own "View Removal Request Status" UI) sends here
+// has no login of their own to present.
 export const getDataDeletionStatus = asyncHandler(async (req, res) => {
   const { rows } = await query(
     `SELECT accounts_deleted, requested_at FROM meta_data_deletion_requests WHERE confirmation_code = $1`,
-    [req.query.id]
+    [req.params.code]
   );
   const record = rows[0];
+  res.json(
+    record
+      ? { found: true, accountsDeleted: record.accounts_deleted, requestedAt: record.requested_at }
+      : { found: false }
+  );
+});
 
-  res.type('html').send(`<!doctype html>
-<html>
-<head><meta charset="utf-8"><title>Data Deletion Status</title>
-<style>body{font-family:system-ui,sans-serif;max-width:480px;margin:80px auto;padding:0 20px;color:#1a1a1a}
-h1{font-size:1.25rem}.ok{color:#0a7a3d}.err{color:#b91c1c}</style></head>
-<body>
-${
-  record
-    ? `<h1 class="ok">Data deletion completed</h1>
-       <p>Requested: ${new Date(record.requested_at).toUTCString()}</p>
-       <p>${record.accounts_deleted > 0 ? 'The associated Meta account and all its connected data were deleted.' : 'No connected account was found for this request — there was nothing to delete.'}</p>`
-    : `<h1 class="err">Request not found</h1><p>No deletion request matches this confirmation code.</p>`
-}
-</body></html>`);
+// Small, stable, public config surface for the two React pages above —
+// keeps the support email / privacy policy link defined once (server env)
+// instead of duplicated into client env files where the two could drift.
+export const getDataDeletionInfo = asyncHandler(async (req, res) => {
+  res.json({ supportEmail: env.meta.supportEmail, privacyPolicyUrl: env.meta.privacyPolicyUrl });
 });
