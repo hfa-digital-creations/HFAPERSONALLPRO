@@ -2984,9 +2984,71 @@ infrastructure the Phase 54+ roadmap called for.
   a second run the same day correctly no-op'd immediately. All
   synthetic test data and settings reset to defaults afterward.
 
-This completes the Phase 54-59 core roadmap. Phase 60 (formalizing the
-"multi-agent" framing as named orchestrator configurations, plus a
-Conversion Engine analytics dashboard tab) remains, not yet started.
+This completes the Phase 54-59 core roadmap.
+
+## What "Phase 60 built" means concretely
+
+**Scope**: formalizing the "multi-agent" framing the original mega-spec
+asked for as real, inspectable configuration — not a new runtime — plus
+a Conversion Engine analytics dashboard reading real numbers from the
+tables Phases 54-59 built. This closes out the Phase 47-60 roadmap in
+full.
+
+- **`server/src/ai-engine/agents/`** — four small files
+  (`qualificationAgent.js`, `conversationAgent.js`, `followUpAgent.js`,
+  `reportingAgent.js`), each a plain object naming what the agent does,
+  which function actually implements it, and what triggers it —
+  aggregated into one `AGENTS` registry. Each entry points at the exact
+  function already built in Phases 50/55/57/59, so this can never drift
+  from what's actually running the way a purely descriptive doc could.
+  Explicitly documented in the registry's own comment: there is no
+  "orchestrator agent" on top of these four — the closest existing thing
+  is the pre-existing CEO chat orchestrator (Phase 28), a distinct
+  system serving the business owner's own chat/voice sessions, not this
+  WhatsApp pipeline.
+- **`conversionEngineAnalytics.service.js`** — one read-only service, 4
+  real metrics, every one derived from tables this arc actually
+  populates: deals-by-stage (a **current snapshot**, disclosed honestly
+  as not stage-duration history — that would need a new stage-history
+  table this phase didn't build); AI-vs-human outbound message ratio
+  (disclosed honestly that "human" will read as zero, since no feature
+  lets a human compose a WhatsApp reply yet — only approve/decline an AI
+  draft); follow-up effectiveness, computed correctly from the permanent
+  `client_activities` log rather than the live `follow_up_stage` counter
+  (which resets to 0 on reply — using it directly would have made "sent
+  a follow-up that worked" indistinguishable from "never needed one");
+  and current autonomy mode + pending/resolved draft counts.
+- **New `ConversionEngineTab.tsx`** — a 5th CRM tab, agent cards, 4 stat
+  cards, and a deals-by-stage breakdown, following the exact
+  StatCard/Card patterns every other tab in this app already uses (no
+  new chart library pulled in for a handful of KPI numbers).
+- **Caught and cleaned up a second class of orphaned test data live**:
+  the conversion-engine endpoint's first real call showed a lingering
+  "Negotiation" deal from Phase 58's own testing —
+  `deals.client_id` is `ON DELETE SET NULL`, not `CASCADE`, the same
+  gotcha Phase 59 already found on `meta_leads.client_id`. Ran a full
+  sweep across every table this WhatsApp arc touches
+  (clients/meta_leads/deals/whatsapp_accounts/whatsapp_messages/
+  client_activities/notifications) and confirmed zero remaining test
+  rows before treating the dashboard's numbers as trustworthy.
+- **Verified live**: the endpoint returns real, honest zero-state data
+  (not fabricated placeholder numbers) after cleanup, confirmed via a
+  direct API call; a Playwright pass through the actual tab confirmed
+  all 4 agent cards, all 4 stat cards (correctly showing "—" rather than
+  a misleading "0%" where no data exists to compute a rate from), and
+  the full 5-stage deals breakdown all render correctly with zero
+  console errors.
+
+This completes the Phase 47-60 roadmap in full — the Meta Ads
+Integration Module (47-53) and the AI CEO Autonomous Meta Lead
+Conversion Engine (54-60) are both done as scoped. Real end-to-end
+WhatsApp message delivery remains the one standing gap across the whole
+arc, deferred consistently and honestly since Phase 54: this app's
+WhatsApp product has never been added/verified on the connected Meta
+App, so every AI-generated reply, welcome message, follow-up, handoff
+acknowledgment, and daily report has been proven correct in its logic,
+data, and failure-handling — but not yet proven to actually reach a real
+phone.
 
 ## Explicitly not built yet
 

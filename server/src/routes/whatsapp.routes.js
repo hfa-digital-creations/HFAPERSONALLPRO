@@ -3,6 +3,7 @@ import { getConnectUrl, handleCallback, listAccounts, disconnectAccount } from '
 import { sendMessage, listPendingDrafts, approveDraft, declineDraft } from '../controllers/whatsappMessages.controller.js';
 import { getSettings, updateSettings } from '../controllers/workspaceSettings.controller.js';
 import { getTemplates, createTemplate } from '../controllers/whatsappTemplates.controller.js';
+import { getOverview } from '../controllers/conversionEngine.controller.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 
 export const whatsappRouter = Router();
@@ -26,3 +27,5 @@ whatsappRouter.patch('/settings', requireAuth, requireRole('owner', 'admin'), up
 
 whatsappRouter.get('/templates', requireAuth, getTemplates);
 whatsappRouter.post('/templates', requireAuth, requireRole('owner', 'admin'), createTemplate);
+
+whatsappRouter.get('/conversion-engine', requireAuth, getOverview);

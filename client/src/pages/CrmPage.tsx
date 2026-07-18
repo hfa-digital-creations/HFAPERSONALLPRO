@@ -1,18 +1,21 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Users, IndianRupee, Facebook, MessageCircle } from 'lucide-react';
+import { Users, IndianRupee, Facebook, MessageCircle, Bot } from 'lucide-react';
 import { ClientsPage } from '@/pages/ClientsPage';
 import { DealsBoard } from '@/pages/DealsBoard';
 import { MetaAdsTab } from '@/components/crm/MetaAdsTab';
 import { WhatsAppTab } from '@/components/crm/WhatsAppTab';
+import { ConversionEngineTab } from '@/components/crm/ConversionEngineTab';
+
+type CrmTab = 'contacts' | 'deals' | 'meta' | 'whatsapp' | 'conversion-engine';
 
 export function CrmPage() {
   const [searchParams] = useSearchParams();
-  const [tab, setTab] = useState<'contacts' | 'deals' | 'meta' | 'whatsapp'>('contacts');
+  const [tab, setTab] = useState<CrmTab>('contacts');
 
   useEffect(() => {
     const requested = searchParams.get('tab');
-    if (requested === 'meta' || requested === 'whatsapp') {
+    if (requested === 'meta' || requested === 'whatsapp' || requested === 'conversion-engine') {
       setTab(requested);
     }
   }, [searchParams]);
@@ -28,6 +31,7 @@ export function CrmPage() {
             { key: 'deals', label: 'Deals', icon: IndianRupee },
             { key: 'meta', label: 'Meta Ads', icon: Facebook },
             { key: 'whatsapp', label: 'WhatsApp', icon: MessageCircle },
+            { key: 'conversion-engine', label: 'Conversion Engine', icon: Bot },
           ] as const
         ).map(({ key, label, icon: Icon }) => (
           <button
@@ -49,8 +53,10 @@ export function CrmPage() {
         <DealsBoard />
       ) : tab === 'meta' ? (
         <MetaAdsTab />
-      ) : (
+      ) : tab === 'whatsapp' ? (
         <WhatsAppTab />
+      ) : (
+        <ConversionEngineTab />
       )}
     </div>
   );
