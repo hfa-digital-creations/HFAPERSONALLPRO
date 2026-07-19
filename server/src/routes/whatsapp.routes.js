@@ -7,6 +7,7 @@ import {
   declineDraft,
   listMessagesForClient,
   listConversations,
+  listRecentMessages,
 } from '../controllers/whatsappMessages.controller.js';
 import { getSettings, updateSettings } from '../controllers/workspaceSettings.controller.js';
 import { getTemplates, createTemplate, getMetaTemplatesForAccount } from '../controllers/whatsappTemplates.controller.js';
@@ -25,6 +26,7 @@ whatsappRouter.get('/accounts', requireAuth, listAccounts);
 whatsappRouter.post('/accounts/:id/disconnect', requireAuth, disconnectAccount);
 whatsappRouter.post('/phone-numbers/:id/set-default', requireAuth, setDefaultNumber);
 whatsappRouter.post('/messages/send', requireAuth, sendMessage);
+whatsappRouter.get('/messages/recent', requireAuth, listRecentMessages);
 
 whatsappRouter.get('/conversations', requireAuth, listConversations);
 whatsappRouter.get('/clients/:id/messages', requireAuth, listMessagesForClient);

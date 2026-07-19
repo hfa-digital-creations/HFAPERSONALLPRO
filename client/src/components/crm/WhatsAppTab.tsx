@@ -273,11 +273,25 @@ export function WhatsAppTab() {
               }),
         })
       ).data,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['whatsapp-recent-messages'] }),
     onError: (err: unknown) => {
       const message =
         (err as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Send failed — please try again.';
       setBanner({ type: 'error', message });
     },
+  });
+
+  // The synchronous send response only ever reflects "sent" (Meta
+  // accepted the request) — a real send can still fail minutes later
+  // via an async webhook status update (confirmed live: Meta accepting
+  // a send with a real wamid, then failing it with "Business
+  // eligibility payment issue"), which the one-shot success message
+  // above never learns about. Polling here is what actually surfaces
+  // that outcome instead of the UI looking permanently "sent".
+  const { data: recentMessagesData } = useQuery<{ messages: WhatsAppMessage[] }>({
+    queryKey: ['whatsapp-recent-messages'],
+    queryFn: async () => (await api.get('/whatsapp/messages/recent')).data,
+    refetchInterval: 10000,
   });
 
   async function handleDisconnect(account: WhatsAppAccount) {
@@ -547,11 +561,45 @@ export function WhatsAppTab() {
             </Button>
             {sendTest.isSuccess && (
               <p className="text-xs text-emerald-400">
-                Send attempted — status: {sendTest.data.message.status}
-                {sendTest.data.message.wa_message_id ? ` (${sendTest.data.message.wa_message_id})` : ''}.
+                Meta accepted the request (status: {sendTest.data.message.status}
+                {sendTest.data.message.wa_message_id ? `, ${sendTest.data.message.wa_message_id}` : ''}) — this only
+                confirms Meta queued it, not that it reached a device. Check "Recent Sends" below for the real
+                delivery outcome once Meta's status webhook arrives.
               </p>
             )}
           </form>
+        )}
+      </Card>
+
+      <Card>
+        <h2 className="mb-3 text-sm font-semibold text-slate-200">Recent Sends</h2>
+        {(recentMessagesData?.messages.length ?? 0) === 0 ? (
+          <p className="text-sm text-slate-500">No outbound messages yet.</p>
+        ) : (
+          <div className="space-y-1.5">
+            {recentMessagesData?.messages.map((m) => (
+              <div key={m.id} className="flex items-center justify-between rounded-md bg-surface px-3 py-2 text-xs">
+                <span className="text-slate-300">
+                  {m.message_type === 'template' ? m.template_name : m.body || '(text)'}
+                  <span className="ml-2 text-slate-500">{timeAgo(m.created_at)}</span>
+                </span>
+                <span className="flex items-center gap-2">
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] uppercase ${
+                      m.status === 'failed'
+                        ? 'bg-red-500/15 text-red-400'
+                        : m.status === 'delivered' || m.status === 'read'
+                          ? 'bg-emerald-500/15 text-emerald-400'
+                          : 'bg-slate-700 text-slate-400'
+                    }`}
+                  >
+                    {m.status}
+                  </span>
+                  {m.error && <span className="text-red-400">{m.error}</span>}
+                </span>
+              </div>
+            ))}
+          </div>
         )}
       </Card>
 

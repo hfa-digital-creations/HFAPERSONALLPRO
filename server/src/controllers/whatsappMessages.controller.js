@@ -73,6 +73,21 @@ export const listConversations = asyncHandler(async (req, res) => {
   res.json({ conversations: await listConversationsService() });
 });
 
+// The manual "Send a Test Message" path (sendMessage above) has no
+// client_id/conversation_id, so these rows are invisible to both
+// listMessagesForClient and the conversation transcript viewer — the
+// UI only ever showed the synchronous "sent" status at send time and
+// never learned about a later async failure (e.g. a real one hit live:
+// Meta accepting a send with a real wamid, then failing it minutes
+// later via webhook with "Business eligibility payment issue" — a
+// billing gap invisible anywhere in this app's own UI until now).
+export const listRecentMessages = asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    `SELECT * FROM whatsapp_messages WHERE direction = 'outbound' ORDER BY created_at DESC LIMIT 15`
+  );
+  res.json({ messages: rows });
+});
+
 // The draft_and_approve-mode queue — every AI-drafted reply currently
 // awaiting a human decision, across all conversations, newest first.
 export const listPendingDrafts = asyncHandler(async (req, res) => {
