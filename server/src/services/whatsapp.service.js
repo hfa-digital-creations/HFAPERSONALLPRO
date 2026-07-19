@@ -91,14 +91,28 @@ export async function listOwnedWabas(businessId, accessToken) {
 
 export async function listPhoneNumbers(wabaId, accessToken) {
   const data = await graphFetch(
-    `/${wabaId}/phone_numbers?fields=id,display_phone_number,verified_name,quality_rating&access_token=${encodeURIComponent(accessToken)}`
+    `/${wabaId}/phone_numbers?fields=id,display_phone_number,verified_name,quality_rating,code_verification_status&access_token=${encodeURIComponent(accessToken)}`
   );
   return (data.data || []).map((p) => ({
     phoneNumberId: p.id,
     displayPhoneNumber: p.display_phone_number || null,
     verifiedName: p.verified_name || null,
     qualityRating: p.quality_rating || null,
+    codeVerificationStatus: p.code_verification_status || null,
   }));
+}
+
+// This app's OAuth connect flow (whatsappAuth.controller.js) never
+// called this — the exact same step Meta Ads' subscribePageToWebhook()
+// (meta.service.js) already does for page leadgen webhooks — so no
+// connected WABA has ever actually been subscribed to receive real
+// webhook events from Meta. Everything verified since Phase 54 (inbound
+// AI replies, delivery-status updates) was proven correct against
+// fabricated test payloads only; real Meta-initiated webhooks were
+// silently never arriving. Not fatal if it fails — callers should log
+// and continue, same as the Meta Ads precedent.
+export async function subscribeWabaToApp(wabaId, accessToken) {
+  await graphFetch(`/${wabaId}/subscribed_apps?access_token=${encodeURIComponent(accessToken)}`, { method: 'POST' });
 }
 
 // Meta's own ground truth for what's actually approved to send on a

@@ -11,6 +11,7 @@ import {
   listPhoneNumbers,
   setDefaultPhoneNumber,
   clearDefaultForAccount,
+  subscribeWabaToApp,
 } from '../services/whatsapp.service.js';
 import { getBusinesses } from '../services/meta.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
@@ -78,12 +79,25 @@ export const handleCallback = asyncHandler(async (req, res) => {
     for (const business of businesses) {
       const wabas = await listOwnedWabas(business.businessId, accessToken).catch(() => []);
       for (const waba of wabas) {
+        // Not fatal to the connect flow — same posture as Meta Ads'
+        // subscribePageToWebhook() — but this was previously never
+        // called at all, so no connected WABA has ever actually
+        // received real webhook events (inbound messages, delivery
+        // status) from Meta, only fabricated test payloads.
+        let webhookSubscribed = false;
+        try {
+          await subscribeWabaToApp(waba.wabaId, accessToken);
+          webhookSubscribed = true;
+        } catch (err) {
+          console.error(`[whatsapp] failed to subscribe WABA ${waba.wabaId} to webhook:`, err.message);
+        }
+
         const { rows: accountRows } = await query(
-          `INSERT INTO whatsapp_accounts (user_id, waba_id, business_name, status, connected_at)
-           VALUES ($1, $2, $3, 'active', now())
-           ON CONFLICT (waba_id) DO UPDATE SET business_name = EXCLUDED.business_name, status = 'active', connected_at = now()
+          `INSERT INTO whatsapp_accounts (user_id, waba_id, business_name, status, connected_at, webhook_subscribed)
+           VALUES ($1, $2, $3, 'active', now(), $4)
+           ON CONFLICT (waba_id) DO UPDATE SET business_name = EXCLUDED.business_name, status = 'active', connected_at = now(), webhook_subscribed = EXCLUDED.webhook_subscribed
            RETURNING id`,
-          [userId, waba.wabaId, waba.name || business.name]
+          [userId, waba.wabaId, waba.name || business.name, webhookSubscribed]
         );
         const whatsappAccountId = accountRows[0].id;
         connectedWabas += 1;
@@ -98,10 +112,18 @@ export const handleCallback = asyncHandler(async (req, res) => {
           const makeDefault = !hasDefaultPhoneNumber;
           if (makeDefault) hasDefaultPhoneNumber = true;
           await query(
-            `INSERT INTO whatsapp_phone_numbers (whatsapp_account_id, phone_number_id, display_phone_number, verified_name, quality_rating, is_default, connected_at)
-             VALUES ($1,$2,$3,$4,$5,$6, now())
-             ON CONFLICT (phone_number_id) DO UPDATE SET display_phone_number = EXCLUDED.display_phone_number, verified_name = EXCLUDED.verified_name, quality_rating = EXCLUDED.quality_rating`,
-            [whatsappAccountId, number.phoneNumberId, number.displayPhoneNumber, number.verifiedName, number.qualityRating, makeDefault]
+            `INSERT INTO whatsapp_phone_numbers (whatsapp_account_id, phone_number_id, display_phone_number, verified_name, quality_rating, code_verification_status, is_default, connected_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7, now())
+             ON CONFLICT (phone_number_id) DO UPDATE SET display_phone_number = EXCLUDED.display_phone_number, verified_name = EXCLUDED.verified_name, quality_rating = EXCLUDED.quality_rating, code_verification_status = EXCLUDED.code_verification_status`,
+            [
+              whatsappAccountId,
+              number.phoneNumberId,
+              number.displayPhoneNumber,
+              number.verifiedName,
+              number.qualityRating,
+              number.codeVerificationStatus,
+              makeDefault,
+            ]
           );
           connectedNumbers += 1;
         }

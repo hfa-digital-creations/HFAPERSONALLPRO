@@ -24,6 +24,7 @@ interface WhatsAppPhoneNumber {
   display_phone_number: string | null;
   verified_name: string | null;
   quality_rating: string | null;
+  code_verification_status: string | null;
   is_default: boolean;
 }
 
@@ -365,25 +366,34 @@ export function WhatsAppTab() {
                   {phoneNumbers
                     .filter((p) => p.whatsapp_account_id === account.id)
                     .map((p) => (
-                      <div key={p.id} className="flex items-center justify-between rounded-md bg-surface px-3 py-2 text-xs">
-                        <span className="flex items-center gap-1.5 text-slate-300">
-                          <Phone size={12} />
-                          {p.display_phone_number || p.phone_number_id}
-                          {p.is_default && <span className="ml-1 text-accent-hover">(default)</span>}
-                        </span>
-                        <span className="flex items-center gap-2">
-                          <span className="text-slate-500">{p.quality_rating || '—'}</span>
-                          {account.status === 'active' && !p.is_default && (
-                            <button
-                              onClick={() => setDefaultNumber.mutate(p.id)}
-                              disabled={setDefaultNumber.isPending}
-                              title="Set as the number all sends use"
-                              className="flex items-center gap-1 text-slate-500 hover:text-accent-hover"
-                            >
-                              <Star size={11} /> Set default
-                            </button>
-                          )}
-                        </span>
+                      <div key={p.id} className="rounded-md bg-surface px-3 py-2 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="flex items-center gap-1.5 text-slate-300">
+                            <Phone size={12} />
+                            {p.display_phone_number || p.phone_number_id}
+                            {p.is_default && <span className="ml-1 text-accent-hover">(default)</span>}
+                          </span>
+                          <span className="flex items-center gap-2">
+                            <span className="text-slate-500">{p.quality_rating || '—'}</span>
+                            {account.status === 'active' && !p.is_default && (
+                              <button
+                                onClick={() => setDefaultNumber.mutate(p.id)}
+                                disabled={setDefaultNumber.isPending}
+                                title="Set as the number all sends use"
+                                className="flex items-center gap-1 text-slate-500 hover:text-accent-hover"
+                              >
+                                <Star size={11} /> Set default
+                              </button>
+                            )}
+                          </span>
+                        </div>
+                        {p.code_verification_status && p.code_verification_status !== 'VERIFIED' && (
+                          <p className="mt-1 text-[11px] text-amber-400">
+                            Not phone-verified with Meta ({p.code_verification_status}) — Meta will still accept
+                            sends and return a message ID, but messages won't actually reach a real device until
+                            this number completes verification in Meta's WhatsApp Manager.
+                          </p>
+                        )}
                       </div>
                     ))}
                 </div>
