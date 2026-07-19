@@ -3203,6 +3203,16 @@ Since the synchronous send response can never reveal an outcome like this (it ar
 
 Verified live: confirmed via direct Graph API query that `/{app-id}/subscriptions` now correctly lists `whatsapp_business_account` subscribed to `messages` at the running ngrok URL; a background poll confirmed a real webhook event arrived and was correctly processed by the existing (Phase 54) `processStatusesChange` handler with zero code changes needed there — it was already correct, just never fed real data before now; `GET /whatsapp/messages/recent` returns the real failed message with its exact error text; a Playwright pass confirmed the new "Recent Sends" card renders the failed/sent statuses correctly with zero console errors.
 
+## Post-Phase-60: CEO Dashboard — live polling + cross-module priority data (no new phase number)
+
+The user asked for the main dashboard to "keep live data" and "keep all the priority data" — the existing `getDashboardSummary` endpoint only ever covered Revenue/Pending Payments/Today's Meetings/Active Projects, four numbers from Finance and Projects alone, with no polling (fetched once on page load). Extended both halves:
+
+**Live**: `DashboardPage.tsx`'s query gained `refetchInterval: 30000` — this app has no cross-widget socket push for dashboard-level stats (only notifications and WhatsApp drafts get real-time socket events), so a short poll is what "live" means here, matching the same convention already used for the drafts (15s) and conversations (20s) queries elsewhere.
+
+**Priority data**: `getDashboardSummary` gained one real, directly-computable query per major module this app actually has data for — no fabricated metrics, same discipline as `getHrDashboard`: open deals (count + total pipeline value, from `deals`/`pipeline_stages` where not won/lost), pending HR approvals (leaves + corrections + reimbursements, summed for one number with a breakdown hint), Meta Ads leads/spend today (reusing the exact `COALESCE(created_time, synced_at)` "today" definition `metaReports.service.js` already uses elsewhere, so this number agrees with the Meta Ads tab instead of drifting from it), and WhatsApp status (pending AI drafts + failed sends in the last 24h). A new second row of 4 clickable `StatCard`s (each wrapped in a `Link` to the relevant module/tab) surfaces these on `DashboardPage.tsx`. The WhatsApp card in particular now makes this session's own billing-failure incident visible at a glance ("2 failed in 24h") instead of requiring a database query to discover, the same problem the "Recent Sends" card solved one level deeper.
+
+Verified live: `GET /dashboard/summary` returns real current numbers including the 2 genuine WhatsApp failures; a Playwright pass confirmed both stat-card rows render correctly, the WhatsApp hint shows the exact failure count, and both the WhatsApp and Pending Approvals cards navigate to the correct pages on click, with zero console errors introduced by this change (one pre-existing, unrelated missing-favicon 404 noted, not caused by this work).
+
 ## Explicitly not built yet
 
 Payroll (12), Support Tickets (13), and the entire Work OS module

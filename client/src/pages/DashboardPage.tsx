@@ -1,5 +1,16 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Wallet, Clock3, KanbanSquare, AlertCircle, Sparkles } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import {
+  Wallet,
+  Clock3,
+  KanbanSquare,
+  AlertCircle,
+  Sparkles,
+  IndianRupee,
+  Users,
+  Facebook,
+  MessageCircle,
+} from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import { api } from '@/lib/api';
 import { StatCard } from '@/components/dashboard/StatCard';
@@ -12,7 +23,17 @@ interface DashboardSummary {
   todaysMeetings: number;
   activeProjects: number;
   notifications: { id: string; title: string; body: string | null; created_at: string }[];
+  openDeals: { count: number; totalValue: number };
+  pendingApprovals: { leaves: number; corrections: number; reimbursements: number };
+  metaAdsToday: { leads: number; spend: number };
+  whatsapp: { pendingDrafts: number; failedLast24h: number };
 }
+
+// This app has no cross-widget socket push for dashboard-level stats
+// (only notifications/WhatsApp drafts get real-time socket events) — a
+// short poll interval is what "live" means here, the same convention
+// already used for the drafts (15s) and conversations (20s) queries.
+const LIVE_REFETCH_MS = 30000;
 
 function formatCurrency(value: number) {
   return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(
@@ -24,6 +45,7 @@ export function DashboardPage() {
   const { data, isLoading } = useQuery<DashboardSummary>({
     queryKey: ['dashboard-summary'],
     queryFn: async () => (await api.get('/dashboard/summary')).data,
+    refetchInterval: LIVE_REFETCH_MS,
   });
 
   const ceoDigest = useMutation({
@@ -55,6 +77,59 @@ export function DashboardPage() {
           value={isLoading ? '…' : String(data?.activeProjects ?? 0)}
           icon={KanbanSquare}
         />
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Link to="/crm?tab=deals" className="block">
+          <StatCard
+            label="Open Deals"
+            value={isLoading ? '…' : formatCurrency(data?.openDeals.totalValue ?? 0)}
+            hint={data ? `${data.openDeals.count} in pipeline` : undefined}
+            icon={IndianRupee}
+          />
+        </Link>
+        <Link to="/hr" className="block">
+          <StatCard
+            label="Pending Approvals"
+            value={
+              isLoading
+                ? '…'
+                : String(
+                    (data?.pendingApprovals.leaves ?? 0) +
+                      (data?.pendingApprovals.corrections ?? 0) +
+                      (data?.pendingApprovals.reimbursements ?? 0)
+                  )
+            }
+            hint={
+              data
+                ? `${data.pendingApprovals.leaves} leave, ${data.pendingApprovals.corrections} correction, ${data.pendingApprovals.reimbursements} reimbursement`
+                : undefined
+            }
+            icon={Users}
+          />
+        </Link>
+        <Link to="/crm?tab=meta" className="block">
+          <StatCard
+            label="Meta Leads Today"
+            value={isLoading ? '…' : String(data?.metaAdsToday.leads ?? 0)}
+            hint={data ? `${formatCurrency(data.metaAdsToday.spend)} spent today` : undefined}
+            icon={Facebook}
+          />
+        </Link>
+        <Link to="/crm?tab=whatsapp" className="block">
+          <StatCard
+            label="WhatsApp"
+            value={isLoading ? '…' : String(data?.whatsapp.pendingDrafts ?? 0)}
+            hint={
+              data
+                ? `${data.whatsapp.pendingDrafts} draft(s) awaiting approval${
+                    data.whatsapp.failedLast24h > 0 ? ` — ${data.whatsapp.failedLast24h} failed in 24h` : ''
+                  }`
+                : undefined
+            }
+            icon={MessageCircle}
+          />
+        </Link>
       </div>
 
       <Card>

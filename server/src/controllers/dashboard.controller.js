@@ -1,8 +1,28 @@
 import { query } from '../config/db.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 
+// Every added field below is a real, directly computable query against
+// tables this app already has, following the same "one aggregation
+// endpoint, no fabricated metrics" discipline as getHrDashboard. No new
+// role gate — this endpoint has always returned company-wide revenue
+// to every logged-in user regardless of role, so these follow that same
+// existing precedent rather than introducing a new one.
 export const getDashboardSummary = asyncHandler(async (req, res) => {
-  const [revenue, pendingPayments, todaysMeetings, activeProjects, notifications] = await Promise.all([
+  const [
+    revenue,
+    pendingPayments,
+    todaysMeetings,
+    activeProjects,
+    notifications,
+    openDeals,
+    pendingLeaves,
+    pendingCorrections,
+    pendingReimbursements,
+    metaLeadsToday,
+    metaSpendToday,
+    whatsappPendingDrafts,
+    whatsappFailedRecent,
+  ] = await Promise.all([
     query(`SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE status = 'paid'`),
     query(`SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS count FROM payments WHERE status = 'pending'`),
     query(`SELECT COUNT(*) AS count FROM meetings WHERE scheduled_at::date = CURRENT_DATE`),
@@ -11,6 +31,27 @@ export const getDashboardSummary = asyncHandler(async (req, res) => {
       `SELECT id, title, body, is_read, created_at FROM notifications
        WHERE user_id = $1 ORDER BY created_at DESC LIMIT 10`,
       [req.user.id]
+    ),
+    query(
+      `SELECT COUNT(*)::int AS count, COALESCE(SUM(d.value), 0) AS total_value
+       FROM deals d JOIN pipeline_stages s ON s.id = d.stage_id
+       WHERE s.is_won = false AND s.is_lost = false`
+    ),
+    query(`SELECT COUNT(*)::int AS count FROM leaves WHERE status = 'pending'`),
+    query(`SELECT COUNT(*)::int AS count FROM attendance_corrections WHERE status = 'pending'`),
+    query(`SELECT COUNT(*)::int AS count FROM reimbursements WHERE status = 'pending'`),
+    // COALESCE(created_time, synced_at) matches metaReports.service.js's
+    // own "today" convention elsewhere, so this number agrees with the
+    // Meta Ads tab rather than drifting from it via a different definition.
+    query(`SELECT COUNT(*)::int AS count FROM meta_leads WHERE COALESCE(created_time, synced_at)::date = CURRENT_DATE`),
+    query(`SELECT COALESCE(SUM(spend), 0) AS total FROM meta_campaign_insights WHERE date = CURRENT_DATE`),
+    query(`SELECT COUNT(*)::int AS count FROM whatsapp_pending_actions WHERE status = 'pending'`),
+    // Surfaced here specifically because of a real incident this session:
+    // a WhatsApp billing failure ("Business eligibility payment issue")
+    // sat completely invisible until someone went looking — this is the
+    // one place a CEO glancing at the dashboard would now actually see it.
+    query(
+      `SELECT COUNT(*)::int AS count FROM whatsapp_messages WHERE status = 'failed' AND created_at > now() - interval '24 hours'`
     ),
   ]);
 
@@ -23,6 +64,23 @@ export const getDashboardSummary = asyncHandler(async (req, res) => {
     todaysMeetings: Number(todaysMeetings.rows[0].count),
     activeProjects: Number(activeProjects.rows[0].count),
     notifications: notifications.rows,
+    openDeals: {
+      count: openDeals.rows[0].count,
+      totalValue: Number(openDeals.rows[0].total_value),
+    },
+    pendingApprovals: {
+      leaves: pendingLeaves.rows[0].count,
+      corrections: pendingCorrections.rows[0].count,
+      reimbursements: pendingReimbursements.rows[0].count,
+    },
+    metaAdsToday: {
+      leads: metaLeadsToday.rows[0].count,
+      spend: Number(metaSpendToday.rows[0].total),
+    },
+    whatsapp: {
+      pendingDrafts: whatsappPendingDrafts.rows[0].count,
+      failedLast24h: whatsappFailedRecent.rows[0].count,
+    },
   });
 });
 
