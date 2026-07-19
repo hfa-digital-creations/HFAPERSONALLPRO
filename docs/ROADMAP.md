@@ -3213,6 +3213,14 @@ The user asked for the main dashboard to "keep live data" and "keep all the prio
 
 Verified live: `GET /dashboard/summary` returns real current numbers including the 2 genuine WhatsApp failures; a Playwright pass confirmed both stat-card rows render correctly, the WhatsApp hint shows the exact failure count, and both the WhatsApp and Pending Approvals cards navigate to the correct pages on click, with zero console errors introduced by this change (one pre-existing, unrelated missing-favicon 404 noted, not caused by this work).
 
+## Post-Phase-60 fix: deleted invoices/clients left orphaned "pending" payments haunting the dashboard (no new phase number)
+
+The user deleted an invoice (and its client) but the new Dashboard still showed "Pending Payments ₹37,080 / 5 invoices" unchanged. Traced directly: `payments.invoice_id` and `payments.client_id` are both `ON DELETE SET NULL`, not `CASCADE` — a deliberate, documented choice (`invoices.controller.js#deleteInvoice`'s own comment: "so a deleted invoice's payment history... survive[s]"), the same reasoning already applied correctly elsewhere in this app (`meta_leads.client_id`, `deals.client_id`). Confirmed live: all 5 pending payments totaling exactly ₹37,080 had `invoice_id IS NULL` and `client_id IS NULL` — real orphans from earlier deleted data, silently counted forever since nothing ever re-evaluated them once orphaned.
+
+The design intent was sound but incomplete: "payment history" only means something for a payment that actually *happened* — a still-`pending`/`overdue` payment tied to a deleted invoice isn't history, it's an uncollectable phantom amount with no client or invoice left to point at. A `paid` payment is real history and should keep surviving deletion unchanged, exactly as designed. Fixed both `deleteInvoice` and `deleteClient` to cancel (not delete — the row itself still exists as a record) any of their still-pending/overdue payments before the parent row goes away, leaving paid payments completely untouched. The 5 already-orphaned rows from before this fix existed were cancelled directly (soft state change, not a hard delete, and directly served the user's already-stated intent of removing that data).
+
+Verified live: a synthetic client + invoice + one pending + one paid payment, deleted through the real `DELETE /invoices/:id` endpoint — the pending payment became `cancelled`, the paid one stayed `paid`, untouched. Repeated for `DELETE /clients/:id` with a fresh `overdue` payment — same correct outcome. `GET /dashboard/summary` now correctly reports `{"total":0,"count":0}` for Pending Payments, matching the real state of the data. All synthetic test rows deleted afterward.
+
 ## Explicitly not built yet
 
 Payroll (12), Support Tickets (13), and the entire Work OS module

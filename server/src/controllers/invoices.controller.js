@@ -157,6 +157,19 @@ export const deleteInvoice = asyncHandler(async (req, res) => {
   // SET NULL rather than cascade, so a deleted invoice's payment history
   // and billed time entries survive — the time entries become
   // uninvoiced again and can be billed on a future invoice.
+  //
+  // "Payment history" only means something for a payment that actually
+  // happened — a still-pending/overdue payment tied to this invoice
+  // isn't history, it's an amount nobody can collect against anymore
+  // once the invoice is gone, and previously survived as a real orphan
+  // forever (confirmed live: 5 such rows, no client, no invoice, still
+  // silently counted in the dashboard's "Pending Payments" total).
+  // Cancelling rather than deleting keeps the row itself as a record
+  // that it existed, without it inflating anything still-outstanding.
+  await query(
+    `UPDATE payments SET status = 'cancelled' WHERE invoice_id = $1 AND status IN ('pending', 'overdue')`,
+    [req.params.id]
+  );
   await query('DELETE FROM invoices WHERE id = $1', [req.params.id]);
   await deleteObject(invoice.pdf_path);
 

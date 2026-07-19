@@ -133,6 +133,17 @@ export const updateClient = asyncHandler(async (req, res) => {
 });
 
 export const deleteClient = asyncHandler(async (req, res) => {
+  // payments.client_id is ON DELETE SET NULL (same reasoning as
+  // invoices.controller.js#deleteInvoice — paid history should survive
+  // a deleted client), but a still-pending/overdue payment orphaned
+  // this way has no client left to collect from and would otherwise
+  // silently inflate "Pending Payments" totals forever. Cancel first,
+  // same as the invoice-delete path, so this class of leak can't
+  // recur from either direction.
+  await query(
+    `UPDATE payments SET status = 'cancelled' WHERE client_id = $1 AND status IN ('pending', 'overdue')`,
+    [req.params.id]
+  );
   const { rowCount } = await query('DELETE FROM clients WHERE id = $1', [req.params.id]);
   if (!rowCount) throw new ApiError(404, 'Client not found');
   res.status(204).send();
