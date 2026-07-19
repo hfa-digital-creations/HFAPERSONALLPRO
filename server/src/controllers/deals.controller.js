@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { query } from '../config/db.js';
 import { createProposalRecord } from './proposals.controller.js';
+import { fireAutomationEvent } from '../services/automationEvents.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 
@@ -111,7 +112,31 @@ export const updateDeal = asyncHandler(async (req, res) => {
     [req.params.id, ...values]
   );
   if (!rows[0]) throw new ApiError(404, 'Deal not found');
-  res.json({ deal: rows[0] });
+  const deal = rows[0];
+
+  // No before/after stage diff exists for deals otherwise — updateDeal
+  // is a generic column-map UPDATE with no notion of "won" or "lost" on
+  // its own, so whether this write actually closed the deal has to be
+  // derived from the target stage's own is_won/is_lost flags, the same
+  // lookup dealFunnelSync.service.js already does for WhatsApp buying-
+  // intent detection.
+  if (fields.includes('stageId')) {
+    const { rows: stageRows } = await query('SELECT is_won, is_lost FROM pipeline_stages WHERE id = $1', [
+      deal.stage_id,
+    ]);
+    const stage = stageRows[0];
+    if (stage?.is_won) {
+      fireAutomationEvent('deal.won', { dealId: deal.id, title: deal.title, clientId: deal.client_id, value: deal.value }).catch(
+        (err) => console.error('[automation-events] deal.won failed:', err.message)
+      );
+    } else if (stage?.is_lost) {
+      fireAutomationEvent('deal.lost', { dealId: deal.id, title: deal.title, clientId: deal.client_id, value: deal.value }).catch(
+        (err) => console.error('[automation-events] deal.lost failed:', err.message)
+      );
+    }
+  }
+
+  res.json({ deal });
 });
 
 export const deleteDeal = asyncHandler(async (req, res) => {

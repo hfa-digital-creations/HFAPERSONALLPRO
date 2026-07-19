@@ -6,6 +6,7 @@ import {
   runStatusChangedAutomations,
   runPriorityChangedAutomations,
 } from '../services/automation.service.js';
+import { fireAutomationEvent } from '../services/automationEvents.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 
@@ -78,6 +79,15 @@ export const updateProject = asyncHandler(async (req, res) => {
   const fields = Object.keys(body);
   if (fields.length === 0) throw new ApiError(400, 'No fields to update');
 
+  // No before/after diff existed here at all before this — unlike tasks/
+  // employees, updateProject was a plain UPDATE with no way to tell
+  // whether a status write actually changed anything, needed to fire
+  // project.completed exactly once per real transition rather than on
+  // every save that happens to include status: 'completed' again.
+  const previousStatus = fields.includes('status')
+    ? (await query('SELECT status FROM projects WHERE id = $1', [req.params.id])).rows[0]?.status
+    : null;
+
   const setClause = fields.map((f, i) => `${columnMap[f]} = $${i + 2}`).join(', ');
   const values = fields.map((f) => body[f]);
 
@@ -86,7 +96,17 @@ export const updateProject = asyncHandler(async (req, res) => {
     [req.params.id, ...values]
   );
   if (!rows[0]) throw new ApiError(404, 'Project not found');
-  res.json({ project: rows[0] });
+  const project = rows[0];
+
+  if (fields.includes('status') && previousStatus !== 'completed' && project.status === 'completed') {
+    fireAutomationEvent('project.completed', {
+      projectId: project.id,
+      name: project.name,
+      clientId: project.client_id,
+    }).catch((err) => console.error('[automation-events] project.completed failed:', err.message));
+  }
+
+  res.json({ project });
 });
 
 export const deleteProject = asyncHandler(async (req, res) => {
@@ -154,6 +174,12 @@ export const createTask = asyncHandler(async (req, res) => {
   ]).catch((err) => console.error('[status-history] failed to log initial status:', err.message));
 
   runTaskCreatedAutomations(task).catch((err) => console.error('[automation] task_created failed:', err.message));
+  fireAutomationEvent('task.created', {
+    taskId: task.id,
+    projectId: task.project_id,
+    title: task.title,
+    assigneeId: task.assignee_id,
+  }).catch((err) => console.error('[automation-events] task.created failed:', err.message));
 
   res.status(201).json({ task });
 });
@@ -197,6 +223,14 @@ export const updateTask = asyncHandler(async (req, res) => {
       task.status,
     ]).catch((err) => console.error('[status-history] failed to log transition:', err.message));
     runStatusChangedAutomations(task, before.status).catch((err) => console.error('[automation] status_changed failed:', err.message));
+    if (task.status === 'done') {
+      fireAutomationEvent('task.completed', {
+        taskId: task.id,
+        projectId: task.project_id,
+        title: task.title,
+        assigneeId: task.assignee_id,
+      }).catch((err) => console.error('[automation-events] task.completed failed:', err.message));
+    }
   }
   if ('priority' in body) {
     runPriorityChangedAutomations(task, before.priority).catch((err) => console.error('[automation] priority_changed failed:', err.message));

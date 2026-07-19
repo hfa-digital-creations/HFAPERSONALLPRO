@@ -52,16 +52,34 @@ services:
     container_name: hfa-os-n8n
     restart: unless-stopped
     environment:
+      # Confirmed live (Playwright test against the pinned :latest image)
+      # that this n8n version ignores these in favor of its own owner-
+      # account/session-cookie login — left in place as harmless, since a
+      # future n8n version could reintroduce support for it, but nothing
+      # in this app relies on it anymore (see n8nProxy.js).
       N8N_BASIC_AUTH_ACTIVE: "true"
       N8N_BASIC_AUTH_USER: ${N8N_USER:-hfa_admin}
       N8N_BASIC_AUTH_PASSWORD: ${N8N_PASSWORD:-hfa_dev_password}
       N8N_HOST: localhost
       N8N_PORT: 5678
       WEBHOOK_URL: http://localhost:5678/
+      # Explicit rather than letting n8n auto-generate one into the volume —
+      # same posture as META_TOKEN_ENCRYPTION_KEY, a key this app controls
+      # and can back up rather than one that only exists inside the
+      # container volume.
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+      GENERIC_TIMEZONE: Asia/Kolkata
+      TZ: Asia/Kolkata
     ports:
       - "${N8N_PORT:-5678}:5678"
     volumes:
       - hfa_n8n_data:/home/node/.n8n
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:5678/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
 
 volumes:
   hfa_pg_data:

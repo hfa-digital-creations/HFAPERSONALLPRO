@@ -3,6 +3,7 @@ import { getIo } from '../sockets/index.js';
 import { routeLead } from './metaLeadRouting.service.js';
 import { notifyUser } from './notification.service.js';
 import { triggerLeadWelcome } from './leadWelcome.service.js';
+import { fireAutomationEvent } from './automationEvents.service.js';
 
 // Meta's documented standard Lead Ads field keys — anything else a form
 // asks (a custom question) falls through to custom_fields instead of
@@ -162,6 +163,14 @@ export async function ingestLead(rawLead, { pageDbId, formDbId, userId = null, t
     // "welcoming" someone who already submitted a form a month back
     // would read as broken, not helpful.
     if (triggerWelcome) await triggerLeadWelcome(clientId);
+
+    fireAutomationEvent('lead.created', {
+      clientId,
+      name,
+      email: mapped.email || null,
+      phone: mapped.phone || null,
+      source: 'meta_ads',
+    }).catch((err) => console.error('[automation-events] lead.created failed:', err.message));
   }
 
   await query('UPDATE meta_leads SET client_id = $2 WHERE id = $1', [metaLead.id, clientId]);

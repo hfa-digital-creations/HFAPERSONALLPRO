@@ -7,11 +7,34 @@ import { env } from './config/env.js';
 import { apiRouter } from './routes/index.js';
 import { notFoundHandler, errorHandler } from './middleware/errorHandler.js';
 
-export function createApp() {
+// Created once and passed in (not built inside createApp()) — index.js
+// needs this exact same instance to wire server.on('upgrade', ...) on
+// both HTTP servers it creates. A WebSocket upgrade request bypasses
+// Express's normal middleware pipeline entirely (it's a raw
+// httpServer-level 'upgrade' event, never reaches app.use() at all), a
+// real bug caught live: n8n's editor loaded, logged in, and stayed
+// logged in correctly, but its live-execution-push WebSocket connected
+// and disconnected in a tight loop for as long as it was watched,
+// because nothing ever routed the upgrade request anywhere.
+export function createApp(n8nProxyMiddleware) {
   const app = express();
 
+  // Host-based, not path-based (see n8nProxy.js for the full history of
+  // why). Every request whose Host header is automation.localhost, on
+  // any path, is n8n's — full passthrough, checked before the normal
+  // app so nothing else (helmet's CSP/X-Frame-Options, express.json's
+  // body consumption, the /api router) ever touches it. No auth check
+  // here — n8n's own real login is the gate (see n8nProxy.js).
+  app.use(cookieParser());
+  app.use((req, res, next) => {
+    if (req.hostname === 'automation.localhost') {
+      return n8nProxyMiddleware(req, res, next);
+    }
+    next();
+  });
+
   app.use(helmet());
-  
+
   const allowedOrigins = [env.clientUrl];
   if (env.nodeEnv === 'development') {
     allowedOrigins.push('http://localhost:5173', 'http://localhost:5174', 'http://localhost:5175');
@@ -35,7 +58,6 @@ export function createApp() {
   // re-serialized JSON isn't guaranteed byte-identical). Harmless no-op
   // for every other route, which never reads req.rawBody.
   app.use(express.json({ limit: '5mb', verify: (req, res, buf) => { req.rawBody = buf; } }));
-  app.use(cookieParser());
   app.use(morgan(env.nodeEnv === 'development' ? 'dev' : 'combined'));
 
   app.use('/api', apiRouter);

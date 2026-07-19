@@ -1,11 +1,64 @@
+import fs from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { env } from './config/env.js';
 import { createApp } from './app.js';
+import { createN8nProxy } from './middleware/n8nProxy.js';
 import { initSockets } from './sockets/index.js';
 import { connectRedis } from './config/redis.js';
 import { pool } from './config/db.js';
 import { ensureBucket } from './services/storage.service.js';
 import { startScheduler } from './scheduler/index.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const CERT_DIR = path.resolve(__dirname, '../certs');
+const KEY_PATH = path.join(CERT_DIR, 'localhost-key.pem');
+const CERT_PATH = path.join(CERT_DIR, 'localhost-cert.pem');
+
+// A second, HTTPS-only listener on its own port — not a replacement for
+// the main HTTP one, deliberately. Only the embedded-n8n iframe
+// (server/src/middleware/n8nProxy.js) actually needs HTTPS, for two
+// real reasons confirmed live: n8n itself refuses to log in over plain
+// HTTP unless the hostname is literally "localhost" (automation.localhost
+// doesn't qualify), and even bypassing that, a SameSite=Lax cookie — the
+// only kind settable without HTTPS — real-browser-confirmed does not
+// survive n8n's own cross-site iframe sub-resource requests;
+// SameSite=None requires Secure, which requires HTTPS. Making the *whole*
+// app HTTPS-only would force every user to manually trust a self-signed
+// cert just to log in at all (this isn't mkcert — no silent system-wide
+// trust); running it as a second listener alongside the untouched HTTP
+// one means normal usage (login, every existing page) is completely
+// unaffected, and only visiting the Automation page ever prompts the
+// one-time browser trust warning. Both listeners share the exact same
+// `app` request handler — same routes, same middleware, same DB pool.
+function createHttpsServer(app) {
+  if (!fs.existsSync(KEY_PATH) || !fs.existsSync(CERT_PATH)) {
+    console.warn(
+      '[server] No TLS cert found at server/certs/ — the embedded n8n editor on the Automation page will not ' +
+        'work until one is generated (see server/certs/README.md). Everything else is unaffected.'
+    );
+    return null;
+  }
+  return https.createServer({ key: fs.readFileSync(KEY_PATH), cert: fs.readFileSync(CERT_PATH) }, app);
+}
+
+// A WebSocket upgrade request never reaches Express's app.use() pipeline
+// at all — it's a raw event on the underlying http(s).Server, handled
+// (or, before this, silently NOT handled) independently of every normal
+// request. n8n's editor loading, logging in, and staying logged in all
+// worked with no sign of a problem; only watching its live-execution-push
+// socket specifically showed it connecting and disconnecting in a tight
+// loop. http-proxy-middleware's own docs confirm this exact wiring is
+// required for ws:true to work at all under Express.
+function wireWebSocketUpgrades(server, n8nProxyMiddleware) {
+  server.on('upgrade', (req, socket, head) => {
+    if (req.headers.host?.startsWith('automation.localhost')) {
+      n8nProxyMiddleware.upgrade(req, socket, head);
+    }
+  });
+}
 
 async function main() {
   await pool.query('SELECT 1');
@@ -16,14 +69,24 @@ async function main() {
 
   await ensureBucket();
 
-  const app = createApp();
+  const n8nProxyMiddleware = createN8nProxy();
+  const app = createApp(n8nProxyMiddleware);
   const httpServer = http.createServer(app);
+  wireWebSocketUpgrades(httpServer, n8nProxyMiddleware);
   initSockets(httpServer);
   await startScheduler();
 
   httpServer.listen(env.port, () => {
     console.log(`[server] HFA OS API listening on http://localhost:${env.port}`);
   });
+
+  const httpsServer = createHttpsServer(app);
+  if (httpsServer) {
+    wireWebSocketUpgrades(httpsServer, n8nProxyMiddleware);
+    httpsServer.listen(env.httpsPort, () => {
+      console.log(`[server] HTTPS listener (embedded n8n only) on https://localhost:${env.httpsPort}`);
+    });
+  }
 }
 
 main().catch((err) => {

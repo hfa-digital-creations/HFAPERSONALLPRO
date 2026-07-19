@@ -3,6 +3,7 @@ import { query, withTransaction } from '../config/db.js';
 import { generateInvoiceFiles, computeTotals } from '../services/documents.service.js';
 import { indexDocument } from '../services/knowledge.service.js';
 import { streamObjectToResponse, deleteObject } from '../services/storage.service.js';
+import { fireAutomationEvent } from '../services/automationEvents.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 
@@ -104,6 +105,13 @@ export async function createInvoiceRecord({ clientId, projectId, proposalId, ite
     content: `Invoice ${invoice.invoice_number} for ${clientName || 'unspecified client'}. Total: ${total}.`,
   }).catch((err) => console.error('[knowledge] failed to index invoice:', err.message));
 
+  fireAutomationEvent('invoice.created', {
+    invoiceId: invoice.id,
+    invoiceNumber: invoice.invoice_number,
+    clientId: clientId || null,
+    totalAmount: total,
+  }).catch((err) => console.error('[automation-events] invoice.created failed:', err.message));
+
   return invoice;
 }
 
@@ -123,14 +131,37 @@ export const updateInvoiceStatus = asyncHandler(async (req, res) => {
     );
     if (!rows[0]) throw new ApiError(404, 'Invoice not found');
 
+    // $2 used twice in one statement (the SET and the CASE) — Postgres
+    // tries to unify one inferred type across both usages and fails
+    // ("text versus character varying") without an explicit cast on
+    // both, the same class of bug already hit once in
+    // aiLeadInsights.service.js. A pre-existing bug, not introduced by
+    // this change — found live while verifying the new payment.received
+    // automation event, since this endpoint had apparently never
+    // actually been exercised this way before.
     await client.query(
-      `UPDATE payments SET status = $2, paid_at = CASE WHEN $2 = 'paid' THEN now() ELSE paid_at END
+      `UPDATE payments SET status = $2::varchar, paid_at = CASE WHEN $2::varchar = 'paid' THEN now() ELSE paid_at END
        WHERE invoice_id = $1`,
       [req.params.id, status === 'unpaid' ? 'pending' : status]
     );
 
     return rows[0];
   });
+
+  if (status === 'paid') {
+    fireAutomationEvent('payment.received', {
+      invoiceId: invoice.id,
+      invoiceNumber: invoice.invoice_number,
+      clientId: invoice.client_id,
+      amount: invoice.total_amount,
+    }).catch((err) => console.error('[automation-events] payment.received failed:', err.message));
+  } else if (status === 'cancelled') {
+    fireAutomationEvent('invoice.cancelled', {
+      invoiceId: invoice.id,
+      invoiceNumber: invoice.invoice_number,
+      clientId: invoice.client_id,
+    }).catch((err) => console.error('[automation-events] invoice.cancelled failed:', err.message));
+  }
 
   res.json({ invoice });
 });

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { query, withTransaction } from '../config/db.js';
 import { generateOfferLetterFiles, generatePayslipFiles } from '../services/documents.service.js';
 import { streamObjectToResponse, deleteObject, uploadBuffer } from '../services/storage.service.js';
+import { fireAutomationEvent } from '../services/automationEvents.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 
@@ -139,6 +140,11 @@ export const createEmployee = asyncHandler(async (req, res) => {
   });
 
   const { rows } = await query(`${EMPLOYEE_SELECT} WHERE e.id = $1`, [employee.id]);
+  fireAutomationEvent('employee.created', {
+    employeeId: employee.id,
+    name: employee.name,
+    employeeCode: employee.employee_code,
+  }).catch((err) => console.error('[automation-events] employee.created failed:', err.message));
   res.status(201).json({ employee: rows[0] });
 });
 
@@ -249,6 +255,11 @@ export const checkIn = asyncHandler(async (req, res) => {
      RETURNING *`,
     [req.params.id, lat ?? null, lng ?? null]
   );
+  fireAutomationEvent('attendance.created', {
+    employeeId: req.params.id,
+    attendanceId: rows[0].id,
+    workDate: rows[0].work_date,
+  }).catch((err) => console.error('[automation-events] attendance.created failed:', err.message));
   res.json({ attendance: rows[0] });
 });
 
@@ -305,6 +316,14 @@ export const updateLeaveStatus = asyncHandler(async (req, res) => {
   const { status } = z.object({ status: z.enum(['pending', 'approved', 'rejected']) }).parse(req.body);
   const { rows } = await query('UPDATE leaves SET status = $2 WHERE id = $1 RETURNING *', [req.params.id, status]);
   if (!rows[0]) throw new ApiError(404, 'Leave request not found');
+  if (status === 'approved') {
+    fireAutomationEvent('leave.approved', {
+      leaveId: rows[0].id,
+      employeeId: rows[0].employee_id,
+      startDate: rows[0].start_date,
+      endDate: rows[0].end_date,
+    }).catch((err) => console.error('[automation-events] leave.approved failed:', err.message));
+  }
   res.json({ leave: rows[0] });
 });
 

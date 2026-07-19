@@ -19,12 +19,16 @@ function getTransporter() {
 // {sent: false, reason} so a caller (notification.service.js's
 // maybeEmailUser) can log it without an email problem ever blocking
 // whatever already-successful thing triggered the send attempt.
-export async function sendEmail({ to, subject, text }) {
+// attachments is optional and backward-compatible (existing callers
+// never pass it) — nodemailer's own attachment shape ([{filename,
+// content}], content as a Buffer), added for the Client Payment
+// Automation template's "email the receipt PDF" step.
+export async function sendEmail({ to, subject, text, attachments }) {
   if (!env.email.host || !env.email.user || !env.email.pass) {
     return { sent: false, reason: 'SMTP not configured' };
   }
   try {
-    await getTransporter().sendMail({ from: env.email.from || env.email.user, to, subject, text });
+    await getTransporter().sendMail({ from: env.email.from || env.email.user, to, subject, text, attachments });
     return { sent: true };
   } catch (err) {
     return { sent: false, reason: err.message };

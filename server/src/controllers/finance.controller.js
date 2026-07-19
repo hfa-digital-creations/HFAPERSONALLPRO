@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { query } from '../config/db.js';
+import { fireAutomationEvent } from '../services/automationEvents.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 
@@ -22,6 +23,11 @@ export const createExpense = asyncHandler(async (req, res) => {
      VALUES ($1, $2, $3, COALESCE($4, CURRENT_DATE), $5) RETURNING *`,
     [body.category, body.description, body.amount, body.spentOn || null, req.user.id]
   );
+  fireAutomationEvent('expense.created', {
+    expenseId: rows[0].id,
+    category: rows[0].category,
+    amount: rows[0].amount,
+  }).catch((err) => console.error('[automation-events] expense.created failed:', err.message));
   res.status(201).json({ expense: rows[0] });
 });
 

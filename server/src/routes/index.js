@@ -19,6 +19,8 @@ import { metaWebhookRouter } from './metaWebhook.routes.js';
 import { notificationsRouter } from './notifications.routes.js';
 import { whatsappRouter } from './whatsapp.routes.js';
 import { whatsappWebhookRouter } from './whatsappWebhook.routes.js';
+import { automationRouter } from './automation.routes.js';
+import { automationActionsRouter } from './automationActions.routes.js';
 
 export const apiRouter = Router();
 
@@ -44,3 +46,5 @@ apiRouter.use('/webhooks/meta', metaWebhookRouter);
 apiRouter.use('/notifications', notificationsRouter);
 apiRouter.use('/whatsapp', whatsappRouter);
 apiRouter.use('/webhooks/whatsapp', whatsappWebhookRouter);
+apiRouter.use('/automation', automationRouter);
+apiRouter.use('/automation/actions', automationActionsRouter);

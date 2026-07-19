@@ -32,6 +32,29 @@ export async function deleteObject(objectKey) {
 }
 
 /**
+ * Buffers an object fully into memory — for cases the object needs to be
+ * handed to something other than an HTTP response (e.g. as a nodemailer
+ * attachment for the Client Payment Automation template's "email the
+ * receipt" step), where streamObjectToResponse's res.pipe() doesn't fit.
+ * Fine for receipts/invoices (single-digit KB PDFs) — not meant for large
+ * files, which should keep using the streaming path above.
+ */
+export async function getObjectBuffer(objectKey) {
+  let stream;
+  try {
+    stream = await minioClient.getObject(env.minio.bucket, objectKey);
+  } catch (err) {
+    if (err.code === 'NoSuchKey' || err.code === 'NotFound') {
+      throw new ApiError(404, 'File not found in storage');
+    }
+    throw err;
+  }
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+
+/**
  * Streams an object straight into the Express response — keeps downloads
  * behind our own auth middleware instead of handing out presigned MinIO
  * URLs, and lets us set a friendly Content-Disposition filename.

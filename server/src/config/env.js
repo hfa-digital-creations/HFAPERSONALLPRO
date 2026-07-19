@@ -17,6 +17,10 @@ function required(name, fallback) {
 export const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
   port: Number(process.env.PORT || 4000),
+  // A second, HTTPS-only listener alongside the main HTTP one (see
+  // index.js) — used only by the embedded-n8n iframe, which needs a
+  // real TLS connection to work at all. Not a replacement for `port`.
+  httpsPort: Number(process.env.HTTPS_PORT || 4443),
   clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
 
   db: {
@@ -105,5 +109,24 @@ export const env = {
     user: process.env.SMTP_USER || null,
     pass: process.env.SMTP_PASS || null,
     from: process.env.SMTP_FROM || null,
+  },
+
+  // Self-hosted n8n (docker-compose.yml's n8n service) as the Automation
+  // module's workflow engine. baseUrl powers the embedded-iframe reverse
+  // proxy (n8nProxy.js) — confirmed live that this n8n version ignores
+  // N8N_BASIC_AUTH_* in favor of its own owner-account/session-cookie
+  // login, so there's no basicAuthUser/Password here to inject anymore
+  // (the docker-compose env vars are left in place but are inert; n8n's
+  // own login screen inside the embedded iframe is the real gate).
+  // eventsWebhookUrl is where every real business event gets POSTed
+  // (automationEvents.service.js); serviceApiKey is the shared secret
+  // n8n's own HTTP Request nodes present back to this app's
+  // /api/automation/actions/* routes (requireServiceKey.js) — without it
+  // those routes reject every call, same graceful-but-honest posture as
+  // the other optional integrations above rather than silently no-op-ing.
+  n8n: {
+    baseUrl: `http://localhost:${process.env.N8N_PORT || 5678}`,
+    eventsWebhookUrl: process.env.N8N_EVENTS_WEBHOOK_URL || null,
+    serviceApiKey: process.env.N8N_SERVICE_API_KEY || null,
   },
 };

@@ -3,6 +3,7 @@ import { query } from '../config/db.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 import { generateLeadInsights } from '../services/aiLeadInsights.service.js';
+import { fireAutomationEvent } from '../services/automationEvents.service.js';
 
 const clientSchema = z.object({
   name: z.string().min(1).max(150),
@@ -101,6 +102,17 @@ export const createClient = asyncHandler(async (req, res) => {
       req.user.id,
     ]
   );
+
+  if (rows[0].status === 'lead') {
+    fireAutomationEvent('lead.created', {
+      clientId: rows[0].id,
+      name: rows[0].name,
+      email: rows[0].email,
+      phone: rows[0].phone,
+      source: rows[0].source,
+    }).catch((err) => console.error('[automation-events] lead.created failed:', err.message));
+  }
+
   res.status(201).json({ client: rows[0] });
 });
 
@@ -127,6 +139,12 @@ export const updateClient = asyncHandler(async (req, res) => {
       `INSERT INTO client_activities (client_id, type, content, created_by) VALUES ($1, 'status_change', $2, $3)`,
       [req.params.id, `Status changed from "${previousStatus}" to "${body.status}"`, req.user.id]
     );
+    fireAutomationEvent('lead.updated', {
+      clientId: rows[0].id,
+      name: rows[0].name,
+      previousStatus,
+      status: body.status,
+    }).catch((err) => console.error('[automation-events] lead.updated failed:', err.message));
   }
 
   res.json({ client: rows[0] });

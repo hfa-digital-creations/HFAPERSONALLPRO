@@ -1,0 +1,179 @@
+{
+  "name": "Client Payment Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "aiceo-events",
+        "httpMethod": "POST",
+        "responseMode": "onReceived",
+        "responseData": "{\"ok\":true}",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "AI CEO Events Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 300],
+      "webhookId": "aiceo-events"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json[\"body\"][\"eventType\"]}}",
+              "value2": "payment.received"
+            }
+          ]
+        }
+      },
+      "id": "filter-payment-received",
+      "name": "Is payment.received?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://host.docker.internal:4000/api/automation/actions/invoices/{{$json[\"body\"][\"data\"][\"invoiceId\"]}}/receipt",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [{ "name": "x-api-key", "value": "REPLACE_WITH_N8N_SERVICE_API_KEY" }]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={}",
+        "options": {}
+      },
+      "id": "generate-receipt",
+      "name": "Generate Receipt",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [700, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://host.docker.internal:4000/api/automation/actions/invoices/{{$('Is payment.received?').item.json[\"body\"][\"data\"][\"invoiceId\"]}}/send-receipt",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [{ "name": "x-api-key", "value": "REPLACE_WITH_N8N_SERVICE_API_KEY" }]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={}",
+        "options": {}
+      },
+      "id": "send-receipt-email",
+      "name": "Email Receipt to Client",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [940, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://host.docker.internal:4000/api/automation/actions/clients/{{$('Is payment.received?').item.json[\"body\"][\"data\"][\"clientId\"]}}/activity",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [{ "name": "x-api-key", "value": "REPLACE_WITH_N8N_SERVICE_API_KEY" }]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"type\":\"note\",\"content\":\"Payment of ₹\" + $('Is payment.received?').item.json[\"body\"][\"data\"][\"amount\"] + \" received for invoice \" + $('Is payment.received?').item.json[\"body\"][\"data\"][\"invoiceNumber\"] + \". Receipt emailed automatically.\"}",
+        "options": {}
+      },
+      "id": "update-crm-timeline",
+      "name": "Update CRM Customer Timeline",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1180, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:4000/api/automation/actions/dashboard/refresh-ping",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [{ "name": "x-api-key", "value": "REPLACE_WITH_N8N_SERVICE_API_KEY" }]
+        },
+        "options": {}
+      },
+      "id": "refresh-dashboard",
+      "name": "Refresh Dashboard Metrics",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1420, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:4000/api/automation/actions/notify",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [{ "name": "x-api-key", "value": "REPLACE_WITH_N8N_SERVICE_API_KEY" }]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"role\":\"employee\",\"title\":\"Payment received\",\"body\":\"Invoice \" + $('Is payment.received?').item.json[\"body\"][\"data\"][\"invoiceNumber\"] + \" was just paid — receipt sent to the client automatically.\",\"link\":\"/crm\"}",
+        "options": {}
+      },
+      "id": "notify-sales",
+      "name": "Notify Sales Executive",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1660, 120]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:4000/api/automation/actions/notify",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [{ "name": "x-api-key", "value": "REPLACE_WITH_N8N_SERVICE_API_KEY" }]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"role\":\"owner\",\"title\":\"Payment received\",\"body\":\"Invoice \" + $('Is payment.received?').item.json[\"body\"][\"data\"][\"invoiceNumber\"] + \" — ₹\" + $('Is payment.received?').item.json[\"body\"][\"data\"][\"amount\"] + \" received and processed automatically.\",\"link\":\"/finance\"}",
+        "options": {}
+      },
+      "id": "notify-finance-ceo",
+      "name": "Notify Finance Team / CEO",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1660, 280]
+    }
+  ],
+  "connections": {
+    "AI CEO Events Webhook": {
+      "main": [[{ "node": "Is payment.received?", "type": "main", "index": 0 }]]
+    },
+    "Is payment.received?": {
+      "main": [
+        [{ "node": "Generate Receipt", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "Generate Receipt": {
+      "main": [[{ "node": "Email Receipt to Client", "type": "main", "index": 0 }]]
+    },
+    "Email Receipt to Client": {
+      "main": [[{ "node": "Update CRM Customer Timeline", "type": "main", "index": 0 }]]
+    },
+    "Update CRM Customer Timeline": {
+      "main": [[{ "node": "Refresh Dashboard Metrics", "type": "main", "index": 0 }]]
+    },
+    "Refresh Dashboard Metrics": {
+      "main": [
+        [
+          { "node": "Notify Sales Executive", "type": "main", "index": 0 },
+          { "node": "Notify Finance Team / CEO", "type": "main", "index": 0 }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

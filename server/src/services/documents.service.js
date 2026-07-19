@@ -185,6 +185,36 @@ export async function generateInvoiceFiles(invoice, clientName) {
   return { pdfPath };
 }
 
+// Client Payment Automation's "Generate Receipt" step (Phase 61). Reuses
+// the same generic renderPdf() as generateInvoiceFiles above — same
+// engine, a 'Receipt' title and a receipt number instead of an invoice
+// number. The original spec also asked for a company logo, a digital
+// signature, and a QR code on the receipt — renderPdf doesn't currently
+// support embedding images/signatures at all (no PDF templates in this
+// app do), so those are named here as real, deliberately deferred scope
+// rather than silently promised and not delivered.
+export async function generateReceiptFiles(invoice, clientName, { receiptNumber, paymentMethod, transactionId } = {}) {
+  const params = {
+    docTitle: 'Payment Receipt',
+    docNumber: receiptNumber || `RCPT-${invoice.invoice_number}`,
+    clientName,
+    items: invoice.items,
+    subtotal: invoice.subtotal,
+    taxRate: invoice.tax_rate,
+    taxAmount: invoice.tax_amount,
+    total: invoice.total_amount,
+    notes: [paymentMethod && `Payment method: ${paymentMethod}`, transactionId && `Transaction ID: ${transactionId}`]
+      .filter(Boolean)
+      .join(' — ') || null,
+  };
+
+  const pdfBuffer = await renderPdf(params);
+  const pdfPath = `receipts/${invoice.id}.pdf`;
+  await uploadBuffer(pdfPath, pdfBuffer, 'application/pdf');
+
+  return { pdfPath };
+}
+
 function wrapText(text, font, size, maxWidth) {
   const words = text.split(' ');
   const lines = [];
