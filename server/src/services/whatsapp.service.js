@@ -110,14 +110,24 @@ export async function listPhoneNumbers(wabaId, accessToken) {
 // nothing before this caught that until Meta's API rejected the send.
 export async function listWabaTemplates(wabaId, accessToken) {
   const data = await graphFetch(
-    `/${wabaId}/message_templates?fields=name,language,status,category&access_token=${encodeURIComponent(accessToken)}`
+    `/${wabaId}/message_templates?fields=name,language,status,category,components&access_token=${encodeURIComponent(accessToken)}`
   );
-  return (data.data || []).map((t) => ({
-    name: t.name,
-    language: t.language,
-    status: t.status,
-    category: t.category,
-  }));
+  return (data.data || []).map((t) => {
+    const bodyComponent = (t.components || []).find((c) => c.type === 'BODY');
+    // A template's BODY text can contain positional {{1}}, {{2}}...
+    // variables Meta requires filled in on every send (the exact gap
+    // that produced "(#132000) Number of parameters does not match" —
+    // there was previously no way to even know a template needed one).
+    const paramCount = bodyComponent ? new Set(bodyComponent.text?.match(/\{\{\d+\}\}/g) || []).size : 0;
+    return {
+      name: t.name,
+      language: t.language,
+      status: t.status,
+      category: t.category,
+      bodyText: bodyComponent?.text || null,
+      paramCount,
+    };
+  });
 }
 
 // Free-form text — only deliverable inside an active 24-hour customer

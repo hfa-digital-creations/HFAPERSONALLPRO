@@ -62,6 +62,8 @@ interface MetaTemplate {
   language: string;
   status: string;
   category: string;
+  bodyText: string | null;
+  paramCount: number;
 }
 
 interface WhatsAppConversation {
@@ -105,6 +107,7 @@ export function WhatsAppTab() {
   const [testBody, setTestBody] = useState('');
   const [testTemplateName, setTestTemplateName] = useState('hello_world');
   const [testLanguageCode, setTestLanguageCode] = useState('en_US');
+  const [testTemplateParams, setTestTemplateParams] = useState<string[]>([]);
   const [newTemplateName, setNewTemplateName] = useState('');
   const [newTemplateLang, setNewTemplateLang] = useState('en_US');
   const [newTemplateIsWelcome, setNewTemplateIsWelcome] = useState(false);
@@ -181,6 +184,25 @@ export function WhatsAppTab() {
     enabled: !!defaultAccountId,
   });
 
+  // The 'hello_world' / 'en_US' initial state may not exist on whichever
+  // account is actually default (e.g. a real business account with only
+  // a custom template) — without this, the <select> below would silently
+  // show its first option while state still held a nonexistent
+  // name/language, so a click of Send would submit the wrong pair. Keeps
+  // state and the visible selection in sync whenever the live list loads
+  // or the default account changes.
+  useEffect(() => {
+    if (!metaTemplatesData || metaTemplatesData.templates.length === 0) return;
+    const stillValid = metaTemplatesData.templates.some((t) => t.name === testTemplateName && t.language === testLanguageCode);
+    if (!stillValid) {
+      const first = metaTemplatesData.templates[0];
+      setTestTemplateName(first.name);
+      setTestLanguageCode(first.language);
+      setTestTemplateParams(new Array(first.paramCount || 0).fill(''));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [metaTemplatesData]);
+
   const createTemplate = useMutation({
     mutationFn: async () =>
       (
@@ -243,7 +265,11 @@ export function WhatsAppTab() {
           mode: testMode,
           ...(testMode === 'text'
             ? { body: testBody }
-            : { templateName: testTemplateName || 'hello_world', languageCode: testLanguageCode || 'en_US' }),
+            : {
+                templateName: testTemplateName || 'hello_world',
+                languageCode: testLanguageCode || 'en_US',
+                ...(testTemplateParams.some((p) => p) ? { templateParams: testTemplateParams } : {}),
+              }),
         })
       ).data,
     onError: (err: unknown) => {
@@ -431,12 +457,17 @@ export function WhatsAppTab() {
                       const picked = JSON.parse(e.target.value) as { name: string; language: string };
                       setTestTemplateName(picked.name);
                       setTestLanguageCode(picked.language);
+                      const match = metaTemplatesData.templates.find(
+                        (t) => t.name === picked.name && t.language === picked.language
+                      );
+                      setTestTemplateParams(new Array(match?.paramCount || 0).fill(''));
                     }}
                     className="w-full rounded-lg border border-surface-border bg-surface px-3 py-2 text-sm text-slate-100"
                   >
                     {metaTemplatesData.templates.map((t) => (
                       <option key={`${t.name}:${t.language}`} value={JSON.stringify({ name: t.name, language: t.language })}>
                         {t.name} ({t.language}) — {t.status}
+                        {t.paramCount > 0 ? ` — ${t.paramCount} variable(s)` : ''}
                       </option>
                     ))}
                   </select>
@@ -466,6 +497,41 @@ export function WhatsAppTab() {
                 </div>
               )}
             </div>
+
+            {testMode === 'template' &&
+              testTemplateParams.length > 0 &&
+              (() => {
+                const selected = metaTemplatesData?.templates.find(
+                  (t) => t.name === testTemplateName && t.language === testLanguageCode
+                );
+                return (
+                  <div className="space-y-2 rounded-lg border border-surface-border p-3">
+                    {selected?.bodyText && (
+                      <p className="text-xs text-slate-500">
+                        Template body: <span className="text-slate-400">{selected.bodyText}</span>
+                      </p>
+                    )}
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      {testTemplateParams.map((val, i) => (
+                        <div key={i}>
+                          <label className="mb-1 block text-xs text-slate-400">{`{{${i + 1}}}`}</label>
+                          <Input
+                            value={val}
+                            onChange={(e) => {
+                              const next = [...testTemplateParams];
+                              next[i] = e.target.value;
+                              setTestTemplateParams(next);
+                            }}
+                            placeholder={`Value for {{${i + 1}}}`}
+                            required
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
             <Button type="submit" disabled={sendTest.isPending}>
               <Send size={14} /> {sendTest.isPending ? 'Sending…' : 'Send Test Message'}
             </Button>

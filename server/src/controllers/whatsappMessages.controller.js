@@ -12,6 +12,11 @@ const sendSchema = z.object({
   body: z.string().optional(),
   templateName: z.string().optional(),
   languageCode: z.string().optional(),
+  // Positional {{1}}, {{2}}... body variables — a real approved template
+  // with a variable (e.g. "Hi {{1}}") previously had no way to be filled
+  // in from this form at all, so Meta rejected it with
+  // "(#132000) Number of parameters does not match the expected number".
+  templateParams: z.array(z.string()).optional(),
 });
 
 // Manual/test send — Phase 54's verification entry point (no AI, no
@@ -36,6 +41,7 @@ export const sendMessage = asyncHandler(async (req, res) => {
       to: body.to,
       templateName,
       languageCode: body.languageCode || 'en_US',
+      params: body.templateParams || [],
     });
     messageType = 'template';
   } else {

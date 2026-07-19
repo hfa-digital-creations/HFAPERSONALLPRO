@@ -41,6 +41,16 @@ export async function issueRefreshToken(userId) {
   return token;
 }
 
+// Two concurrent requests reading the same still-valid refresh cookie
+// (a second browser tab, or ProtectedRoute's mount-time refresh racing
+// the axios interceptor's own 401-triggered refresh) both reach here
+// with the same token — the first rotates it, and the second, arriving
+// moments later, would otherwise find it already revoked and bounce a
+// legitimately-authenticated user to /login. This grace window absorbs
+// that: a token revoked less than REFRESH_GRACE_MS ago is treated as a
+// benign race, not a stale/replayed one, and still gets a fresh session.
+const REFRESH_GRACE_MS = 10_000;
+
 export async function rotateRefreshToken(oldToken) {
   const tokenHash = hashToken(oldToken);
 
@@ -53,11 +63,16 @@ export async function rotateRefreshToken(oldToken) {
   );
 
   const record = rows[0];
-  if (!record || record.revoked_at || new Date(record.expires_at) < new Date()) {
+  if (!record || new Date(record.expires_at) < new Date()) {
     return null;
   }
 
-  await query(`UPDATE refresh_tokens SET revoked_at = now() WHERE id = $1`, [record.id]);
+  if (record.revoked_at) {
+    const revokedMsAgo = Date.now() - new Date(record.revoked_at).getTime();
+    if (revokedMsAgo > REFRESH_GRACE_MS) return null; // genuinely stale/replayed — reject as before
+  } else {
+    await query(`UPDATE refresh_tokens SET revoked_at = now() WHERE id = $1`, [record.id]);
+  }
 
   const newRefreshToken = await issueRefreshToken(record.user_id);
   const accessToken = signAccessToken({ id: record.user_id, role: record.role, email: record.email });

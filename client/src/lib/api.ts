@@ -16,7 +16,21 @@ api.interceptors.request.use((config) => {
 
 let refreshPromise: Promise<string | null> | null = null;
 
-async function refreshAccessToken(): Promise<string | null> {
+// Exported and shared with ProtectedRoute's own mount-time refresh call
+// (previously a separate, un-deduplicated api.post('/auth/refresh')) so
+// two refresh attempts firing around the same moment — e.g. this
+// interceptor reacting to some other request's 401 while ProtectedRoute
+// is also refreshing on initial load — collapse into one in-flight
+// call instead of racing each other against the single-use rotating
+// refresh token (server/src/services/token.service.js#rotateRefreshToken).
+export function refreshAccessToken(): Promise<string | null> {
+  refreshPromise ??= doRefresh().finally(() => {
+    refreshPromise = null;
+  });
+  return refreshPromise;
+}
+
+async function doRefresh(): Promise<string | null> {
   try {
     const { data } = await axios.post(
       `${import.meta.env.VITE_API_URL}/auth/refresh`,
@@ -38,10 +52,7 @@ api.interceptors.response.use(
 
     if (error.response?.status === 401 && !original._retry && !original.url?.includes('/auth/')) {
       original._retry = true;
-      refreshPromise ??= refreshAccessToken().finally(() => {
-        refreshPromise = null;
-      });
-      const newToken = await refreshPromise;
+      const newToken = await refreshAccessToken();
       if (newToken) {
         original.headers.Authorization = `Bearer ${newToken}`;
         return api(original);
