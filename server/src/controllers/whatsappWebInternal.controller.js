@@ -1,10 +1,12 @@
 import { z } from 'zod';
+import { query } from '../config/db.js';
 import {
   updateAccountStatus,
   getOrCreateContact,
   getOrCreateChat,
   recordInboundMessage,
 } from '../services/whatsappWeb.service.js';
+import { handleInboundTurn } from '../services/whatsappWebConversation.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 
 // Everything here is called by the standalone whatsapp-web-service
@@ -74,6 +76,27 @@ export const reportInboundMessage = asyncHandler(async (req, res) => {
     mediaBuffer: body.mediaBase64 ? Buffer.from(body.mediaBase64, 'base64') : null,
     mediaMimeType: body.mediaMimeType,
   });
+
+  // All automation (AI auto-reply, follow-up cadence, human handoff) only
+  // ever touches a chat whose contact is linked to a real CRM client —
+  // never a group, and never an unlinked family/wrong-number/personal
+  // contact, matching Phase 62's own "don't auto-treat every contact as
+  // a lead" scoping. `message` is null on a duplicate delivery of the
+  // same wa_message_id (already handled — nothing new to react to).
+  if (message && !body.isGroup && contact.client_id) {
+    // The lead just engaged — any pending follow-up escalation is moot;
+    // reset to 0 so a fresh cadence window starts if they go quiet again
+    // after whatever reply the AI sends next.
+    await query(`UPDATE whatsapp_web_chats SET follow_up_stage = 0 WHERE id = $1`, [chat.id]);
+
+    // Not awaited — an AI turn can take a few seconds (a real Gemini
+    // call), and there's no reason to hold the Puppeteer service's
+    // request open for it; errors are caught and logged rather than
+    // silently swallowed or left as an unhandled rejection.
+    handleInboundTurn(chat, contact.client_id).catch((err) =>
+      console.error('[whatsapp-web] AI auto-reply turn failed:', err.message)
+    );
+  }
 
   res.status(201).json({ message });
 });

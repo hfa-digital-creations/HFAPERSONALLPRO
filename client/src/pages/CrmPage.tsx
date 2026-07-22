@@ -1,14 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Users, IndianRupee, Facebook, MessageCircle, Smartphone, Bot } from 'lucide-react';
+import { Users, IndianRupee, Facebook, MessageCircle, Bot } from 'lucide-react';
 import { ClientsPage } from '@/pages/ClientsPage';
 import { DealsBoard } from '@/pages/DealsBoard';
 import { MetaAdsTab } from '@/components/crm/MetaAdsTab';
-import { WhatsAppTab } from '@/components/crm/WhatsAppTab';
 import { WhatsAppWebTab } from '@/components/crm/WhatsAppWebTab';
 import { ConversionEngineTab } from '@/components/crm/ConversionEngineTab';
 
-type CrmTab = 'contacts' | 'deals' | 'meta' | 'whatsapp' | 'whatsapp-web' | 'conversion-engine';
+type CrmTab = 'contacts' | 'deals' | 'meta' | 'whatsapp-web' | 'conversion-engine';
 
 export function CrmPage() {
   const [searchParams] = useSearchParams();
@@ -16,7 +15,7 @@ export function CrmPage() {
 
   useEffect(() => {
     const requested = searchParams.get('tab');
-    if (requested === 'meta' || requested === 'whatsapp' || requested === 'whatsapp-web' || requested === 'conversion-engine') {
+    if (requested === 'meta' || requested === 'whatsapp-web' || requested === 'conversion-engine') {
       setTab(requested);
     }
   }, [searchParams]);
@@ -31,8 +30,11 @@ export function CrmPage() {
             { key: 'contacts', label: 'Contacts', icon: Users },
             { key: 'deals', label: 'Deals', icon: IndianRupee },
             { key: 'meta', label: 'Meta Ads', icon: Facebook },
-            { key: 'whatsapp', label: 'WhatsApp', icon: MessageCircle },
-            { key: 'whatsapp-web', label: 'WhatsApp Web', icon: Smartphone },
+            // "WhatsApp" (not "WhatsApp Web") — whatsapp-web.js is the
+            // only WhatsApp channel this app has now; "web" was an
+            // implementation detail worth surfacing while the official
+            // Cloud API channel still existed side by side, not anymore.
+            { key: 'whatsapp-web', label: 'WhatsApp', icon: MessageCircle },
             { key: 'conversion-engine', label: 'Conversion Engine', icon: Bot },
           ] as const
         ).map(({ key, label, icon: Icon }) => (
@@ -55,8 +57,6 @@ export function CrmPage() {
         <DealsBoard />
       ) : tab === 'meta' ? (
         <MetaAdsTab />
-      ) : tab === 'whatsapp' ? (
-        <WhatsAppTab />
       ) : tab === 'whatsapp-web' ? (
         <WhatsAppWebTab />
       ) : (

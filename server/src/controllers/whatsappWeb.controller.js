@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { query } from '../config/db.js';
 import { env } from '../config/env.js';
-import { sendMessage as sendMessageService } from '../services/whatsappWeb.service.js';
+import { sendMessage as sendMessageService, setAutomationDefaultAccount } from '../services/whatsappWeb.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 
@@ -46,6 +46,12 @@ export const createAccount = asyncHandler(async (req, res) => {
   );
 
   res.status(201).json({ account });
+});
+
+export const setAutomationDefault = asyncHandler(async (req, res) => {
+  const account = await setAutomationDefaultAccount(req.params.id);
+  if (!account) throw new ApiError(404, 'Account not found');
+  res.json({ account });
 });
 
 export const disconnectAccount = asyncHandler(async (req, res) => {
@@ -147,4 +153,78 @@ export const createQuickReply = asyncHandler(async (req, res) => {
     [body.shortcut, body.body, req.user.id]
   );
   res.status(201).json({ quickReply: rows[0] });
+});
+
+// The draft_and_approve-mode queue — every AI-drafted reply currently
+// awaiting a human decision, across all chats, newest first. Replaces
+// the deleted whatsappMessages.controller.js#listPendingDrafts.
+export const listPendingDrafts = asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    `SELECT pa.*, cl.name AS client_name, ct.phone AS contact_phone
+     FROM whatsapp_web_pending_actions pa
+     JOIN whatsapp_web_chats wc ON wc.id = pa.chat_id
+     LEFT JOIN whatsapp_web_contacts ct ON ct.id = wc.contact_id
+     LEFT JOIN clients cl ON cl.id = ct.client_id
+     WHERE pa.status = 'pending'
+     ORDER BY pa.created_at DESC`
+  );
+  res.json({ drafts: rows });
+});
+
+// WHERE status = 'pending' is the same concurrency guard the deleted
+// official-channel version used — only one of two concurrent approve/
+// decline requests for the same draft can ever actually send it.
+async function resolveDraft(id, status) {
+  const { rows } = await query(
+    `UPDATE whatsapp_web_pending_actions SET status = $2, resolved_at = now() WHERE id = $1 AND status = 'pending' RETURNING *`,
+    [id, status]
+  );
+  return rows[0];
+}
+
+export const approveDraft = asyncHandler(async (req, res) => {
+  const draft = await resolveDraft(req.params.id, 'approved');
+  if (!draft) throw new ApiError(410, 'This draft has already been resolved or does not exist.');
+
+  const { rows: chatRows } = await query(`SELECT * FROM whatsapp_web_chats WHERE id = $1`, [draft.chat_id]);
+  const chat = chatRows[0];
+  if (!chat) throw new ApiError(404, 'Chat not found.');
+
+  try {
+    const message = await sendMessageService({
+      accountId: chat.whatsapp_web_account_id,
+      chatId: chat.id,
+      body: draft.drafted_body,
+      senderType: 'ai',
+    });
+    res.json({ draft, message });
+  } catch (err) {
+    // The draft was already marked 'approved' above (the concurrency
+    // guard against a double-click) before the send was attempted — on
+    // failure, revert it back to 'pending' so it stays retryable in the
+    // queue instead of silently vanishing in a dead state.
+    await query(`UPDATE whatsapp_web_pending_actions SET status = 'pending', resolved_at = NULL WHERE id = $1`, [draft.id]);
+    throw err;
+  }
+});
+
+export const declineDraft = asyncHandler(async (req, res) => {
+  const draft = await resolveDraft(req.params.id, 'declined');
+  if (!draft) throw new ApiError(410, 'This draft has already been resolved or does not exist.');
+  res.json({ draft });
+});
+
+// Replaces the deleted whatsappMessages.controller.js#listMessagesForClient
+// — joins through contacts/chats since messages are keyed by chat_id, not
+// client_id directly.
+export const listMessagesForClient = asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    `SELECT m.* FROM whatsapp_web_messages m
+     JOIN whatsapp_web_chats wc ON wc.id = m.chat_id
+     JOIN whatsapp_web_contacts ct ON ct.id = wc.contact_id
+     WHERE ct.client_id = $1
+     ORDER BY m.created_at ASC`,
+    [req.params.id]
+  );
+  res.json({ messages: rows });
 });

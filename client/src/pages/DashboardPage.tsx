@@ -116,7 +116,7 @@ export function DashboardPage() {
             icon={Facebook}
           />
         </Link>
-        <Link to="/crm?tab=whatsapp" className="block">
+        <Link to="/crm?tab=whatsapp-web" className="block">
           <StatCard
             label="WhatsApp"
             value={isLoading ? '…' : String(data?.whatsapp.pendingDrafts ?? 0)}

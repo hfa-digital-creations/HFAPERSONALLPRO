@@ -166,7 +166,11 @@ export async function sendMessage({ accountId, chatId, body, senderType = 'user'
   );
   const message = rows[0];
 
-  await query(`UPDATE whatsapp_web_chats SET last_message_at = now() WHERE id = $1`, [chatId]);
+  // last_outbound_at is the anchor followUpCadence.service.js measures
+  // every cadence delay from — updated on every actual outbound send
+  // (welcome, AI reply, or a follow-up itself), same role
+  // whatsapp_conversations.last_outbound_at played on the official channel.
+  await query(`UPDATE whatsapp_web_chats SET last_message_at = now(), last_outbound_at = now() WHERE id = $1`, [chatId]);
   getIo()?.emit('crm:whatsapp-web-message', { message, chatId });
   return message;
 }
@@ -199,7 +203,59 @@ export async function sendMessageByPhone({ accountId, phone, body, senderType = 
   );
   const message = rows[0];
 
-  await query(`UPDATE whatsapp_web_chats SET last_message_at = now() WHERE id = $1`, [chat.id]);
+  await query(`UPDATE whatsapp_web_chats SET last_message_at = now(), last_outbound_at = now() WHERE id = $1`, [chat.id]);
   getIo()?.emit('crm:whatsapp-web-message', { message, chatId: chat.id });
   return message;
+}
+
+// Which connected number automation (welcome/follow-up/report/AI-reply)
+// sends from — the whatsapp-web.js analogue of the old
+// whatsapp_phone_numbers.is_default. Throws rather than returning null
+// so every automation call site fails loudly with an actionable message
+// instead of silently no-op'ing when nothing is configured yet.
+export async function getAutomationDefaultAccount() {
+  const { rows } = await query(
+    `SELECT * FROM whatsapp_web_accounts WHERE is_automation_default = true AND status = 'connected' LIMIT 1`
+  );
+  if (!rows[0]) {
+    throw new Error('No WhatsApp Web number is set as the automation default — connect one and mark it as default first.');
+  }
+  return rows[0];
+}
+
+export async function setAutomationDefaultAccount(accountId) {
+  await query(`UPDATE whatsapp_web_accounts SET is_automation_default = false WHERE is_automation_default = true`);
+  const { rows } = await query(
+    `UPDATE whatsapp_web_accounts SET is_automation_default = true WHERE id = $1 RETURNING *`,
+    [accountId]
+  );
+  return rows[0];
+}
+
+// The whatsapp-web.js analogue of the old getOrCreateConversation — used
+// by leadWelcome.service.js and anything else that starts from a CRM
+// client rather than an inbound WhatsApp event. Looks up the client's
+// phone, then reuses the exact same getOrCreateContact/getOrCreateChat
+// this module already uses for inbound messages, so a client-initiated
+// automation chat is indistinguishable in the UI from one a lead started.
+export async function getOrCreateChatForClient(clientId) {
+  const { rows } = await query('SELECT phone, name FROM clients WHERE id = $1', [clientId]);
+  const client = rows[0];
+  if (!client?.phone) throw new Error('This client has no phone number on file.');
+
+  const account = await getAutomationDefaultAccount();
+  const waId = `${client.phone.replace(/\D/g, '')}@c.us`;
+
+  const contact = await getOrCreateContact(account.id, waId, { name: client.name, phone: client.phone });
+  // A fresh contact from getOrCreateContact() above may already have
+  // client_id filled in via findClientIdByPhone's fuzzy match, but that's
+  // not guaranteed (e.g. the client's phone format doesn't match the
+  // last-10-digit heuristic) — set it explicitly here since the caller
+  // already knows the exact client_id with certainty.
+  if (contact.client_id !== clientId) {
+    await query('UPDATE whatsapp_web_contacts SET client_id = $2 WHERE id = $1', [contact.id, clientId]);
+    contact.client_id = clientId;
+  }
+  const chat = await getOrCreateChat(account.id, waId, { contactId: contact.id });
+  return { chat, account };
 }

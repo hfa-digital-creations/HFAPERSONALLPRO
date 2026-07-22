@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Smartphone, Plus, LogOut, Trash2, Send, Tag, Zap, Users } from 'lucide-react';
+import { Smartphone, Plus, LogOut, Trash2, Send, Tag, Zap, Users, Star, Check, Ban } from 'lucide-react';
 import { api } from '@/lib/api';
 import { getSocket } from '@/lib/socket';
 import { confirmAction } from '@/store/confirm.store';
@@ -21,6 +21,7 @@ interface WhatsAppWebAccount {
   status: 'initializing' | 'qr_pending' | 'connected' | 'disconnected';
   qr_code: string | null;
   connected_at: string | null;
+  is_automation_default: boolean;
 }
 
 interface WhatsAppWebChat {
@@ -36,6 +37,8 @@ interface WhatsAppWebChat {
   client_id: string | null;
   client_name: string | null;
   account_label: string;
+  status: 'bot_active' | 'pending_human' | 'human_active' | 'closed';
+  follow_up_stage: number;
 }
 
 interface WhatsAppWebMessage {
@@ -47,6 +50,22 @@ interface WhatsAppWebMessage {
   status: string;
   created_at: string;
 }
+
+interface WhatsAppWebDraft {
+  id: string;
+  chat_id: string;
+  drafted_body: string;
+  client_name: string | null;
+  contact_phone: string | null;
+  created_at: string;
+}
+
+const CHAT_STATUS_LABEL: Record<WhatsAppWebChat['status'], string> = {
+  bot_active: 'AI active',
+  pending_human: 'Awaiting human',
+  human_active: 'Human active',
+  closed: 'Closed',
+};
 
 function timeAgo(iso: string | null) {
   if (!iso) return '';
@@ -93,6 +112,12 @@ export function WhatsAppWebTab() {
     enabled: !!activeChatId,
   });
 
+  const { data: draftsData } = useQuery<{ drafts: WhatsAppWebDraft[] }>({
+    queryKey: ['whatsapp-web-drafts'],
+    queryFn: async () => (await api.get('/whatsapp-web/drafts')).data,
+    refetchInterval: 15000,
+  });
+
   useEffect(() => {
     const socket = getSocket();
     if (!socket) return;
@@ -103,11 +128,14 @@ export function WhatsAppWebTab() {
         queryClient.invalidateQueries({ queryKey: ['whatsapp-web-messages', activeChatId] });
       }
     };
+    const onDraft = () => queryClient.invalidateQueries({ queryKey: ['whatsapp-web-drafts'] });
     socket.on('crm:whatsapp-web-account', onAccount);
     socket.on('crm:whatsapp-web-message', onMessage);
+    socket.on('crm:whatsapp-web-draft', onDraft);
     return () => {
       socket.off('crm:whatsapp-web-account', onAccount);
       socket.off('crm:whatsapp-web-message', onMessage);
+      socket.off('crm:whatsapp-web-draft', onDraft);
     };
   }, [queryClient, activeChatId]);
 
@@ -122,6 +150,11 @@ export function WhatsAppWebTab() {
       setNewLabel('');
       setShowAddAccount(false);
     },
+  });
+
+  const setAutomationDefault = useMutation({
+    mutationFn: async (id: string) => api.post(`/whatsapp-web/accounts/${id}/set-automation-default`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['whatsapp-web-accounts'] }),
   });
 
   const disconnectAccount = useMutation({
@@ -146,6 +179,19 @@ export function WhatsAppWebTab() {
       queryClient.invalidateQueries({ queryKey: ['whatsapp-web-messages', activeChatId] });
       queryClient.invalidateQueries({ queryKey: ['whatsapp-web-chats'] });
     },
+  });
+
+  const approveDraft = useMutation({
+    mutationFn: async (id: string) => api.post(`/whatsapp-web/drafts/${id}/approve`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['whatsapp-web-drafts'] });
+      queryClient.invalidateQueries({ queryKey: ['whatsapp-web-chats'] });
+    },
+  });
+
+  const declineDraft = useMutation({
+    mutationFn: async (id: string) => api.post(`/whatsapp-web/drafts/${id}/decline`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['whatsapp-web-drafts'] }),
   });
 
   async function handleDeleteAccount(account: WhatsAppWebAccount) {
@@ -219,7 +265,12 @@ export function WhatsAppWebTab() {
             {accounts.map((account) => (
               <div key={account.id} className="rounded-lg border border-surface-border p-3">
                 <div className="flex items-center justify-between">
-                  <p className="text-sm font-medium text-slate-200">{account.label}</p>
+                  <p className="text-sm font-medium text-slate-200">
+                    {account.label}
+                    {account.is_automation_default && (
+                      <Star size={11} className="ml-1.5 inline text-amber-400" fill="currentColor" />
+                    )}
+                  </p>
                   <span
                     className={`rounded-full px-2 py-0.5 text-[10px] uppercase ${
                       account.status === 'connected'
@@ -243,7 +294,17 @@ export function WhatsAppWebTab() {
                   <p className="mt-3 text-xs text-slate-500">Starting a session — a QR code will appear shortly…</p>
                 )}
 
-                <div className="mt-3 flex gap-3">
+                <div className="mt-3 flex flex-wrap gap-3">
+                  {account.status === 'connected' && !account.is_automation_default && (
+                    <button
+                      onClick={() => setAutomationDefault.mutate(account.id)}
+                      disabled={setAutomationDefault.isPending}
+                      title="Which number the AI, follow-ups, welcome messages, and the daily report send from"
+                      className="flex items-center gap-1.5 text-xs text-slate-500 hover:text-accent-hover"
+                    >
+                      <Star size={12} /> Use for automation
+                    </button>
+                  )}
                   {account.status === 'connected' && (
                     <button
                       onClick={() => disconnectAccount.mutate(account.id)}
@@ -285,7 +346,12 @@ export function WhatsAppWebTab() {
                       {chat.name || chat.contact_name || chat.contact_phone || 'Unknown'}
                       {chat.client_name && <span className="ml-1.5 text-xs text-accent-hover">({chat.client_name})</span>}
                     </p>
-                    <p className="truncate text-xs text-slate-500">{timeAgo(chat.last_message_at)}</p>
+                    <p className="truncate text-xs text-slate-500">
+                      {chat.client_id && chat.status !== 'bot_active' && (
+                        <span className="mr-1.5 text-amber-400">{CHAT_STATUS_LABEL[chat.status]} —</span>
+                      )}
+                      {timeAgo(chat.last_message_at)}
+                    </p>
                   </div>
                   {chat.unread_count > 0 && (
                     <span className="ml-2 shrink-0 rounded-full bg-accent px-1.5 py-0.5 text-[10px] text-white">
@@ -348,6 +414,33 @@ export function WhatsAppWebTab() {
         </div>
       </Card>
 
+      {draftsData && draftsData.drafts.length > 0 && (
+        <Card>
+          <div className="mb-3 flex items-center gap-2">
+            <Zap size={16} className="text-accent-hover" />
+            <h3 className="text-sm font-semibold text-slate-200">AI Drafts Awaiting Approval ({draftsData.drafts.length})</h3>
+          </div>
+          <div className="space-y-3">
+            {draftsData.drafts.map((d) => (
+              <div key={d.id} className="rounded-lg border border-surface-border p-3">
+                <p className="text-xs text-slate-500">
+                  To <span className="text-slate-300">{d.client_name || d.contact_phone}</span> — {timeAgo(d.created_at)}
+                </p>
+                <p className="mt-1 text-sm text-slate-200">{d.drafted_body}</p>
+                <div className="mt-2 flex gap-2">
+                  <Button onClick={() => approveDraft.mutate(d.id)} disabled={approveDraft.isPending}>
+                    <Check size={13} /> Approve &amp; Send
+                  </Button>
+                  <Button variant="outline" onClick={() => declineDraft.mutate(d.id)} disabled={declineDraft.isPending}>
+                    <Ban size={13} /> Decline
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Card>
           <div className="flex items-center gap-2">
@@ -364,15 +457,17 @@ export function WhatsAppWebTab() {
             <h3 className="text-sm font-semibold text-slate-200">AI Auto-Reply &amp; Automation</h3>
           </div>
           <p className="mt-2 text-xs text-slate-500">
-            Uses the same Gemini-based AI engine as every other module. Automation workflows built in the Automation
-            tab can send messages through a connected number as a step.
+            AI welcome messages, follow-up cadence, auto-reply, human handoff, and the daily executive report all run
+            through the number marked <Star size={10} className="inline text-amber-400" fill="currentColor" /> above.
+            Draft-and-approve vs. fully autonomous is set on the Settings page.
           </p>
         </Card>
       </div>
 
       <div className="flex items-center gap-1.5 text-xs text-slate-600">
         <Users size={12} />
-        Scoped for internal/low-volume use — no bulk broadcast or campaign features by design.
+        No bulk broadcast or campaign-blast features by design — automation only ever replies to one real lead's own
+        conversation, never a mass send.
       </div>
     </div>
   );

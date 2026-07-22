@@ -39,7 +39,7 @@ const AGENT_ICONS: Record<string, typeof Bot> = {
 export function ConversionEngineTab() {
   const { data } = useQuery<ConversionEngineOverview>({
     queryKey: ['conversion-engine'],
-    queryFn: async () => (await api.get('/whatsapp/conversion-engine')).data,
+    queryFn: async () => (await api.get('/whatsapp-web/conversion-engine')).data,
   });
 
   const totalMessages = (data?.messagesBySender.ai ?? 0) + (data?.messagesBySender.human ?? 0);

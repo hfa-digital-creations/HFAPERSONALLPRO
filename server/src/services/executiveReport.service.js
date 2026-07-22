@@ -1,7 +1,5 @@
 import { query } from '../config/db.js';
-import { decrypt } from './encryption.service.js';
-import { getDefaultPhoneNumberWithToken, sendTemplateMessage } from './whatsapp.service.js';
-import { getReportTemplate } from './whatsappTemplates.service.js';
+import { sendMessageByPhone, getAutomationDefaultAccount } from './whatsappWeb.service.js';
 import { fetchMetaLeadsDashboard } from '../controllers/metaLeads.controller.js';
 import { fetchCampaignAnalytics } from '../controllers/metaCampaigns.controller.js';
 import { getEmployeePerformanceReport } from './metaReports.service.js';
@@ -44,10 +42,11 @@ export async function buildDailySummary() {
 }
 
 // The scheduled job's handler. Deliberately always sends immediately —
-// unlike the lead-facing autonomy toggle (Phase 55), the recipient here
-// is the business owner themselves, not an external customer, so the
-// "AI messaging a real person with no human in the loop" risk the
-// autonomy setting exists for doesn't apply.
+// unlike the lead-facing autonomy toggle, the recipient here is the
+// business owner themselves, not an external customer, so the "AI
+// messaging a real person with no human in the loop" risk the autonomy
+// setting exists for doesn't apply. No template lookup anymore —
+// whatsapp-web.js sends free text directly.
 export async function runDailyExecutiveReport() {
   const { rows } = await query(
     `SELECT executive_report_phone, executive_report_time
@@ -60,44 +59,28 @@ export async function runDailyExecutiveReport() {
 
   const { executive_report_phone: phone } = rows[0];
 
-  const template = await getReportTemplate();
-  if (!template) return { sent: false, reason: 'no report template configured' };
-
-  const target = await getDefaultPhoneNumberWithToken();
-  if (!target) return { sent: false, reason: 'no connected WhatsApp account' };
+  let account;
+  try {
+    account = await getAutomationDefaultAccount();
+  } catch (err) {
+    return { sent: false, reason: err.message };
+  }
 
   const summary = await buildDailySummary();
 
-  // The whole send attempt is caught, not just individual steps — a bad
-  // token (decrypt throwing) and a bad Graph API call both need the same
-  // outcome: recorded as a real failure, last_sent_date still set so a
-  // persistent problem (e.g. a revoked token) doesn't retry-spam every 5
-  // minutes for the rest of the day, and the admin sees why in
-  // whatsapp_messages rather than the job just silently never firing.
+  // The send attempt is caught rather than left to throw past this
+  // function — a failed send still marks last_sent_date below so a
+  // persistent problem doesn't retry-spam every few minutes for the rest
+  // of the day; the caller sees the real reason in the return value.
   let result;
   let error = null;
   try {
-    const accessToken = decrypt(target.encrypted_token);
-    result = await sendTemplateMessage({
-      phoneNumberId: target.phone_number_id,
-      accessToken,
-      to: phone,
-      templateName: template.name,
-      languageCode: template.languageCode,
-      params: [summary],
-    });
+    result = await sendMessageByPhone({ accountId: account.id, phone, body: summary, senderType: 'ai' });
   } catch (err) {
     error = err.message;
-    result = { waMessageId: null };
   }
-
-  await query(
-    `INSERT INTO whatsapp_messages (wa_message_id, phone_number_id, direction, message_type, template_name, body, status, error)
-     VALUES ($1,$2,'outbound','template',$3,$4,$5,$6)`,
-    [result.waMessageId, target.id, template.name, summary, result.waMessageId ? 'sent' : 'failed', error]
-  );
 
   await query(`UPDATE workspace_settings SET executive_report_last_sent_date = CURRENT_DATE`);
 
-  return error ? { sent: false, reason: error } : { sent: true, waMessageId: result.waMessageId };
+  return error ? { sent: false, reason: error } : { sent: true, waMessageId: result.wa_message_id };
 }

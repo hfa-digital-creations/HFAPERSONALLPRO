@@ -37,7 +37,7 @@ export async function runWhatsAppOrchestratorTurn({ clientId, conversationId, hi
 
   const messages = [
     { role: 'system', content: WHATSAPP_SYSTEM_PROMPT },
-    ...history.map((m) => ({ role: m.sender_type === 'lead' ? 'user' : 'assistant', content: m.body || '' })),
+    ...history.map((m) => ({ role: m.sender_type === 'contact' ? 'user' : 'assistant', content: m.body || '' })),
   ];
 
   if (whatsappTools.length === 0) {

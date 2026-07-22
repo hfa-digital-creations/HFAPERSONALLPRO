@@ -45,13 +45,13 @@ export const getDashboardSummary = asyncHandler(async (req, res) => {
     // Meta Ads tab rather than drifting from it via a different definition.
     query(`SELECT COUNT(*)::int AS count FROM meta_leads WHERE COALESCE(created_time, synced_at)::date = CURRENT_DATE`),
     query(`SELECT COALESCE(SUM(spend), 0) AS total FROM meta_campaign_insights WHERE date = CURRENT_DATE`),
-    query(`SELECT COUNT(*)::int AS count FROM whatsapp_pending_actions WHERE status = 'pending'`),
-    // Surfaced here specifically because of a real incident this session:
-    // a WhatsApp billing failure ("Business eligibility payment issue")
-    // sat completely invisible until someone went looking — this is the
-    // one place a CEO glancing at the dashboard would now actually see it.
+    query(`SELECT COUNT(*)::int AS count FROM whatsapp_web_pending_actions WHERE status = 'pending'`),
+    // Surfaced here specifically because of a real incident: a WhatsApp
+    // billing/delivery failure sat completely invisible until someone
+    // went looking — this is the one place a CEO glancing at the
+    // dashboard would now actually see it.
     query(
-      `SELECT COUNT(*)::int AS count FROM whatsapp_messages WHERE status = 'failed' AND created_at > now() - interval '24 hours'`
+      `SELECT COUNT(*)::int AS count FROM whatsapp_web_messages WHERE status = 'failed' AND created_at > now() - interval '24 hours'`
     ),
   ]);
 

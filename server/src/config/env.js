@@ -84,21 +84,6 @@ export const env = {
     privacyPolicyUrl: process.env.PRIVACY_POLICY_URL || null,
   },
 
-  // Optional — WhatsApp Business Cloud API. Reuses the same META_APP_ID/
-  // META_APP_SECRET/META_TOKEN_ENCRYPTION_KEY above (Embedded Signup
-  // authenticates through the same Meta App, just with WhatsApp scopes
-  // added) — only the webhook verify token is WhatsApp-specific, since
-  // Meta registers it as a separate webhook subscription field
-  // ('whatsapp_business_account') from the leadgen one.
-  whatsapp: {
-    // A distinct callback path from META_REDIRECT_URI (different route,
-    // same underlying Meta App) — must be added as its own entry under
-    // the App's "Valid OAuth Redirect URIs" alongside the Meta Ads one.
-    redirectUri: process.env.WHATSAPP_REDIRECT_URI || null,
-    webhookVerifyToken: process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || null,
-    graphApiVersion: process.env.WHATSAPP_GRAPH_API_VERSION || process.env.META_GRAPH_API_VERSION || 'v25.0',
-  },
-
   // Optional — notification emails only send once all three of these are
   // set. Without them, notifyUser() still creates the in-app row and
   // pushes the Socket.io event; the email attempt just no-ops (same

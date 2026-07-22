@@ -25,7 +25,7 @@ export function SettingsPage() {
     executiveReport: { phone: string | null; time: string; lastSentDate: string | null };
   }>({
     queryKey: ['workspace-settings'],
-    queryFn: async () => (await api.get('/whatsapp/settings')).data,
+    queryFn: async () => (await api.get('/whatsapp-web/settings')).data,
     enabled: isAdmin,
   });
 
@@ -38,7 +38,7 @@ export function SettingsPage() {
 
   const updateAutonomy = useMutation({
     mutationFn: async (mode: 'draft_and_approve' | 'fully_autonomous') =>
-      (await api.patch('/whatsapp/settings', { whatsappAutonomyMode: mode })).data,
+      (await api.patch('/whatsapp-web/settings', { whatsappAutonomyMode: mode })).data,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['workspace-settings'] }),
   });
 
@@ -46,7 +46,7 @@ export function SettingsPage() {
     mutationFn: async () => {
       const digits = reportPhone.replace(/\D/g, '');
       return (
-        await api.patch('/whatsapp/settings', {
+        await api.patch('/whatsapp-web/settings', {
           ...(digits ? { executiveReportPhone: digits } : {}),
           executiveReportTime: reportTime,
         })
@@ -133,7 +133,8 @@ export function SettingsPage() {
           <h2 className="mb-3 text-sm font-semibold text-slate-200">Daily Executive Report</h2>
           <p className="mb-3 text-xs text-slate-500">
             A daily WhatsApp digest of Meta Ads leads, campaign spend, and salesperson performance, sent to the phone
-            number below at the configured time. Requires a WhatsApp report template to be configured.
+            number below at the configured time. Requires a connected WhatsApp Web number marked as the automation
+            default (CRM &rarr; WhatsApp tab).
           </p>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>

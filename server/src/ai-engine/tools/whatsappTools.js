@@ -65,7 +65,8 @@ export const whatsappTools = [
     },
     handler: async (args, ctx) => {
       const handedOff = await requestHumanHandoff(
-        { id: ctx.conversationId, client_id: ctx.clientId },
+        { id: ctx.conversationId },
+        ctx.clientId,
         args.reason || 'requires human judgment'
       );
       return {

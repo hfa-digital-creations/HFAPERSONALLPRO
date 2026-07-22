@@ -1,0 +1,71 @@
+import { query } from '../config/db.js';
+import { sendMessage } from './whatsappWeb.service.js';
+import { runWhatsAppOrchestratorTurn } from '../ai-engine/whatsappOrchestrator.js';
+import { getWhatsappAutonomyMode } from './workspaceSettings.service.js';
+import { requestHumanHandoff } from './humanHandoff.service.js';
+import { getIo } from '../sockets/index.js';
+
+// Replaces whatsappConversation.service.js (deleted along with the
+// official Meta Cloud API integration) — same conversation-automation
+// shape (deterministic handoff pre-check -> AI turn -> autonomy-aware
+// deliver), now driving whatsapp_web_chats/whatsapp_web_messages instead
+// of whatsapp_conversations/whatsapp_messages, and calling
+// whatsappWeb.service.js#sendMessage instead of the Graph API.
+const HANDOFF_KEYWORDS = /\b(contract|legal|lawsuit|sue|refund|chargeback|discount|lowest price|negotiate|custom quote|cancel my)\b/i;
+
+async function getRecentMessages(chatId, limit = 20) {
+  const { rows } = await query(
+    `SELECT sender_type, body, direction, created_at FROM whatsapp_web_messages
+     WHERE chat_id = $1 ORDER BY created_at DESC LIMIT $2`,
+    [chatId, limit]
+  );
+  return rows.reverse();
+}
+
+// Shared by the fully_autonomous path here, leadWelcome.service.js, and
+// followUpCadence.service.js — the one place that decides "send now or
+// draft for approval" so that decision is never duplicated. Unlike the
+// old sendConversationReply, no template concept — whatsapp-web.js sends
+// free text with no Meta approval step.
+export async function deliverReply(chat, body) {
+  const mode = await getWhatsappAutonomyMode();
+  if (mode === 'fully_autonomous') {
+    await sendMessage({ accountId: chat.whatsapp_web_account_id, chatId: chat.id, body, senderType: 'ai' });
+  } else {
+    const { rows } = await query(
+      `INSERT INTO whatsapp_web_pending_actions (chat_id, drafted_body) VALUES ($1, $2) RETURNING *`,
+      [chat.id, body]
+    );
+    getIo()?.emit('crm:whatsapp-web-draft', { draft: rows[0], chatId: chat.id });
+  }
+}
+
+// Called by whatsappWebInternal.controller.js#reportInboundMessage right
+// after a real inbound message is recorded, only when the chat's contact
+// is linked to a real CRM client (never for family/wrong-number/
+// unlinked chats — same scoping Phase 62 already applied to CRM linking,
+// now also gating AI auto-reply).
+export async function handleInboundTurn(chat, clientId) {
+  if (chat.status !== 'bot_active') return; // pending_human/human_active/closed: AI stays out of it
+
+  const history = await getRecentMessages(chat.id);
+
+  // Deterministic pre-check, before any Gemini call. The just-stored
+  // inbound message is always the last item in history (recordInboundMessage
+  // runs before this is called).
+  const lastMessage = history[history.length - 1];
+  if (lastMessage?.sender_type === 'contact' && HANDOFF_KEYWORDS.test(lastMessage.body || '')) {
+    const handedOff = await requestHumanHandoff(chat, clientId, "the message mentioned pricing/contract/legal terms that need a human's judgment");
+    if (handedOff) {
+      await deliverReply(chat, "Thanks for reaching out — I've looped in a member of our team who'll follow up with you shortly!");
+    }
+    return; // skip the AI turn entirely for this message either way
+  }
+
+  const { reply } = await runWhatsAppOrchestratorTurn({ clientId, conversationId: chat.id, history });
+  if (!reply) return;
+
+  // The AI may have called request_human_handoff mid-turn — its closing
+  // reply still goes out via the normal path below either way.
+  await deliverReply(chat, reply);
+}

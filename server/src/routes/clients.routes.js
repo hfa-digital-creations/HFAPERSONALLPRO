@@ -8,7 +8,7 @@ import {
   createActivity,
   generateInsights,
 } from '../controllers/clients.controller.js';
-import { listMessagesForClient } from '../controllers/whatsappMessages.controller.js';
+import { listMessagesForClient } from '../controllers/whatsappWeb.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 
 export const clientsRouter = Router();
