@@ -1,0 +1,205 @@
+import { query } from '../config/db.js';
+import { uploadBuffer } from './storage.service.js';
+import { getIo } from '../sockets/index.js';
+import { env } from '../config/env.js';
+
+// Phase 62's "one shared place" — every write to whatsapp_web_* tables,
+// CRM linking, and socket emission happens here, whether the caller is
+// the user-facing routes (whatsappWeb.routes.js, sending a message) or
+// the internal ingestion routes (whatsappWebInternal.routes.js, an
+// inbound event pushed by the standalone Puppeteer service). Mirrors
+// metaLeads.service.js's "one entry point" shape for the same reason:
+// two call sites writing the same tables independently is how bugs like
+// this session's own SQL-type-inference issues hide for a long time.
+
+// Same normalize-both-sides-to-digits, match-on-last-10 approach as
+// whatsappWebhook.controller.js#findClientIdByPhone (the official
+// channel) — duplicated rather than imported since that function isn't
+// exported and this module is deliberately kept independent of the
+// official channel's files. Unlike the official channel (hooked to Meta
+// Lead Ads, where every inbound message is by definition a business
+// lead), this does NOT auto-create a new client for an unmatched
+// contact — a personal/ops WhatsApp number gets messages from family,
+// personal contacts, wrong numbers, etc., and auto-creating CRM leads
+// for all of them would just be noise. An unmatched contact's
+// client_id simply stays NULL until a user manually links it.
+async function findClientIdByPhone(phone) {
+  if (!phone) return null;
+  const digits = phone.replace(/\D/g, '');
+  if (!digits) return null;
+  const { rows } = await query(
+    `SELECT id FROM clients WHERE regexp_replace(phone, '\\D', '', 'g') LIKE '%' || $1 ORDER BY created_at DESC LIMIT 1`,
+    [digits.slice(-10)]
+  );
+  return rows[0]?.id || null;
+}
+
+export async function updateAccountStatus(accountId, status, { phoneNumber, qrCode } = {}) {
+  const { rows } = await query(
+    `UPDATE whatsapp_web_accounts
+     SET status = $2::varchar,
+         phone_number = COALESCE($3, phone_number),
+         qr_code = CASE WHEN $2::varchar = 'connected' THEN NULL ELSE COALESCE($4, qr_code) END,
+         connected_at = CASE WHEN $2::varchar = 'connected' AND connected_at IS NULL THEN now() ELSE connected_at END
+     WHERE id = $1 RETURNING *`,
+    [accountId, status, phoneNumber || null, qrCode || null]
+  );
+  const account = rows[0];
+  if (account) getIo()?.emit('crm:whatsapp-web-account', { account });
+  return account;
+}
+
+export async function getOrCreateContact(accountId, waId, { name, phone, isBusiness = false } = {}) {
+  const clientId = await findClientIdByPhone(phone);
+  const { rows } = await query(
+    `INSERT INTO whatsapp_web_contacts (whatsapp_web_account_id, wa_id, name, phone, is_business, client_id)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (whatsapp_web_account_id, wa_id) DO UPDATE SET
+       name = COALESCE(EXCLUDED.name, whatsapp_web_contacts.name),
+       phone = COALESCE(EXCLUDED.phone, whatsapp_web_contacts.phone),
+       -- Only ever fills in a previously-unlinked contact — never
+       -- overwrites a manual link a user already made from the UI.
+       client_id = COALESCE(whatsapp_web_contacts.client_id, EXCLUDED.client_id)
+     RETURNING *`,
+    [accountId, waId, name || null, phone || null, isBusiness, clientId]
+  );
+  return rows[0];
+}
+
+export async function getOrCreateChat(accountId, waChatId, { contactId, isGroup = false, name } = {}) {
+  const { rows } = await query(
+    `INSERT INTO whatsapp_web_chats (whatsapp_web_account_id, wa_chat_id, contact_id, is_group, name)
+     VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (whatsapp_web_account_id, wa_chat_id) DO UPDATE SET
+       name = COALESCE(EXCLUDED.name, whatsapp_web_chats.name)
+     RETURNING *`,
+    [accountId, waChatId, contactId || null, isGroup, name || null]
+  );
+  return rows[0];
+}
+
+async function logClientActivity(clientId, content) {
+  if (!clientId) return;
+  await query(`INSERT INTO client_activities (client_id, type, content) VALUES ($1, 'whatsapp_web', $2)`, [
+    clientId,
+    content,
+  ]);
+}
+
+// Called by whatsappWebInternal.routes.js when the Puppeteer service
+// reports a real inbound message. mediaBuffer/mediaMimeType are only
+// present for non-text messages — uploaded via the exact same
+// storage.service.js#uploadBuffer every other module already uses, no
+// new storage path.
+export async function recordInboundMessage({
+  chat,
+  waMessageId,
+  messageType = 'text',
+  body,
+  mediaBuffer,
+  mediaMimeType,
+}) {
+  let mediaPath = null;
+  if (mediaBuffer) {
+    const ext = (mediaMimeType || '').split('/')[1] || 'bin';
+    mediaPath = `whatsapp-web/${chat.id}/${waMessageId || Date.now()}.${ext}`;
+    await uploadBuffer(mediaPath, mediaBuffer, mediaMimeType || 'application/octet-stream');
+  }
+
+  const { rows } = await query(
+    `INSERT INTO whatsapp_web_messages (chat_id, wa_message_id, direction, sender_type, message_type, body, media_path, status)
+     VALUES ($1, $2, 'inbound', 'contact', $3, $4, $5, 'delivered')
+     ON CONFLICT (chat_id, wa_message_id) DO NOTHING
+     RETURNING *`,
+    [chat.id, waMessageId || null, messageType, body || null, mediaPath]
+  );
+  const message = rows[0];
+  if (!message) return null; // duplicate delivery of the same wa_message_id — nothing new to do
+
+  await query(
+    `UPDATE whatsapp_web_chats SET last_message_at = now(), unread_count = unread_count + 1 WHERE id = $1`,
+    [chat.id]
+  );
+
+  const { rows: contactRows } = await query('SELECT client_id, name FROM whatsapp_web_contacts WHERE id = $1', [
+    chat.contact_id,
+  ]);
+  const clientId = contactRows[0]?.client_id;
+  if (clientId) {
+    logClientActivity(
+      clientId,
+      `WhatsApp Web message from ${contactRows[0].name || 'contact'}: ${body || `(${messageType})`}`
+    ).catch((err) => console.error('[whatsapp-web] activity log failed:', err.message));
+  }
+
+  getIo()?.emit('crm:whatsapp-web-message', { message, chatId: chat.id });
+  return message;
+}
+
+// Shared by the user-facing "send a message" endpoint and (later) any
+// automation action — the one place that both calls the Puppeteer
+// service to actually dispatch and records the resulting row, so
+// there's never a message sent without a matching local record or vice
+// versa.
+export async function sendMessage({ accountId, chatId, body, senderType = 'user' }) {
+  const { rows: chatRows } = await query(
+    `SELECT c.*, a.id AS account_id FROM whatsapp_web_chats c
+     JOIN whatsapp_web_accounts a ON a.id = c.whatsapp_web_account_id
+     WHERE c.id = $1 AND c.whatsapp_web_account_id = $2`,
+    [chatId, accountId]
+  );
+  const chat = chatRows[0];
+  if (!chat) throw new Error('Chat not found for this account');
+
+  const res = await fetch(`${env.whatsappWeb.serviceUrl}/accounts/${accountId}/send`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-api-key': env.whatsappWeb.serviceApiKey },
+    body: JSON.stringify({ waChatId: chat.wa_chat_id, body }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `whatsapp-web-service responded ${res.status}`);
+
+  const { rows } = await query(
+    `INSERT INTO whatsapp_web_messages (chat_id, wa_message_id, direction, sender_type, message_type, body, status)
+     VALUES ($1, $2, 'outbound', $3, 'text', $4, 'sent') RETURNING *`,
+    [chatId, data.waMessageId || null, senderType, body]
+  );
+  const message = rows[0];
+
+  await query(`UPDATE whatsapp_web_chats SET last_message_at = now() WHERE id = $1`, [chatId]);
+  getIo()?.emit('crm:whatsapp-web-message', { message, chatId });
+  return message;
+}
+
+// For the automation action (POST /automation/actions/whatsapp-web/send)
+// — an n8n workflow knows a phone number, not one of this app's own chat
+// ids, and may be messaging a contact who has never texted this number
+// before (no existing chat row yet). The whatsapp-web-service resolves
+// the phone to a real WhatsApp id and sends, creating the chat on
+// WhatsApp's side if needed; this then does the same
+// getOrCreateContact/getOrCreateChat + record-message steps the inbound
+// path already does, so a phone-based automation send ends up
+// indistinguishable in the UI from a chat a human started.
+export async function sendMessageByPhone({ accountId, phone, body, senderType = 'ai' }) {
+  const res = await fetch(`${env.whatsappWeb.serviceUrl}/accounts/${accountId}/send-to-number`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-api-key': env.whatsappWeb.serviceApiKey },
+    body: JSON.stringify({ phone, body }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `whatsapp-web-service responded ${res.status}`);
+
+  const contact = await getOrCreateContact(accountId, data.waId, { phone });
+  const chat = await getOrCreateChat(accountId, data.waChatId, { contactId: contact.id });
+
+  const { rows } = await query(
+    `INSERT INTO whatsapp_web_messages (chat_id, wa_message_id, direction, sender_type, message_type, body, status)
+     VALUES ($1, $2, 'outbound', $3, 'text', $4, 'sent') RETURNING *`,
+    [chat.id, data.waMessageId || null, senderType, body]
+  );
+  const message = rows[0];
+
+  await query(`UPDATE whatsapp_web_chats SET last_message_at = now() WHERE id = $1`, [chat.id]);
+  getIo()?.emit('crm:whatsapp-web-message', { message, chatId: chat.id });
+  return message;
+}

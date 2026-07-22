@@ -4,6 +4,7 @@ import { generateReceiptFiles } from '../services/documents.service.js';
 import { getObjectBuffer } from '../services/storage.service.js';
 import { sendEmail } from '../services/email.service.js';
 import { notifyUser } from '../services/notification.service.js';
+import { sendMessageByPhone } from '../services/whatsappWeb.service.js';
 import { getIo } from '../sockets/index.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
@@ -99,4 +100,22 @@ export const pingDashboardRefresh = asyncHandler(async (req, res) => {
   // without waiting out the poll interval.
   getIo()?.emit('dashboard:refresh');
   res.status(204).send();
+});
+
+const whatsappWebSendSchema = z.object({
+  accountId: z.string().uuid(),
+  phone: z.string().min(8),
+  body: z.string().min(1),
+});
+
+// Reuses whatsappWeb.service.js#sendMessageByPhone unchanged — the same
+// function the internal WhatsApp Web module itself would call, so an
+// n8n-triggered send is indistinguishable from any other outbound
+// message once it lands in a chat. Deliberately scoped to text only —
+// no bulk/broadcast entry point exists here, matching the explicit
+// no-bulk-features decision this whole module was scoped around.
+export const sendWhatsappWebMessage = asyncHandler(async (req, res) => {
+  const body = whatsappWebSendSchema.parse(req.body);
+  const message = await sendMessageByPhone({ ...body, senderType: 'ai' });
+  res.status(201).json({ message });
 });

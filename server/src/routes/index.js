@@ -21,6 +21,8 @@ import { whatsappRouter } from './whatsapp.routes.js';
 import { whatsappWebhookRouter } from './whatsappWebhook.routes.js';
 import { automationRouter } from './automation.routes.js';
 import { automationActionsRouter } from './automationActions.routes.js';
+import { whatsappWebRouter } from './whatsappWeb.routes.js';
+import { whatsappWebInternalRouter } from './whatsappWebInternal.routes.js';
 
 export const apiRouter = Router();
 
@@ -48,3 +50,5 @@ apiRouter.use('/whatsapp', whatsappRouter);
 apiRouter.use('/webhooks/whatsapp', whatsappWebhookRouter);
 apiRouter.use('/automation', automationRouter);
 apiRouter.use('/automation/actions', automationActionsRouter);
+apiRouter.use('/whatsapp-web', whatsappWebRouter);
+apiRouter.use('/internal/whatsapp-web', whatsappWebInternalRouter);

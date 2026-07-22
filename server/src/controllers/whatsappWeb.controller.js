@@ -1,0 +1,150 @@
+import { z } from 'zod';
+import { query } from '../config/db.js';
+import { env } from '../config/env.js';
+import { sendMessage as sendMessageService } from '../services/whatsappWeb.service.js';
+import { asyncHandler } from '../utils/asyncHandler.js';
+import { ApiError } from '../utils/apiError.js';
+
+// Thin fetch wrapper for calling the standalone Puppeteer service's own
+// small control API (start/stop a session) — the actual message-send
+// path lives in whatsappWeb.service.js#sendMessage since it also needs
+// to record the resulting row, not just call out.
+async function callService(path, options = {}) {
+  if (!env.whatsappWeb.serviceApiKey) {
+    throw new ApiError(503, 'WhatsApp Web is not configured — set WHATSAPP_WEB_SERVICE_API_KEY.');
+  }
+  const res = await fetch(`${env.whatsappWeb.serviceUrl}${path}`, {
+    ...options,
+    headers: { 'Content-Type': 'application/json', 'x-api-key': env.whatsappWeb.serviceApiKey, ...options.headers },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(502, data.error || `whatsapp-web-service responded ${res.status}`);
+  return data;
+}
+
+export const listAccounts = asyncHandler(async (req, res) => {
+  const { rows } = await query(`SELECT * FROM whatsapp_web_accounts ORDER BY created_at DESC`);
+  res.json({ accounts: rows });
+});
+
+const createAccountSchema = z.object({ label: z.string().min(1).max(150) });
+
+export const createAccount = asyncHandler(async (req, res) => {
+  const { label } = createAccountSchema.parse(req.body);
+  const { rows } = await query(
+    `INSERT INTO whatsapp_web_accounts (label, status, created_by) VALUES ($1, 'initializing', $2) RETURNING *`,
+    [label, req.user.id]
+  );
+  const account = rows[0];
+
+  // Not awaited-to-block-the-response — starting a Chromium session and
+  // generating a QR code takes a few seconds; the frontend watches
+  // crm:whatsapp-web-account socket events for status/QR updates rather
+  // than this request hanging open.
+  callService(`/accounts/${account.id}/start`, { method: 'POST' }).catch((err) =>
+    console.error('[whatsapp-web] failed to start session:', err.message)
+  );
+
+  res.status(201).json({ account });
+});
+
+export const disconnectAccount = asyncHandler(async (req, res) => {
+  await callService(`/accounts/${req.params.id}/stop`, { method: 'POST' });
+  const { rows } = await query(
+    `UPDATE whatsapp_web_accounts SET status = 'disconnected' WHERE id = $1 RETURNING *`,
+    [req.params.id]
+  );
+  if (!rows[0]) throw new ApiError(404, 'Account not found');
+  res.json({ account: rows[0] });
+});
+
+export const deleteAccount = asyncHandler(async (req, res) => {
+  await callService(`/accounts/${req.params.id}/logout`, { method: 'POST' }).catch((err) =>
+    console.error('[whatsapp-web] logout call failed (continuing with local delete):', err.message)
+  );
+  const { rowCount } = await query('DELETE FROM whatsapp_web_accounts WHERE id = $1', [req.params.id]);
+  if (!rowCount) throw new ApiError(404, 'Account not found');
+  res.status(204).send();
+});
+
+export const listChats = asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    `SELECT c.*, ct.name AS contact_name, ct.phone AS contact_phone, ct.client_id,
+            cl.name AS client_name, a.label AS account_label
+     FROM whatsapp_web_chats c
+     JOIN whatsapp_web_accounts a ON a.id = c.whatsapp_web_account_id
+     LEFT JOIN whatsapp_web_contacts ct ON ct.id = c.contact_id
+     LEFT JOIN clients cl ON cl.id = ct.client_id
+     WHERE ($1::uuid IS NULL OR c.whatsapp_web_account_id = $1)
+     ORDER BY c.pinned DESC, c.last_message_at DESC NULLS LAST`,
+    [req.query.accountId || null]
+  );
+  res.json({ chats: rows });
+});
+
+export const listMessages = asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    `SELECT * FROM whatsapp_web_messages WHERE chat_id = $1 ORDER BY created_at ASC LIMIT 200`,
+    [req.params.id]
+  );
+  res.json({ messages: rows });
+});
+
+export const markChatRead = asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    `UPDATE whatsapp_web_chats SET unread_count = 0 WHERE id = $1 RETURNING *`,
+    [req.params.id]
+  );
+  if (!rows[0]) throw new ApiError(404, 'Chat not found');
+  res.json({ chat: rows[0] });
+});
+
+const sendSchema = z.object({ body: z.string().min(1) });
+
+export const sendMessage = asyncHandler(async (req, res) => {
+  const { body } = sendSchema.parse(req.body);
+  const { rows } = await query('SELECT whatsapp_web_account_id FROM whatsapp_web_chats WHERE id = $1', [
+    req.params.id,
+  ]);
+  if (!rows[0]) throw new ApiError(404, 'Chat not found');
+
+  const message = await sendMessageService({
+    accountId: rows[0].whatsapp_web_account_id,
+    chatId: req.params.id,
+    body,
+    senderType: 'user',
+  });
+  res.status(201).json({ message });
+});
+
+export const listLabels = asyncHandler(async (req, res) => {
+  const { rows } = await query('SELECT * FROM whatsapp_web_labels ORDER BY name ASC');
+  res.json({ labels: rows });
+});
+
+const labelSchema = z.object({ name: z.string().min(1).max(50), color: z.string().max(20).optional() });
+
+export const createLabel = asyncHandler(async (req, res) => {
+  const body = labelSchema.parse(req.body);
+  const { rows } = await query(
+    `INSERT INTO whatsapp_web_labels (name, color) VALUES ($1, COALESCE($2, 'slate')) RETURNING *`,
+    [body.name, body.color || null]
+  );
+  res.status(201).json({ label: rows[0] });
+});
+
+export const listQuickReplies = asyncHandler(async (req, res) => {
+  const { rows } = await query('SELECT * FROM whatsapp_web_quick_replies ORDER BY shortcut ASC');
+  res.json({ quickReplies: rows });
+});
+
+const quickReplySchema = z.object({ shortcut: z.string().min(1).max(50), body: z.string().min(1) });
+
+export const createQuickReply = asyncHandler(async (req, res) => {
+  const body = quickReplySchema.parse(req.body);
+  const { rows } = await query(
+    `INSERT INTO whatsapp_web_quick_replies (shortcut, body, created_by) VALUES ($1, $2, $3) RETURNING *`,
+    [body.shortcut, body.body, req.user.id]
+  );
+  res.status(201).json({ quickReply: rows[0] });
+});

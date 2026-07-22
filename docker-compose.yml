@@ -81,8 +81,32 @@ services:
       retries: 10
       start_period: 20s
 
+  whatsapp-web:
+    build:
+      context: ./whatsapp-web-service
+    container_name: hfa-os-whatsapp-web
+    restart: unless-stopped
+    environment:
+      PORT: 3100
+      WHATSAPP_WEB_SERVICE_API_KEY: ${WHATSAPP_WEB_SERVICE_API_KEY}
+      # host.docker.internal so the container can reach the main API
+      # running on the host during local dev; in a fully-containerized
+      # deploy this would point at the API's service name instead.
+      MAIN_API_URL: ${WHATSAPP_WEB_MAIN_API_URL:-http://host.docker.internal:4000/api}
+    ports:
+      - "${WHATSAPP_WEB_SERVICE_PORT:-3100}:3100"
+    volumes:
+      - hfa_whatsapp_web_sessions:/app/sessions
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- --header=\"x-api-key: ${WHATSAPP_WEB_SERVICE_API_KEY}\" http://localhost:3100/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
 volumes:
   hfa_pg_data:
   hfa_redis_data:
   hfa_minio_data:
   hfa_n8n_data:
+  hfa_whatsapp_web_sessions:

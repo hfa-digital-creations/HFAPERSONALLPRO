@@ -129,4 +129,20 @@ export const env = {
     eventsWebhookUrl: process.env.N8N_EVENTS_WEBHOOK_URL || null,
     serviceApiKey: process.env.N8N_SERVICE_API_KEY || null,
   },
+
+  // Phase 62: a second, separate WhatsApp channel (whatsapp-web.js,
+  // Puppeteer-driven, internal/low-volume use) — deliberately not the
+  // official whatsapp block above, kept apart so nothing here can ever
+  // risk that already-working integration. serviceApiKey gates
+  // /internal/whatsapp-web/* the same way N8N_SERVICE_API_KEY gates
+  // /automation/actions/* (requireServiceKey.js, reused as-is) — the
+  // whatsapp-web-service Puppeteer process presents this key when
+  // pushing inbound events back into the main app. No baseUrl for
+  // calling *into* it here on purpose: the main app never calls the
+  // Puppeteer service directly except through its own small internal
+  // client (see whatsappWeb.service.js), which reads this same var.
+  whatsappWeb: {
+    serviceUrl: process.env.WHATSAPP_WEB_SERVICE_URL || 'http://localhost:3100',
+    serviceApiKey: process.env.WHATSAPP_WEB_SERVICE_API_KEY || null,
+  },
 };

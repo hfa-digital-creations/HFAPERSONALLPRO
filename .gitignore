@@ -20,3 +20,5 @@ coverage/
 /client/vite.config.d.ts
 /server/vendor/
 /server/certs/*.pem
+/whatsapp-web-service/sessions/
+/whatsapp-web-service/.wwebjs_cache/

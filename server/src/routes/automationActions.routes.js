@@ -6,6 +6,7 @@ import {
   addClientActivity,
   notifyFromWorkflow,
   pingDashboardRefresh,
+  sendWhatsappWebMessage,
 } from '../controllers/automationActions.controller.js';
 
 // Everything under here is for n8n's own HTTP Request nodes to call back
@@ -21,3 +22,4 @@ automationActionsRouter.post('/invoices/:id/send-receipt', sendInvoiceReceipt);
 automationActionsRouter.post('/clients/:id/activity', addClientActivity);
 automationActionsRouter.post('/notify', notifyFromWorkflow);
 automationActionsRouter.post('/dashboard/refresh-ping', pingDashboardRefresh);
+automationActionsRouter.post('/whatsapp-web/send', sendWhatsappWebMessage);

@@ -1,0 +1,235 @@
+import 'dotenv/config';
+import crypto from 'node:crypto';
+import express from 'express';
+import qrcode from 'qrcode';
+import pkg from 'whatsapp-web.js';
+
+const { Client, LocalAuth } = pkg;
+
+const PORT = Number(process.env.PORT || 3100);
+const SERVICE_API_KEY = process.env.WHATSAPP_WEB_SERVICE_API_KEY;
+const MAIN_API_URL = process.env.MAIN_API_URL || 'http://localhost:4000/api';
+const SESSION_DATA_PATH = process.env.SESSION_DATA_PATH || './sessions';
+
+if (!SERVICE_API_KEY) {
+  console.error('[whatsapp-web-service] WHATSAPP_WEB_SERVICE_API_KEY is not set — refusing to start.');
+  process.exit(1);
+}
+
+// Belt-and-suspenders alongside the try/catch in the 'message' handler
+// below: with multiple numbers sharing this one process, letting Node's
+// default behavior (crash the whole process) apply to a rejection
+// anywhere would silently drop every other account's live session too.
+process.on('unhandledRejection', (err) => {
+  console.error('[whatsapp-web-service] unhandled rejection (process kept alive):', err);
+});
+
+// This service owns nothing but Puppeteer session lifecycle and message
+// send/receive — every inbound event is pushed to the main API
+// (whatsappWebInternal.controller.js), which is the only place CRM
+// linking, activity logs, and socket events happen. Keeps the one heavy,
+// crash-prone dependency (Chromium) fully isolated from the main app's
+// process — a Puppeteer OOM or crash here can never take down the API.
+const clients = new Map(); // accountId -> whatsapp-web.js Client
+
+async function callMainApi(path, body) {
+  const res = await fetch(`${MAIN_API_URL}/internal/whatsapp-web${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-api-key': SERVICE_API_KEY },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    console.error(`[whatsapp-web-service] main API call ${path} failed (${res.status}):`, text);
+  }
+}
+
+function createSessionClient(accountId) {
+  const client = new Client({
+    authStrategy: new LocalAuth({ clientId: accountId, dataPath: SESSION_DATA_PATH }),
+    puppeteer: {
+      headless: true,
+      executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined,
+      // --disable-dev-shm-usage: Docker's default /dev/shm is too small
+      // for Chromium and causes crashes without this. --no-sandbox is
+      // required to run Chromium as root inside a container at all.
+      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
+    },
+  });
+
+  client.on('qr', async (qr) => {
+    const qrCode = await qrcode.toDataURL(qr);
+    callMainApi(`/accounts/${accountId}/qr`, { qrCode }).catch((err) => console.error('[whatsapp-web-service]', err.message));
+  });
+
+  client.on('ready', () => {
+    const phoneNumber = client.info?.wid?.user || null;
+    callMainApi(`/accounts/${accountId}/ready`, { phoneNumber }).catch((err) => console.error('[whatsapp-web-service]', err.message));
+  });
+
+  client.on('auth_failure', (msg) => console.error(`[whatsapp-web-service] auth_failure for ${accountId}:`, msg));
+
+  client.on('disconnected', () => {
+    clients.delete(accountId);
+    callMainApi(`/accounts/${accountId}/disconnected`, {}).catch((err) => console.error('[whatsapp-web-service]', err.message));
+  });
+
+  // The common set only (text/image/video/document/audio) — sticker/gif/
+  // poll/location/contact-card messages are received but skipped, not
+  // silently mis-recorded as something they're not.
+  const SUPPORTED_TYPES = { chat: 'text', image: 'image', video: 'video', document: 'document', ptt: 'audio', audio: 'audio' };
+
+  client.on('message', async (msg) => {
+    // A single message that WhatsApp Web's own internals fail to resolve
+    // (confirmed live: msg.getChat() throwing on a message surfaced right
+    // after a LocalAuth session restore's history sync) must never take
+    // the whole process down — with multiple numbers running in one
+    // process, an uncaught rejection here would drop every connected
+    // session, not just this message's, defeating the entire point of
+    // isolating whatsapp-web/Chromium into its own service.
+    try {
+      // Confirmed live: WhatsApp Status updates (stories) arrive through
+      // this same 'message' event with chat id 'status@broadcast' —
+      // without this check they get recorded as if a contact named after
+      // whoever posted the status had started a real 1:1 conversation,
+      // with their internal status-feed id misrecorded as a phone number.
+      if (msg.isStatus) return;
+
+      const messageType = SUPPORTED_TYPES[msg.type];
+      if (!messageType) return; // unsupported type (sticker/poll/location/...) — deferred scope, not a bug
+
+      const chat = await msg.getChat();
+      const contact = await msg.getContact();
+
+      let mediaBase64 = null;
+      let mediaMimeType = null;
+      if (msg.hasMedia && messageType !== 'text') {
+        try {
+          const media = await msg.downloadMedia();
+          mediaBase64 = media.data;
+          mediaMimeType = media.mimetype;
+        } catch (err) {
+          console.error('[whatsapp-web-service] media download failed:', err.message);
+        }
+      }
+
+      await callMainApi(`/accounts/${accountId}/message`, {
+        waChatId: chat.id._serialized,
+        waId: contact.id._serialized,
+        contactName: contact.pushname || contact.name || null,
+        contactPhone: contact.number || null,
+        isGroup: chat.isGroup,
+        chatName: chat.isGroup ? chat.name : null,
+        waMessageId: msg.id._serialized,
+        messageType,
+        body: msg.body || null,
+        mediaBase64,
+        mediaMimeType,
+      });
+    } catch (err) {
+      console.error(`[whatsapp-web-service] failed to process inbound message for ${accountId}:`, err.message);
+    }
+  });
+
+  return client;
+}
+
+const app = express();
+app.use(express.json({ limit: '20mb' })); // headroom for base64 media
+
+app.use((req, res, next) => {
+  const provided = req.headers['x-api-key'];
+  if (!provided || typeof provided !== 'string') return res.status(401).json({ error: 'Missing x-api-key header' });
+  const expected = Buffer.from(SERVICE_API_KEY);
+  const actual = Buffer.from(provided);
+  if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
+    return res.status(401).json({ error: 'Invalid service API key' });
+  }
+  next();
+});
+
+app.get('/health', (req, res) => res.json({ status: 'ok', activeSessions: clients.size }));
+
+app.post('/accounts/:id/start', (req, res) => {
+  const { id } = req.params;
+  if (clients.has(id)) return res.json({ started: true, alreadyRunning: true });
+  const client = createSessionClient(id);
+  clients.set(id, client);
+  client.initialize().catch((err) => {
+    console.error(`[whatsapp-web-service] initialize failed for ${id}:`, err.message);
+    clients.delete(id);
+  });
+  res.json({ started: true });
+});
+
+app.post('/accounts/:id/stop', async (req, res) => {
+  const client = clients.get(req.params.id);
+  if (client) {
+    await client.destroy().catch((err) => console.error('[whatsapp-web-service] destroy failed:', err.message));
+    clients.delete(req.params.id);
+  }
+  res.json({ stopped: true });
+});
+
+app.post('/accounts/:id/logout', async (req, res) => {
+  const client = clients.get(req.params.id);
+  if (client) {
+    await client.logout().catch((err) => console.error('[whatsapp-web-service] logout failed:', err.message));
+    await client.destroy().catch(() => {});
+    clients.delete(req.params.id);
+  }
+  res.json({ loggedOut: true });
+});
+
+app.post('/accounts/:id/send', async (req, res) => {
+  const client = clients.get(req.params.id);
+  if (!client) return res.status(409).json({ error: 'This account has no active session — connect it first.' });
+  const { waChatId, body } = req.body;
+  try {
+    // Confirmed live: for a chat with no prior history, sendMessage()
+    // can resolve to undefined (not a rejection) even though WhatsApp
+    // genuinely delivers the message — whatsapp-web.js just fails to
+    // resolve a Message object back for the confirmation. Treating that
+    // as a hard failure would report a real send as failed to the user;
+    // waMessageId comes back null instead (the DB column allows it —
+    // ON CONFLICT dedup only matters when we do have a real id).
+    const message = await client.sendMessage(waChatId, body);
+    res.json({ waMessageId: message?.id?._serialized || null });
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
+});
+
+app.post('/accounts/:id/send-to-number', async (req, res) => {
+  const client = clients.get(req.params.id);
+  if (!client) return res.status(409).json({ error: 'This account has no active session — connect it first.' });
+  const { phone, body } = req.body;
+  const waChatId = `${phone.replace(/\D/g, '')}@c.us`;
+  try {
+    // Deliberately skips client.getNumberId()'s pre-registration check —
+    // confirmed live (and a well-documented whatsapp-web.js compatibility
+    // gap: github.com/pedroslopez/whatsapp-web.js issues #1291/#3438/
+    // #1814) that WhatsApp Web app updates periodically break its
+    // internal Store.QueryExist binding, throwing a minified internal
+    // error ("r") well before ever reaching sendMessage.
+    //
+    // Also confirmed live: sendMessage() to a number with no prior chat
+    // history can resolve to undefined even though WhatsApp genuinely
+    // delivers the message — the library just fails to resolve a
+    // confirmation object, not the send itself. So an undefined result
+    // here is NOT treated as failure (same as /send) — same honest
+    // posture WhatsAppTab.tsx's own official-channel UI already takes
+    // ("the synchronous response only ever reflects 'sent', not real
+    // delivery"). A message to a genuinely unregistered number will
+    // still show as sent with no further confirmation; there's no
+    // reliable synchronous way to tell the two cases apart right now.
+    const message = await client.sendMessage(waChatId, body);
+    res.json({ waId: waChatId, waChatId, waMessageId: message?.id?._serialized || null });
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
+});
+
+app.listen(PORT, () => {
+  console.log(`[whatsapp-web-service] listening on http://localhost:${PORT}`);
+});

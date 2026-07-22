@@ -1,0 +1,20 @@
+{
+  "name": "whatsapp-web-service",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Standalone Puppeteer/whatsapp-web.js session service for AI CEO's internal/low-volume WhatsApp Web channel (Phase 62). Deliberately outside the npm workspace — kept isolated from the main app's dependency tree given Puppeteer/Chromium's heavy, platform-specific footprint. Owns only session lifecycle and message send/receive; all business logic (CRM linking, activity logs, sockets) lives in the main API, which this service calls back into.",
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "whatsapp-web.js": "^1.26.0",
+    "qrcode": "^1.5.4",
+    "dotenv": "^16.4.5"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

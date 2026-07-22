@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Users, IndianRupee, Facebook, MessageCircle, Bot } from 'lucide-react';
+import { Users, IndianRupee, Facebook, MessageCircle, Smartphone, Bot } from 'lucide-react';
 import { ClientsPage } from '@/pages/ClientsPage';
 import { DealsBoard } from '@/pages/DealsBoard';
 import { MetaAdsTab } from '@/components/crm/MetaAdsTab';
 import { WhatsAppTab } from '@/components/crm/WhatsAppTab';
+import { WhatsAppWebTab } from '@/components/crm/WhatsAppWebTab';
 import { ConversionEngineTab } from '@/components/crm/ConversionEngineTab';
 
-type CrmTab = 'contacts' | 'deals' | 'meta' | 'whatsapp' | 'conversion-engine';
+type CrmTab = 'contacts' | 'deals' | 'meta' | 'whatsapp' | 'whatsapp-web' | 'conversion-engine';
 
 export function CrmPage() {
   const [searchParams] = useSearchParams();
@@ -15,7 +16,7 @@ export function CrmPage() {
 
   useEffect(() => {
     const requested = searchParams.get('tab');
-    if (requested === 'meta' || requested === 'whatsapp' || requested === 'conversion-engine') {
+    if (requested === 'meta' || requested === 'whatsapp' || requested === 'whatsapp-web' || requested === 'conversion-engine') {
       setTab(requested);
     }
   }, [searchParams]);
@@ -31,6 +32,7 @@ export function CrmPage() {
             { key: 'deals', label: 'Deals', icon: IndianRupee },
             { key: 'meta', label: 'Meta Ads', icon: Facebook },
             { key: 'whatsapp', label: 'WhatsApp', icon: MessageCircle },
+            { key: 'whatsapp-web', label: 'WhatsApp Web', icon: Smartphone },
             { key: 'conversion-engine', label: 'Conversion Engine', icon: Bot },
           ] as const
         ).map(({ key, label, icon: Icon }) => (
@@ -55,6 +57,8 @@ export function CrmPage() {
         <MetaAdsTab />
       ) : tab === 'whatsapp' ? (
         <WhatsAppTab />
+      ) : tab === 'whatsapp-web' ? (
+        <WhatsAppWebTab />
       ) : (
         <ConversionEngineTab />
       )}
