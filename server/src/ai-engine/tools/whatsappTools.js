@@ -24,7 +24,7 @@ export const whatsappTools = [
     parameters: { type: 'object', properties: {} },
     handler: async (_args, ctx) => {
       const { rows } = await query(
-        `SELECT c.name, c.whatsapp_name, c.company, c.phone, c.phone_confirmed, c.city, c.status, c.source, c.notes,
+        `SELECT c.name, c.whatsapp_name, c.company, c.phone, c.phone_confirmed, c.city, c.preferred_language, c.status, c.source, c.notes,
                 c.ai_services_interested, c.ai_summary,
                 (SELECT string_agg(content, ' | ' ORDER BY created_at DESC) FROM (
                    SELECT content, created_at FROM client_activities WHERE client_id = c.id ORDER BY created_at DESC LIMIT 3
@@ -41,18 +41,20 @@ export const whatsappTools = [
       const realName = client.name && client.name !== 'New WhatsApp Lead' ? client.name : null;
       const hasRequirement = client.ai_summary && client.ai_summary !== 'No specific requirement mentioned yet';
       return {
-        content: `Name: ${realName || `not given yet${client.whatsapp_name ? ` (their WhatsApp display name is "${client.whatsapp_name}", but that is not necessarily their real name — still ask)` : ''}`}. Phone: ${client.phone_confirmed ? client.phone : 'not confirmed by the lead yet'}. City: ${client.city || 'not provided yet'}. Requirement: ${hasRequirement ? client.ai_summary : 'not established yet — still need to find out what they actually want'}.${client.ai_services_interested ? ` Services discussed: ${client.ai_services_interested}.` : ''} Company: ${client.company || 'unknown'}. Status: ${client.status}. Source: ${client.source || 'unknown'}.${client.recent_activity ? ` Recent activity: ${client.recent_activity}.` : ''}`,
+        content: `Preferred language: ${client.preferred_language || 'not asked yet'}. Name: ${realName || `not given yet${client.whatsapp_name ? ` (their WhatsApp display name is "${client.whatsapp_name}", but that is not necessarily their real name — still ask)` : ''}`}. Phone: ${client.phone_confirmed ? client.phone : 'not confirmed by the lead yet'}. City: ${client.city || 'not provided yet'}. Requirement: ${hasRequirement ? client.ai_summary : 'not established yet — still need to find out what they actually want'}.${client.ai_services_interested ? ` Services discussed: ${client.ai_services_interested}.` : ''} Company: ${client.company || 'unknown'}. Status: ${client.status}. Source: ${client.source || 'unknown'}.${client.recent_activity ? ` Recent activity: ${client.recent_activity}.` : ''}`,
       };
     },
   },
   {
     name: 'save_lead_details',
     description:
-      "Call this the moment the lead tells you their name, a phone number to contact them on, or their city — with whichever of those they just gave you (don't wait until you have all of them). Only pass the fields actually provided in their message. No email is collected.",
+      "Call this the moment the lead tells you their preferred language, their own personal name, a phone number to contact them on, their city, or their company/project/business name — with whichever of those they just gave you (don't wait until you have all of them). Only pass the fields actually provided in their message. IMPORTANT: `name` is ONLY the lead's own personal name (a person's name, e.g. 'Vaahith') — a business, brand, project, or company name (e.g. 'Anatorix') always goes in `company`, never in `name`, even if they answered a question like \"what's the name of your project/company\". No email is collected.",
     parameters: {
       type: 'object',
       properties: {
-        name: { type: 'string', description: "The lead's full name, if they just gave it" },
+        preferredLanguage: { type: 'string', description: 'The language they said they want to chat in (e.g. "English", "Tamil", "Hindi"), if they just told you' },
+        name: { type: 'string', description: "The lead's own personal name — a person's name, never a business/company/project name" },
+        company: { type: 'string', description: 'The name of their business, company, or project, if they just gave it' },
         phone: { type: 'string', description: 'A phone number the lead gave you to contact them on, if they just gave one' },
         city: { type: 'string', description: "The lead's city, if they just gave it" },
       },
@@ -61,9 +63,17 @@ export const whatsappTools = [
       const fields = [];
       const values = [];
       let i = 1;
+      if (args.preferredLanguage) {
+        fields.push(`preferred_language = $${++i}`);
+        values.push(args.preferredLanguage);
+      }
       if (args.name) {
         fields.push(`name = $${++i}`);
         values.push(args.name);
+      }
+      if (args.company) {
+        fields.push(`company = $${++i}`);
+        values.push(args.company);
       }
       if (args.phone) {
         fields.push(`phone = $${++i}`, `phone_confirmed = true`);
@@ -73,7 +83,7 @@ export const whatsappTools = [
         fields.push(`city = $${++i}`);
         values.push(args.city);
       }
-      if (fields.length === 0) return { content: 'Nothing to save — no name, phone, or city was provided.' };
+      if (fields.length === 0) return { content: 'Nothing to save — no language, name, company, phone, or city was provided.' };
       await query(`UPDATE clients SET ${fields.join(', ')}, updated_at = now() WHERE id = $1`, [ctx.clientId, ...values]);
       return { content: `Saved: ${Object.keys(args).filter((k) => args[k]).join(', ')}.` };
     },
