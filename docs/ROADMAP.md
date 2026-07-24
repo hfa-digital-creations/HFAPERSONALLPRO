@@ -3340,6 +3340,18 @@ The first "it builds and curl returns 200" version of the embedded iframe was no
 
 **Verified live**: real conversation exchanges confirmed the phone-not-email ask, the graceful non-pushy decline handling, and the corrected working-hours-only-when-asked behavior from Phase 64 still holding — all through the actual production WhatsApp event pipeline, on a real second phone.
 
+## What "Phase 66 built" means concretely — WhatsApp name vs. real name, four required lead details, a clearer detail page
+
+**Scope**: three more pieces of live-testing feedback. WhatsApp's own display name (often a nickname, e.g. "VAAH7TH 🐏") was being used to pre-fill the CRM's real `name` field and then silently overwritten once the lead gave their actual name — losing the original WhatsApp identity in the process. Name, phone, city, and requirement needed to be treated as genuinely required, with the AI circling back if a lead initially declined rather than dropping it forever (Phase 65's "accept a decline gracefully" was too permissive). And the Contacts detail page was confusing — dense AI-scoring numbers up front, no city/services/requirement shown at all despite Phase 64-65 already capturing them.
+
+**WhatsApp name kept separate from the real name**: new `clients.whatsapp_name` column (migration `054_client_whatsapp_name.sql`). `createLeadFromContact` now always starts `name` as an explicit `'New WhatsApp Lead'` placeholder and stores the WhatsApp push name into `whatsapp_name` instead — `name` only ever gets a real value once the lead actually gives one via `save_lead_details`. `get_client_context` treats the placeholder the same as a null name (not a real answer), and surfaces `whatsapp_name` to the AI as context without letting it substitute for asking.
+
+**Four required details, not optional asks**: the system prompt now frames name/phone/city/requirement as required for every lead — understanding what they need is listed as one of the four, not a separate nice-to-have. When a lead declines or brushes off a question, the AI accepts it gracefully in the moment (still no double-pushing in one breath) but is now instructed to circle back and ask again later in the same conversation rather than permanently dropping it, since a team member genuinely needs these details.
+
+**City added end-to-end**: `clients.city` now flows through `clients.controller.js`'s create/update schema and column map (previously only reachable by direct SQL), with a City field in the detail page's edit form.
+
+**Contacts detail page redesigned for clarity**: a new "What They Need" card — services as tags, plus the plain-language requirement — now sits prominently near the top, ahead of the more technical "Lead Scoring" card (renamed from "AI Insights," and no longer duplicating the same summary text underneath its score/conversion numbers). The header shows the real name (or an honest "Name not given yet" instead of a raw placeholder string) with the WhatsApp display name as a small subtitle only when it differs, and an unconfirmed phone number is flagged inline rather than looking identical to a confirmed one.
+
 ## Explicitly not built yet
 
 Payroll (12), Support Tickets (13), and the entire Work OS module
