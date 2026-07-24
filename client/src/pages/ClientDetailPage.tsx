@@ -19,6 +19,7 @@ import {
   X,
   Trash2,
   Sparkles,
+  ClipboardList,
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { confirmAction } from '@/store/confirm.store';
@@ -30,9 +31,12 @@ import { Input } from '@/components/ui/Input';
 interface Client {
   id: string;
   name: string;
+  whatsapp_name: string | null;
   company: string | null;
   email: string | null;
   phone: string | null;
+  phone_confirmed: boolean;
+  city: string | null;
   status: 'lead' | 'active' | 'paused' | 'churned';
   notes: string | null;
   address: string | null;
@@ -43,6 +47,7 @@ interface Client {
   ai_lead_score: number | null;
   ai_conversion_probability: number | null;
   ai_summary: string | null;
+  ai_services_interested: string | null;
   ai_recommended_owner_id: string | null;
   ai_recommended_owner_reason: string | null;
   ai_follow_up_hours: number | null;
@@ -51,6 +56,8 @@ interface Client {
   ai_first_message: string | null;
   ai_insights_generated_at: string | null;
 }
+
+const PLACEHOLDER_NAME = 'New WhatsApp Lead';
 
 interface Activity {
   id: string;
@@ -176,6 +183,7 @@ export function ClientDetailPage() {
       company: data.client.company ?? '',
       email: data.client.email ?? '',
       phone: data.client.phone ?? '',
+      city: data.client.city ?? '',
       address: data.client.address ?? '',
       website: data.client.website ?? '',
       source: data.client.source ?? '',
@@ -192,6 +200,7 @@ export function ClientDetailPage() {
       company: form.company || undefined,
       email: form.email || undefined,
       phone: form.phone || undefined,
+      city: form.city || undefined,
       address: form.address || undefined,
       website: form.website || undefined,
       source: form.source || undefined,
@@ -222,9 +231,16 @@ export function ClientDetailPage() {
       <div className="flex items-start justify-between">
         <div>
           <div className="flex items-center gap-3">
-            <h1 className="text-xl font-semibold text-slate-100">{client.name}</h1>
+            <h1 className={`text-xl font-semibold ${client.name === PLACEHOLDER_NAME ? 'text-slate-500 italic' : 'text-slate-100'}`}>
+              {client.name === PLACEHOLDER_NAME ? 'Name not given yet' : client.name}
+            </h1>
             <span className={`rounded-full px-2 py-1 text-xs ${STATUS_STYLES[client.status]}`}>{client.status}</span>
           </div>
+          {/* WhatsApp's own display name (often a nickname, not their real
+              name) is shown separately — never used as the main name. */}
+          {client.whatsapp_name && client.whatsapp_name !== client.name && (
+            <p className="text-xs text-slate-500">WhatsApp name: {client.whatsapp_name}</p>
+          )}
           {client.company && <p className="text-sm text-slate-500">{client.company}</p>}
         </div>
         {!editing && (
@@ -262,6 +278,7 @@ export function ClientDetailPage() {
                 <Input placeholder="Company" value={form.company || ''} onChange={(e) => setForm({ ...form, company: e.target.value })} />
                 <Input placeholder="Email" value={form.email || ''} onChange={(e) => setForm({ ...form, email: e.target.value })} />
                 <Input placeholder="Phone" value={form.phone || ''} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+                <Input placeholder="City" value={form.city || ''} onChange={(e) => setForm({ ...form, city: e.target.value })} />
                 <Input placeholder="Address" value={form.address || ''} onChange={(e) => setForm({ ...form, address: e.target.value })} />
                 <Input placeholder="Website" value={form.website || ''} onChange={(e) => setForm({ ...form, website: e.target.value })} />
                 <Input placeholder="Source (referral, ads...)" value={form.source || ''} onChange={(e) => setForm({ ...form, source: e.target.value })} />
@@ -291,6 +308,14 @@ export function ClientDetailPage() {
                 {client.phone && (
                   <p className="flex items-center gap-2">
                     <Phone size={14} className="text-slate-500" /> {client.phone}
+                    {!client.phone_confirmed && (
+                      <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] text-amber-400">not confirmed</span>
+                    )}
+                  </p>
+                )}
+                {client.city && (
+                  <p className="flex items-center gap-2">
+                    <MapPin size={14} className="text-slate-500" /> {client.city}
                   </p>
                 )}
                 {client.website && (
@@ -315,16 +340,38 @@ export function ClientDetailPage() {
                   </p>
                 )}
                 {client.notes && <p className="border-t border-surface-border pt-2 text-slate-400">{client.notes}</p>}
-                {!client.email && !client.phone && !client.website && !client.address && (
+                {!client.email && !client.phone && !client.city && !client.website && !client.address && (
                   <p className="text-slate-500">No contact details yet — click Edit to add some.</p>
                 )}
               </div>
             )}
           </Card>
 
+          {(client.ai_services_interested || client.ai_summary) && (
+            <Card>
+              <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-200">
+                <ClipboardList size={14} /> What They Need
+              </h2>
+              {client.ai_services_interested && (
+                <div className="mb-3 flex flex-wrap gap-1.5">
+                  {client.ai_services_interested.split(',').map((s) => (
+                    <span key={s} className="rounded-full bg-accent/15 px-2.5 py-1 text-xs text-accent-hover">
+                      {s.trim()}
+                    </span>
+                  ))}
+                </div>
+              )}
+              <p className="text-sm text-slate-300">
+                {client.ai_summary && client.ai_summary !== 'No specific requirement mentioned yet'
+                  ? client.ai_summary
+                  : 'Not established yet — nothing specific from them so far.'}
+              </p>
+            </Card>
+          )}
+
           <Card>
             <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-200">
-              <Sparkles size={14} /> AI Insights
+              <Sparkles size={14} /> Lead Scoring
             </h2>
             {!client.ai_insights_generated_at ? (
               <div className="space-y-2">
@@ -349,7 +396,6 @@ export function ClientDetailPage() {
                     <p className="text-lg font-semibold text-slate-100">{client.ai_conversion_probability}%</p>
                   </div>
                 </div>
-                {client.ai_summary && <p className="text-slate-300">{client.ai_summary}</p>}
                 <div>
                   <p className="text-xs text-slate-500">Recommended Owner</p>
                   <p className="text-slate-300">

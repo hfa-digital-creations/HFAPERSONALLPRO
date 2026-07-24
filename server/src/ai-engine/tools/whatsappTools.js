@@ -20,11 +20,12 @@ export const whatsappTools = [
   {
     name: 'get_client_context',
     description:
-      "Look up this lead's CRM record — name, city, phone (and whether it's confirmed as a real number the lead gave you, vs. just an auto-detected WhatsApp id), status, source campaign, company, and recent activity notes — to answer questions with real context and know what's still missing before asking for it.",
+      "Look up this lead's CRM record — name, city, phone (and whether it's confirmed as a real number the lead gave you, vs. just an auto-detected WhatsApp id), requirement, status, source campaign, company, and recent activity notes — to answer questions with real context and know which of the four required details (name, phone, city, requirement) are still missing before asking for them.",
     parameters: { type: 'object', properties: {} },
     handler: async (_args, ctx) => {
       const { rows } = await query(
-        `SELECT c.name, c.company, c.phone, c.phone_confirmed, c.city, c.status, c.source, c.notes,
+        `SELECT c.name, c.whatsapp_name, c.company, c.phone, c.phone_confirmed, c.city, c.status, c.source, c.notes,
+                c.ai_services_interested, c.ai_summary,
                 (SELECT string_agg(content, ' | ' ORDER BY created_at DESC) FROM (
                    SELECT content, created_at FROM client_activities WHERE client_id = c.id ORDER BY created_at DESC LIMIT 3
                  ) recent) AS recent_activity
@@ -33,8 +34,14 @@ export const whatsappTools = [
       );
       const client = rows[0];
       if (!client) return { content: 'No CRM record found for this contact.' };
+      // "New WhatsApp Lead" is a placeholder the CRM fills in automatically
+      // on lead creation, not a real name the lead actually gave — treated
+      // as "still missing" here, same as a null name, so the AI doesn't
+      // mistake it for an already-known real name.
+      const realName = client.name && client.name !== 'New WhatsApp Lead' ? client.name : null;
+      const hasRequirement = client.ai_summary && client.ai_summary !== 'No specific requirement mentioned yet';
       return {
-        content: `Name: ${client.name || 'unknown'}. Phone: ${client.phone_confirmed ? client.phone : 'not confirmed by the lead yet'}. City: ${client.city || 'not provided yet'}. Company: ${client.company || 'unknown'}. Status: ${client.status}. Source: ${client.source || 'unknown'}.${client.recent_activity ? ` Recent activity: ${client.recent_activity}.` : ''}`,
+        content: `Name: ${realName || `not given yet${client.whatsapp_name ? ` (their WhatsApp display name is "${client.whatsapp_name}", but that is not necessarily their real name — still ask)` : ''}`}. Phone: ${client.phone_confirmed ? client.phone : 'not confirmed by the lead yet'}. City: ${client.city || 'not provided yet'}. Requirement: ${hasRequirement ? client.ai_summary : 'not established yet — still need to find out what they actually want'}.${client.ai_services_interested ? ` Services discussed: ${client.ai_services_interested}.` : ''} Company: ${client.company || 'unknown'}. Status: ${client.status}. Source: ${client.source || 'unknown'}.${client.recent_activity ? ` Recent activity: ${client.recent_activity}.` : ''}`,
       };
     },
   },

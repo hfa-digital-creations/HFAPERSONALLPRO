@@ -43,14 +43,19 @@ async function findClientIdByPhone(phone) {
 // pseudo-number as "the phone number" in the Contacts tab was actively
 // misleading — it's an internal WhatsApp id, not a callable number, and
 // nothing before this fix stopped it from being stored as one. When it
-// isn't reliable, clients.phone is left null (not populated with the
-// pseudo-number) until the lead actually confirms a real number via
-// save_lead_details; same reasoning for name — the pseudo-number was
-// also the fallback lead name when WhatsApp gave no push name.
-async function createLeadFromContact(name, phone, phoneIsReliable) {
+// isn't reliable, clients.phone is left null until the lead actually
+// confirms a real number via save_lead_details.
+//
+// whatsappName is WhatsApp's own push name/nickname (often not a real
+// name at all, e.g. "VAAH7TH 🐏") — kept in its own column so it's never
+// lost, but never used to pre-fill clients.name, which is reserved for
+// the real name the lead actually gives while texting (also via
+// save_lead_details). name starts as a clear placeholder instead of
+// silently reusing whatsappName or the phone pseudo-number.
+async function createLeadFromContact(whatsappName, phone, phoneIsReliable) {
   const { rows } = await query(
-    `INSERT INTO clients (name, phone, status, source, phone_confirmed) VALUES ($1, $2, 'lead', 'whatsapp_web', $3) RETURNING id`,
-    [name || (phoneIsReliable ? phone : 'New WhatsApp Lead'), phoneIsReliable ? phone : null, phoneIsReliable]
+    `INSERT INTO clients (name, whatsapp_name, phone, status, source, phone_confirmed) VALUES ($1, $2, $3, 'lead', 'whatsapp_web', $4) RETURNING id`,
+    ['New WhatsApp Lead', whatsappName || null, phoneIsReliable ? phone : null, phoneIsReliable]
   );
   return rows[0].id;
 }
