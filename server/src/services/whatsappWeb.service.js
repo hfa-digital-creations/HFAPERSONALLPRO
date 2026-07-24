@@ -35,14 +35,22 @@ async function findClientIdByPhone(phone) {
 // Only called from the inbound path with autoCreateLead:true — an
 // outbound automation send to a not-yet-messaged number (sendMessageByPhone)
 // does NOT create a lead from this, since that's this app reaching out,
-// not someone messaging in. phoneIsReliable marks whether `phone` is a
-// real dialable number (a normal @c.us contact) or a WhatsApp "LID"
-// pseudo-number (see whatsappTools.js#save_lead_details) — only the
-// latter needs the AI to actually ask the lead to confirm a real number.
+// not someone messaging in.
+//
+// phoneIsReliable marks whether `phone` is a real dialable number (a
+// normal @c.us contact) or a WhatsApp "LID" pseudo-number (see
+// whatsappTools.js#save_lead_details). Confirmed live: displaying that
+// pseudo-number as "the phone number" in the Contacts tab was actively
+// misleading — it's an internal WhatsApp id, not a callable number, and
+// nothing before this fix stopped it from being stored as one. When it
+// isn't reliable, clients.phone is left null (not populated with the
+// pseudo-number) until the lead actually confirms a real number via
+// save_lead_details; same reasoning for name — the pseudo-number was
+// also the fallback lead name when WhatsApp gave no push name.
 async function createLeadFromContact(name, phone, phoneIsReliable) {
   const { rows } = await query(
     `INSERT INTO clients (name, phone, status, source, phone_confirmed) VALUES ($1, $2, 'lead', 'whatsapp_web', $3) RETURNING id`,
-    [name || phone, phone, phoneIsReliable]
+    [name || (phoneIsReliable ? phone : 'New WhatsApp Lead'), phoneIsReliable ? phone : null, phoneIsReliable]
   );
   return rows[0].id;
 }
@@ -63,9 +71,18 @@ export async function updateAccountStatus(accountId, status, { phoneNumber, qrCo
 }
 
 export async function getOrCreateContact(accountId, waId, { name, phone, isBusiness = false, autoCreateLead = false } = {}) {
-  let clientId = await findClientIdByPhone(phone);
-  if (!clientId && autoCreateLead && phone) {
-    clientId = await createLeadFromContact(name, phone, !waId.endsWith('@lid'));
+  // Check this contact's own already-linked client first — for an
+  // unreliable-phone (@lid) contact, clients.phone is deliberately left
+  // null (see createLeadFromContact), so findClientIdByPhone alone would
+  // find nothing on every later message and keep auto-creating a fresh
+  // duplicate lead each time without this check.
+  const { rows: existingRows } = await query(
+    `SELECT client_id FROM whatsapp_web_contacts WHERE whatsapp_web_account_id = $1 AND wa_id = $2`,
+    [accountId, waId]
+  );
+  let clientId = existingRows[0]?.client_id || (await findClientIdByPhone(phone));
+  if (!clientId && autoCreateLead) {
+    clientId = await createLeadFromContact(name, phone, phone ? !waId.endsWith('@lid') : false);
   }
   const { rows } = await query(
     `INSERT INTO whatsapp_web_contacts (whatsapp_web_account_id, wa_id, name, phone, is_business, client_id)
