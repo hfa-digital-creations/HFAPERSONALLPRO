@@ -14,6 +14,8 @@ interface Client {
   company: string | null;
   email: string | null;
   phone: string | null;
+  city: string | null;
+  ai_summary: string | null;
   status: 'lead' | 'active' | 'paused' | 'churned';
   source: string | null;
   next_follow_up_date: string | null;
@@ -93,7 +95,9 @@ export function ClientsPage() {
         !term ||
         c.name.toLowerCase().includes(term) ||
         c.company?.toLowerCase().includes(term) ||
-        c.email?.toLowerCase().includes(term);
+        c.email?.toLowerCase().includes(term) ||
+        c.phone?.toLowerCase().includes(term) ||
+        c.city?.toLowerCase().includes(term);
       const matchesStatus = statusFilter === 'all' || c.status === statusFilter;
       return matchesSearch && matchesStatus;
     });
@@ -173,13 +177,15 @@ export function ClientsPage() {
       </div>
 
       {view === 'list' ? (
-        <Card className="p-0">
-          <table className="w-full text-left text-sm">
+        <Card className="overflow-x-auto p-0">
+          <table className="w-full min-w-[900px] text-left text-sm">
             <thead className="border-b border-surface-border text-xs uppercase text-slate-500">
               <tr>
                 <th className="px-4 py-3">Name</th>
                 <th className="px-4 py-3">Company</th>
-                <th className="px-4 py-3">Email</th>
+                <th className="px-4 py-3">Phone</th>
+                <th className="px-4 py-3">City</th>
+                <th className="px-4 py-3">Requirement</th>
                 <th className="px-4 py-3">Follow-up</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3"></th>
@@ -188,14 +194,14 @@ export function ClientsPage() {
             <tbody>
               {isLoading && (
                 <tr>
-                  <td className="px-4 py-4 text-slate-500" colSpan={6}>
+                  <td className="px-4 py-4 text-slate-500" colSpan={8}>
                     Loading…
                   </td>
                 </tr>
               )}
               {!isLoading && filtered.length === 0 && (
                 <tr>
-                  <td className="px-4 py-4 text-slate-500" colSpan={6}>
+                  <td className="px-4 py-4 text-slate-500" colSpan={8}>
                     No clients match. {data?.clients.length === 0 && 'Add your first one above.'}
                   </td>
                 </tr>
@@ -208,7 +214,11 @@ export function ClientsPage() {
                 >
                   <td className="px-4 py-3 text-slate-200">{c.name}</td>
                   <td className="px-4 py-3 text-slate-400">{c.company || '—'}</td>
-                  <td className="px-4 py-3 text-slate-400">{c.email || '—'}</td>
+                  <td className="px-4 py-3 text-slate-400">{c.phone || '—'}</td>
+                  <td className="px-4 py-3 text-slate-400">{c.city || '—'}</td>
+                  <td className="max-w-[240px] truncate px-4 py-3 text-slate-400" title={c.ai_summary || undefined}>
+                    {c.ai_summary || '—'}
+                  </td>
                   <td className="px-4 py-3">
                     {c.next_follow_up_date ? (
                       <span
@@ -267,7 +277,8 @@ export function ClientsPage() {
                           <Trash2 size={12} />
                         </button>
                       </div>
-                      <p className="mt-1 text-xs text-slate-500">{c.company || 'No company'}</p>
+                      <p className="mt-1 text-xs text-slate-500">{c.company || c.phone || 'No company'}</p>
+                      {c.ai_summary && <p className="mt-1 truncate text-xs text-slate-500">{c.ai_summary}</p>}
                       {c.next_follow_up_date && (
                         <p
                           className={`mt-2 flex items-center gap-1 text-xs ${
