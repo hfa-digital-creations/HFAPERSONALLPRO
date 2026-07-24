@@ -101,6 +101,20 @@ export async function getOrCreateContact(accountId, waId, { name, phone, isBusin
      RETURNING *`,
     [accountId, waId, name || null, phone || null, isBusiness, clientId]
   );
+
+  // Keeps clients.whatsapp_name in sync with WhatsApp's own current
+  // display name whenever it's known — not just at initial lead
+  // creation. Needed because msg.getContact() (the source of `name`) is
+  // a best-effort call that can silently fail on any given message (see
+  // whatsapp-web-service/src/index.js) — if that happens to be the very
+  // first message that creates the lead, whatsapp_name would otherwise
+  // stay permanently null even though a later message does resolve it.
+  if (clientId && name) {
+    await query(`UPDATE clients SET whatsapp_name = $2 WHERE id = $1 AND whatsapp_name IS DISTINCT FROM $2`, [
+      clientId,
+      name,
+    ]);
+  }
   return rows[0];
 }
 
