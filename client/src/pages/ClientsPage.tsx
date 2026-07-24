@@ -16,6 +16,7 @@ interface Client {
   phone: string | null;
   city: string | null;
   ai_summary: string | null;
+  ai_services_interested: string | null;
   status: 'lead' | 'active' | 'paused' | 'churned';
   source: string | null;
   next_follow_up_date: string | null;
@@ -178,13 +179,14 @@ export function ClientsPage() {
 
       {view === 'list' ? (
         <Card className="overflow-x-auto p-0">
-          <table className="w-full min-w-[900px] text-left text-sm">
+          <table className="w-full min-w-[1050px] text-left text-sm">
             <thead className="border-b border-surface-border text-xs uppercase text-slate-500">
               <tr>
                 <th className="px-4 py-3">Name</th>
                 <th className="px-4 py-3">Company</th>
                 <th className="px-4 py-3">Phone</th>
                 <th className="px-4 py-3">City</th>
+                <th className="px-4 py-3">Services</th>
                 <th className="px-4 py-3">Requirement</th>
                 <th className="px-4 py-3">Follow-up</th>
                 <th className="px-4 py-3">Status</th>
@@ -194,14 +196,14 @@ export function ClientsPage() {
             <tbody>
               {isLoading && (
                 <tr>
-                  <td className="px-4 py-4 text-slate-500" colSpan={8}>
+                  <td className="px-4 py-4 text-slate-500" colSpan={9}>
                     Loading…
                   </td>
                 </tr>
               )}
               {!isLoading && filtered.length === 0 && (
                 <tr>
-                  <td className="px-4 py-4 text-slate-500" colSpan={8}>
+                  <td className="px-4 py-4 text-slate-500" colSpan={9}>
                     No clients match. {data?.clients.length === 0 && 'Add your first one above.'}
                   </td>
                 </tr>
@@ -216,6 +218,9 @@ export function ClientsPage() {
                   <td className="px-4 py-3 text-slate-400">{c.company || '—'}</td>
                   <td className="px-4 py-3 text-slate-400">{c.phone || '—'}</td>
                   <td className="px-4 py-3 text-slate-400">{c.city || '—'}</td>
+                  <td className="max-w-[180px] truncate px-4 py-3 text-slate-400" title={c.ai_services_interested || undefined}>
+                    {c.ai_services_interested || '—'}
+                  </td>
                   <td className="max-w-[240px] truncate px-4 py-3 text-slate-400" title={c.ai_summary || undefined}>
                     {c.ai_summary || '—'}
                   </td>

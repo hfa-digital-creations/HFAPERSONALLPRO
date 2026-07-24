@@ -17,8 +17,10 @@ ${activities.length ? activities.map((a) => `- [${a.type}] ${a.content} (${a.cre
 Candidate salespeople (id, name, current open-lead count):
 ${candidates.map((c) => `- ${c.id}: ${c.name} (${c.currentLeadCount} open leads)`).join('\n')}
 
+IMPORTANT for "summary": describe ONLY what the lead has actually said they need — their real requirement, project, or question. Never describe their disposition, mood, or whether they said "yes"/"no"/declined to answer, and never mention them being unresponsive, uninterested, or rejecting outreach. If nothing concrete about their needs has come up yet, say exactly "No specific requirement mentioned yet" instead of describing their behavior.
+
 Respond with ONLY valid JSON, no markdown fences, no commentary, in exactly this shape:
-{"leadScore": <0-100 integer, likelihood this lead is worth pursuing>, "conversionProbability": <0-100 integer, estimated chance of converting to a paying client>, "summary": "<2-3 sentence plain-language summary of this lead>", "recommendedOwnerId": "<uuid from the candidate list above, or null if none fit>", "recommendedOwnerReason": "<1 sentence, reference workload if relevant>", "followUpHours": <integer 1-720, hours from now to follow up>, "followUpReason": "<1 sentence>", "firstMessage": "<a ready-to-send first outreach message, 2-4 sentences, matching the lead's likely context>"}`;
+{"leadScore": <0-100 integer, likelihood this lead is worth pursuing>, "conversionProbability": <0-100 integer, estimated chance of converting to a paying client>, "summary": "<2-3 sentence plain-language description of this lead's actual requirement — never their disposition or negative responses, see instruction above>", "servicesInterested": "<short comma-separated list of the specific service(s) they've asked about, e.g. 'Website Development, Digital Marketing' — or empty string if none mentioned yet>", "recommendedOwnerId": "<uuid from the candidate list above, or null if none fit>", "recommendedOwnerReason": "<1 sentence, reference workload if relevant>", "followUpHours": <integer 1-720, hours from now to follow up>, "followUpReason": "<1 sentence>", "firstMessage": "<a ready-to-send first outreach message, 2-4 sentences, matching the lead's likely context>"}`;
 }
 
 function clamp(value, min, max, fallback) {
@@ -36,8 +38,16 @@ export async function generateLeadInsights(clientId, requestedByUserId) {
   if (!client) throw new ApiError(404, 'Client not found');
 
   const [{ rows: activities }, { rows: metaRows }, { rows: userRows }] = await Promise.all([
+    // Excludes this same function's own "AI insights generated" notes —
+    // confirmed live that once this runs on every inbound WhatsApp
+    // message (Phase 64), those self-referential notes crowded out the
+    // last 5 slots within a handful of messages, leaving the prompt with
+    // no real conversation content to summarize at all. A higher LIMIT
+    // (10, not 5) gives more real context to work with too.
     query(
-      `SELECT type, content, created_at FROM client_activities WHERE client_id = $1 ORDER BY created_at DESC LIMIT 5`,
+      `SELECT type, content, created_at FROM client_activities
+       WHERE client_id = $1 AND content NOT LIKE 'AI insights generated%'
+       ORDER BY created_at DESC LIMIT 10`,
       [clientId]
     ),
     query(
@@ -89,6 +99,7 @@ export async function generateLeadInsights(clientId, requestedByUserId) {
   const followUpHours = clamp(parsed.followUpHours, 1, 720, 24);
   const followUpReason = parsed.followUpReason || null;
   const summary = parsed.summary || null;
+  const servicesInterested = parsed.servicesInterested || null;
   const firstMessage = parsed.firstMessage || null;
 
   const { rows: updated } = await query(
@@ -96,6 +107,7 @@ export async function generateLeadInsights(clientId, requestedByUserId) {
        ai_lead_score = $2,
        ai_conversion_probability = $3,
        ai_summary = $4,
+       ai_services_interested = $10,
        ai_recommended_owner_id = $5,
        ai_recommended_owner_reason = $6,
        ai_follow_up_hours = $7::int,
@@ -106,7 +118,7 @@ export async function generateLeadInsights(clientId, requestedByUserId) {
        updated_at = now()
      WHERE id = $1
      RETURNING *`,
-    [clientId, leadScore, conversionProbability, summary, recommendedOwnerId, recommendedOwnerReason, followUpHours, followUpReason, firstMessage]
+    [clientId, leadScore, conversionProbability, summary, recommendedOwnerId, recommendedOwnerReason, followUpHours, followUpReason, firstMessage, servicesInterested]
   );
 
   await query(
