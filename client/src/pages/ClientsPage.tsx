@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/Input';
 interface Client {
   id: string;
   name: string;
+  whatsapp_name: string | null;
   company: string | null;
   email: string | null;
   phone: string | null;
@@ -95,6 +96,7 @@ export function ClientsPage() {
       const matchesSearch =
         !term ||
         c.name.toLowerCase().includes(term) ||
+        c.whatsapp_name?.toLowerCase().includes(term) ||
         c.company?.toLowerCase().includes(term) ||
         c.email?.toLowerCase().includes(term) ||
         c.phone?.toLowerCase().includes(term) ||
@@ -179,10 +181,11 @@ export function ClientsPage() {
 
       {view === 'list' ? (
         <Card className="overflow-x-auto p-0">
-          <table className="w-full min-w-[1050px] text-left text-sm">
+          <table className="w-full min-w-[1200px] text-left text-sm">
             <thead className="border-b border-surface-border text-xs uppercase text-slate-500">
               <tr>
                 <th className="px-4 py-3">Name</th>
+                <th className="px-4 py-3">WhatsApp Name</th>
                 <th className="px-4 py-3">Company</th>
                 <th className="px-4 py-3">Phone</th>
                 <th className="px-4 py-3">City</th>
@@ -196,14 +199,14 @@ export function ClientsPage() {
             <tbody>
               {isLoading && (
                 <tr>
-                  <td className="px-4 py-4 text-slate-500" colSpan={9}>
+                  <td className="px-4 py-4 text-slate-500" colSpan={10}>
                     Loading…
                   </td>
                 </tr>
               )}
               {!isLoading && filtered.length === 0 && (
                 <tr>
-                  <td className="px-4 py-4 text-slate-500" colSpan={9}>
+                  <td className="px-4 py-4 text-slate-500" colSpan={10}>
                     No clients match. {data?.clients.length === 0 && 'Add your first one above.'}
                   </td>
                 </tr>
@@ -214,7 +217,10 @@ export function ClientsPage() {
                   onClick={() => navigate(`/crm/${c.id}`)}
                   className="cursor-pointer border-b border-surface-border last:border-0 hover:bg-surface"
                 >
-                  <td className="px-4 py-3 text-slate-200">{c.name}</td>
+                  <td className={`px-4 py-3 ${c.name === 'New WhatsApp Lead' ? 'italic text-slate-500' : 'text-slate-200'}`}>
+                    {c.name === 'New WhatsApp Lead' ? 'Name not given yet' : c.name}
+                  </td>
+                  <td className="px-4 py-3 text-slate-400">{c.whatsapp_name || '—'}</td>
                   <td className="px-4 py-3 text-slate-400">{c.company || '—'}</td>
                   <td className="px-4 py-3 text-slate-400">{c.phone || '—'}</td>
                   <td className="px-4 py-3 text-slate-400">{c.city || '—'}</td>
