@@ -20,11 +20,11 @@ export const whatsappTools = [
   {
     name: 'get_client_context',
     description:
-      "Look up this lead's CRM record — name, email, city, status, source campaign, company, and recent activity notes — to answer questions with real context and know which of name/email/city are still missing before asking for them.",
+      "Look up this lead's CRM record — name, city, phone (and whether it's confirmed as a real number the lead gave you, vs. just an auto-detected WhatsApp id), status, source campaign, company, and recent activity notes — to answer questions with real context and know what's still missing before asking for it.",
     parameters: { type: 'object', properties: {} },
     handler: async (_args, ctx) => {
       const { rows } = await query(
-        `SELECT c.name, c.company, c.email, c.city, c.status, c.source, c.notes,
+        `SELECT c.name, c.company, c.phone, c.phone_confirmed, c.city, c.status, c.source, c.notes,
                 (SELECT string_agg(content, ' | ' ORDER BY created_at DESC) FROM (
                    SELECT content, created_at FROM client_activities WHERE client_id = c.id ORDER BY created_at DESC LIMIT 3
                  ) recent) AS recent_activity
@@ -34,19 +34,19 @@ export const whatsappTools = [
       const client = rows[0];
       if (!client) return { content: 'No CRM record found for this contact.' };
       return {
-        content: `Name: ${client.name || 'unknown'}. Email: ${client.email || 'not provided yet'}. City: ${client.city || 'not provided yet'}. Company: ${client.company || 'unknown'}. Status: ${client.status}. Source: ${client.source || 'unknown'}.${client.recent_activity ? ` Recent activity: ${client.recent_activity}.` : ''}`,
+        content: `Name: ${client.name || 'unknown'}. Phone: ${client.phone_confirmed ? client.phone : 'not confirmed by the lead yet'}. City: ${client.city || 'not provided yet'}. Company: ${client.company || 'unknown'}. Status: ${client.status}. Source: ${client.source || 'unknown'}.${client.recent_activity ? ` Recent activity: ${client.recent_activity}.` : ''}`,
       };
     },
   },
   {
     name: 'save_lead_details',
     description:
-      "Call this the moment the lead tells you their name, email address, or city — with whichever of those they just gave you (don't wait until you have all three). Only pass the fields actually provided in their message.",
+      "Call this the moment the lead tells you their name, a phone number to contact them on, or their city — with whichever of those they just gave you (don't wait until you have all of them). Only pass the fields actually provided in their message. No email is collected.",
     parameters: {
       type: 'object',
       properties: {
         name: { type: 'string', description: "The lead's full name, if they just gave it" },
-        email: { type: 'string', description: "The lead's email address, if they just gave it" },
+        phone: { type: 'string', description: 'A phone number the lead gave you to contact them on, if they just gave one' },
         city: { type: 'string', description: "The lead's city, if they just gave it" },
       },
     },
@@ -58,15 +58,15 @@ export const whatsappTools = [
         fields.push(`name = $${++i}`);
         values.push(args.name);
       }
-      if (args.email) {
-        fields.push(`email = $${++i}`);
-        values.push(args.email);
+      if (args.phone) {
+        fields.push(`phone = $${++i}`, `phone_confirmed = true`);
+        values.push(args.phone);
       }
       if (args.city) {
         fields.push(`city = $${++i}`);
         values.push(args.city);
       }
-      if (fields.length === 0) return { content: 'Nothing to save — no name, email, or city was provided.' };
+      if (fields.length === 0) return { content: 'Nothing to save — no name, phone, or city was provided.' };
       await query(`UPDATE clients SET ${fields.join(', ')}, updated_at = now() WHERE id = $1`, [ctx.clientId, ...values]);
       return { content: `Saved: ${Object.keys(args).filter((k) => args[k]).join(', ')}.` };
     },
