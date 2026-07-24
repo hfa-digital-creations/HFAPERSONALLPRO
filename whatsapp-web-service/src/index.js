@@ -98,8 +98,32 @@ function createSessionClient(accountId) {
       const messageType = SUPPORTED_TYPES[msg.type];
       if (!messageType) return; // unsupported type (sticker/poll/location/...) — deferred scope, not a bug
 
-      const chat = await msg.getChat();
-      const contact = await msg.getContact();
+      // Deliberately NOT calling msg.getChat()/msg.getContact() for the
+      // essential fields — confirmed live (wwebjs/whatsapp-web.js#201838,
+      // a currently-open upstream bug tied to a recent WhatsApp Web
+      // update) that both throw the same internal "r" error against the
+      // live app version, silently dropping every inbound message before
+      // it could ever be recorded. msg.from/author/id/body/type are
+      // already plain properties on the event payload itself — no
+      // additional Store lookup needed. isGroup is derived from the
+      // '@g.us' suffix WhatsApp always uses for group chat ids; for a
+      // group, msg.from IS the chat id and msg.author is the actual
+      // sender within it (msg.author is empty/undefined for a 1:1 chat).
+      const isGroup = msg.from.endsWith('@g.us');
+      const waChatId = msg.from;
+      const waId = isGroup ? msg.author : msg.from;
+
+      // A nice-to-have only — best-effort, non-fatal if it hits the same
+      // broken binding. contactPhone always has a real value regardless
+      // (derived from waId itself, not from this call).
+      let contactName = null;
+      try {
+        const contact = await msg.getContact();
+        contactName = contact.pushname || contact.name || null;
+      } catch {
+        // swallowed — the message is still recorded correctly without a
+        // display name; whatsappWeb.service.js falls back to phone/wa_id.
+      }
 
       let mediaBase64 = null;
       let mediaMimeType = null;
@@ -114,12 +138,12 @@ function createSessionClient(accountId) {
       }
 
       await callMainApi(`/accounts/${accountId}/message`, {
-        waChatId: chat.id._serialized,
-        waId: contact.id._serialized,
-        contactName: contact.pushname || contact.name || null,
-        contactPhone: contact.number || null,
-        isGroup: chat.isGroup,
-        chatName: chat.isGroup ? chat.name : null,
+        waChatId,
+        waId,
+        contactName,
+        contactPhone: waId?.split('@')[0] || null,
+        isGroup,
+        chatName: null, // needs msg.getChat(), currently broken upstream — chats.name stays null, UI falls back to contact name/phone
         waMessageId: msg.id._serialized,
         messageType,
         body: msg.body || null,
