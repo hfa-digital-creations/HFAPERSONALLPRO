@@ -20,11 +20,11 @@ export const whatsappTools = [
   {
     name: 'get_client_context',
     description:
-      "Look up this lead's CRM record — status, source campaign, company, and recent activity notes — to answer questions with real context instead of guessing.",
+      "Look up this lead's CRM record — name, email, city, status, source campaign, company, and recent activity notes — to answer questions with real context and know which of name/email/city are still missing before asking for them.",
     parameters: { type: 'object', properties: {} },
     handler: async (_args, ctx) => {
       const { rows } = await query(
-        `SELECT c.name, c.company, c.status, c.source, c.notes,
+        `SELECT c.name, c.company, c.email, c.city, c.status, c.source, c.notes,
                 (SELECT string_agg(content, ' | ' ORDER BY created_at DESC) FROM (
                    SELECT content, created_at FROM client_activities WHERE client_id = c.id ORDER BY created_at DESC LIMIT 3
                  ) recent) AS recent_activity
@@ -34,8 +34,41 @@ export const whatsappTools = [
       const client = rows[0];
       if (!client) return { content: 'No CRM record found for this contact.' };
       return {
-        content: `Name: ${client.name || 'unknown'}. Company: ${client.company || 'unknown'}. Status: ${client.status}. Source: ${client.source || 'unknown'}.${client.recent_activity ? ` Recent activity: ${client.recent_activity}.` : ''}`,
+        content: `Name: ${client.name || 'unknown'}. Email: ${client.email || 'not provided yet'}. City: ${client.city || 'not provided yet'}. Company: ${client.company || 'unknown'}. Status: ${client.status}. Source: ${client.source || 'unknown'}.${client.recent_activity ? ` Recent activity: ${client.recent_activity}.` : ''}`,
       };
+    },
+  },
+  {
+    name: 'save_lead_details',
+    description:
+      "Call this the moment the lead tells you their name, email address, or city — with whichever of those they just gave you (don't wait until you have all three). Only pass the fields actually provided in their message.",
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: "The lead's full name, if they just gave it" },
+        email: { type: 'string', description: "The lead's email address, if they just gave it" },
+        city: { type: 'string', description: "The lead's city, if they just gave it" },
+      },
+    },
+    handler: async (args, ctx) => {
+      const fields = [];
+      const values = [];
+      let i = 1;
+      if (args.name) {
+        fields.push(`name = $${++i}`);
+        values.push(args.name);
+      }
+      if (args.email) {
+        fields.push(`email = $${++i}`);
+        values.push(args.email);
+      }
+      if (args.city) {
+        fields.push(`city = $${++i}`);
+        values.push(args.city);
+      }
+      if (fields.length === 0) return { content: 'Nothing to save — no name, email, or city was provided.' };
+      await query(`UPDATE clients SET ${fields.join(', ')}, updated_at = now() WHERE id = $1`, [ctx.clientId, ...values]);
+      return { content: `Saved: ${Object.keys(args).filter((k) => args[k]).join(', ')}.` };
     },
   },
   {

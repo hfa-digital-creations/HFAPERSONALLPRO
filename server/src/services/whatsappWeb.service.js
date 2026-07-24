@@ -16,13 +16,7 @@ import { env } from '../config/env.js';
 // whatsappWebhook.controller.js#findClientIdByPhone (the official
 // channel) — duplicated rather than imported since that function isn't
 // exported and this module is deliberately kept independent of the
-// official channel's files. Unlike the official channel (hooked to Meta
-// Lead Ads, where every inbound message is by definition a business
-// lead), this does NOT auto-create a new client for an unmatched
-// contact — a personal/ops WhatsApp number gets messages from family,
-// personal contacts, wrong numbers, etc., and auto-creating CRM leads
-// for all of them would just be noise. An unmatched contact's
-// client_id simply stays NULL until a user manually links it.
+// official channel's files.
 async function findClientIdByPhone(phone) {
   if (!phone) return null;
   const digits = phone.replace(/\D/g, '');
@@ -32,6 +26,22 @@ async function findClientIdByPhone(phone) {
     [digits.slice(-10)]
   );
   return rows[0]?.id || null;
+}
+
+// Per an explicit user decision reversing Phase 62's original "don't
+// auto-create, this is a personal/ops number" caution: every real person
+// who messages the connected number should become a tracked lead, same
+// "search existing, else create" shape as metaLeads.service.js#ingestLead.
+// Only called from the inbound path with autoCreateLead:true — an
+// outbound automation send to a not-yet-messaged number (sendMessageByPhone)
+// does NOT create a lead from this, since that's this app reaching out,
+// not someone messaging in.
+async function createLeadFromContact(name, phone) {
+  const { rows } = await query(
+    `INSERT INTO clients (name, phone, status, source) VALUES ($1, $2, 'lead', 'whatsapp_web') RETURNING id`,
+    [name || phone, phone]
+  );
+  return rows[0].id;
 }
 
 export async function updateAccountStatus(accountId, status, { phoneNumber, qrCode } = {}) {
@@ -49,8 +59,11 @@ export async function updateAccountStatus(accountId, status, { phoneNumber, qrCo
   return account;
 }
 
-export async function getOrCreateContact(accountId, waId, { name, phone, isBusiness = false } = {}) {
-  const clientId = await findClientIdByPhone(phone);
+export async function getOrCreateContact(accountId, waId, { name, phone, isBusiness = false, autoCreateLead = false } = {}) {
+  let clientId = await findClientIdByPhone(phone);
+  if (!clientId && autoCreateLead && phone) {
+    clientId = await createLeadFromContact(name, phone);
+  }
   const { rows } = await query(
     `INSERT INTO whatsapp_web_contacts (whatsapp_web_account_id, wa_id, name, phone, is_business, client_id)
      VALUES ($1, $2, $3, $4, $5, $6)

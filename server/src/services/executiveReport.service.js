@@ -16,10 +16,19 @@ function todayIso() {
 // which nothing in this WhatsApp roadmap ever touched.
 export async function buildDailySummary() {
   const today = todayIso();
-  const [dashboard, campaigns, employees] = await Promise.all([
+  const [dashboard, campaigns, employees, whatsappLeadsResult] = await Promise.all([
     fetchMetaLeadsDashboard(),
     fetchCampaignAnalytics({ since: today, until: today }),
     getEmployeePerformanceReport({ since: today, until: today }),
+    // Per an explicit user request: the daily report should also cover
+    // leads captured through WhatsApp Web auto-lead-creation, not just
+    // Meta Ads — a separate source, so a separate section rather than
+    // folding it into the Meta Ads line above.
+    query(
+      `SELECT name, phone, ai_summary FROM clients
+       WHERE source = 'whatsapp_web' AND created_at::date = CURRENT_DATE
+       ORDER BY created_at DESC`
+    ),
   ]);
 
   const dateLabel = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -33,11 +42,16 @@ export async function buildDailySummary() {
     ? employees.rows.map((r) => `${r.name}: ${r.leadsHandled} handled, ${r.converted} converted`).join('; ')
     : 'No leads assigned today.';
 
+  const whatsappLeadsLine = whatsappLeadsResult.rows.length
+    ? whatsappLeadsResult.rows.map((r) => `${r.name} (${r.phone})${r.ai_summary ? ` — ${r.ai_summary}` : ''}`).join('\n')
+    : 'No new WhatsApp leads today.';
+
   return (
     `Daily Business Digest — ${dateLabel}\n\n` +
     `Meta Ads Leads: ${dashboard.todayLeads} today, ${dashboard.thisWeekLeads} this week, ${dashboard.totalLeads} total.\n\n` +
     `Campaign Performance (today): ${campaignLine}\n\n` +
-    `Salesperson Performance (today): ${employeeLine}`
+    `Salesperson Performance (today): ${employeeLine}\n\n` +
+    `New WhatsApp Leads Today (${whatsappLeadsResult.rows.length}):\n${whatsappLeadsLine}`
   );
 }
 
