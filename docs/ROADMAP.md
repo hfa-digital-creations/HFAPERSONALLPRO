@@ -3431,6 +3431,16 @@ on what's already built:**
   need real third-party API credentials and business accounts (Meta
   Business verification, a payment gateway merchant account) that don't
   exist here and shouldn't be faked.
+- **AI Call Agent** (auto-dial a lead's phone and hold an AI conversation
+  when no WhatsApp is available, Phase 69's ask): needs a real telephony
+  provider account (Twilio/Vonage/etc.) with its own phone number and
+  credentials — confirmed via a full codebase search that none exist here.
+  Held off per explicit user decision rather than faked. There's also a
+  real detection gap underneath it even once a provider exists: this
+  app's WhatsApp integration already deliberately skips WhatsApp's own
+  number-registration check due to a known upstream bug, so "does this
+  number have WhatsApp" has no clean signal to trigger the fallback on
+  yet either.
 - **Actual n8n workflow definitions**: the n8n *infrastructure* is up
   (Phase 3), but a real workflow (e.g. "invoice paid → email receipt")
   needs working SMTP credentials to verify against.
