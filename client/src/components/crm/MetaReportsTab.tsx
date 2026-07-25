@@ -13,7 +13,8 @@ type ReportType =
   | 'employee-performance'
   | 'conversion-funnel'
   | 'revenue-by-campaign'
-  | 'lead-source-analysis';
+  | 'lead-source-analysis'
+  | 'lead-submissions';
 
 const REPORT_LABELS: Record<ReportType, string> = {
   'leads-over-time': 'Leads Over Time',
@@ -22,6 +23,7 @@ const REPORT_LABELS: Record<ReportType, string> = {
   'conversion-funnel': 'Conversion Funnel',
   'revenue-by-campaign': 'Revenue by Campaign',
   'lead-source-analysis': 'Lead Source Analysis',
+  'lead-submissions': 'Lead Submissions',
 };
 
 interface MetaAdAccount {
@@ -76,11 +78,13 @@ export function MetaReportsTab() {
     ...(reportType === 'leads-over-time' ? { groupBy } : {}),
     ...(reportType === 'lead-source-analysis' ? { sourceDimension } : {}),
     ...(reportType === 'campaign-performance' ? { adAccountId: adAccountId || undefined, search: search || undefined } : {}),
+    ...(reportType === 'lead-submissions' ? { search: search || undefined } : {}),
   };
 
   const { data, isLoading } = useQuery<ReportResponse>({
     queryKey: ['meta-report', reportType, filters],
     queryFn: async () => (await api.get(`/crm/meta/reports/${reportType}`, { params: filters })).data,
+    refetchInterval: 60000,
   });
 
   const columns = data?.columns || [];
@@ -174,6 +178,13 @@ export function MetaReportsTab() {
                 <Input placeholder="Search campaign name…" value={search} onChange={(e) => setSearch(e.target.value)} />
               </div>
             </>
+          )}
+
+          {reportType === 'lead-submissions' && (
+            <div className="min-w-[160px] flex-1">
+              <label className="mb-1 block text-xs text-slate-500">Search</label>
+              <Input placeholder="Search name, email, phone, campaign…" value={search} onChange={(e) => setSearch(e.target.value)} />
+            </div>
           )}
 
           <Button variant="outline" onClick={() => downloadFile(exportUrl('csv'), `${reportType}-${since}-to-${until}.csv`)}>

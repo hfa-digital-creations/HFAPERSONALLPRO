@@ -17,6 +17,25 @@ interface MetaAdAccount {
   status: string | null;
 }
 
+interface MetaAccount {
+  id: string;
+  name: string;
+  status: string;
+  last_campaign_sync_at: string | null;
+  last_campaign_sync_status: string | null;
+}
+
+function timeAgo(iso: string | null) {
+  if (!iso) return null;
+  const diffMs = Date.now() - new Date(iso).getTime();
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
+
 interface CampaignRow {
   id: string;
   campaignId: string;
@@ -82,17 +101,24 @@ export function MetaCampaignAnalyticsTab() {
   const [campaignId, setCampaignId] = useState('');
   const [search, setSearch] = useState('');
 
-  const { data: accountsData } = useQuery<{ adAccounts: MetaAdAccount[] }>({
+  const { data: accountsData } = useQuery<{ adAccounts: MetaAdAccount[]; accounts: MetaAccount[] }>({
     queryKey: ['meta-accounts'],
     queryFn: async () => (await api.get('/crm/meta/accounts')).data,
+    refetchInterval: 60000,
   });
   const adAccounts = accountsData?.adAccounts || [];
+  const metaAccounts = accountsData?.accounts || [];
 
   const filters = { since, until, adAccountId: adAccountId || undefined, campaignId: campaignId || undefined, search: search || undefined };
 
+  // A background job now auto-syncs every 3h (metaCampaignSync.job.js) —
+  // refetching here means an already-open tab picks that up on its own
+  // instead of only ever showing what was loaded on mount, matching the
+  // Overview tab's existing live-feed pattern.
   const { data, isLoading } = useQuery<AnalyticsResponse>({
     queryKey: ['meta-campaign-analytics', filters],
     queryFn: async () => (await api.get('/crm/meta/campaigns/analytics', { params: filters })).data,
+    refetchInterval: 60000,
   });
 
   const syncCampaigns = useMutation({
@@ -111,8 +137,29 @@ export function MetaCampaignAnalyticsTab() {
   // separate list endpoint.
   const campaignOptions = useMemo(() => campaigns.map((c) => ({ id: c.id, name: c.name })), [campaigns]);
 
+  const revokedAccounts = metaAccounts.filter((a) => a.status === 'revoked');
+  const syncTimestamps = metaAccounts
+    .map((a) => a.last_campaign_sync_at)
+    .filter((v): v is string => !!v)
+    .sort();
+  const mostRecentSync = syncTimestamps[syncTimestamps.length - 1];
+  const anySyncFailed = metaAccounts.some((a) => a.last_campaign_sync_status === 'failed');
+
   return (
     <div className="space-y-6">
+      {revokedAccounts.length > 0 && (
+        <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs text-red-300">
+          {revokedAccounts.map((a) => a.name).join(', ')} — Meta connection needs to be reconnected. Data has stopped syncing for this account.
+        </div>
+      )}
+      {revokedAccounts.length === 0 && anySyncFailed && (
+        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-300">
+          The last automatic sync failed for one or more accounts — data below may be stale. Try "Sync Campaigns" manually.
+        </div>
+      )}
+      {mostRecentSync && (
+        <p className="text-xs text-slate-500">Last synced {timeAgo(mostRecentSync)} — auto-syncs every 3 hours.</p>
+      )}
       <Card>
         <div className="flex flex-wrap items-end gap-3">
           <div>

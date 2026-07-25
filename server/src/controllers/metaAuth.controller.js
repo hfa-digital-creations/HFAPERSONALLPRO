@@ -163,7 +163,16 @@ export const handleCallback = asyncHandler(async (req, res) => {
 
 export const listAccounts = asyncHandler(async (req, res) => {
   const [accounts, pages, adAccounts, forms] = await Promise.all([
-    query(`SELECT * FROM meta_accounts ORDER BY connected_at DESC`),
+    // last_campaign_sync_at/last_campaign_sync_status let the client show
+    // "last synced X ago" and a stale/failed warning on the Campaigns
+    // tab — previously nothing surfaced sync freshness or a silently
+    // expired token at all (see metaCampaignSync.job.js's own comment).
+    query(
+      `SELECT a.*,
+              (SELECT started_at FROM meta_sync_logs WHERE meta_account_id = a.id AND sync_type = 'campaigns' ORDER BY started_at DESC LIMIT 1) AS last_campaign_sync_at,
+              (SELECT status FROM meta_sync_logs WHERE meta_account_id = a.id AND sync_type = 'campaigns' ORDER BY started_at DESC LIMIT 1) AS last_campaign_sync_status
+       FROM meta_accounts a ORDER BY a.connected_at DESC`
+    ),
     query(
       `SELECT p.*, b.name AS business_name FROM meta_pages p LEFT JOIN meta_businesses b ON b.id = p.business_id ORDER BY p.connected_at DESC`
     ),

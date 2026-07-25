@@ -37,16 +37,15 @@ function resolveAnalyticsRange({ since, until }) {
 
 const syncBodySchema = z.object({ since: isoDate.optional(), until: isoDate.optional() });
 
-// POST /crm/meta/ad-accounts/:id/sync-campaigns — :id is meta_ad_accounts.id
-// (internal uuid, same convention as syncPageLeads's :pageId). Pulls
-// campaigns -> ad sets -> ads -> daily insights for the account, upserts
-// everything idempotently, and backfills meta_leads.ad_set_name now that
-// ad sets are actually synced (self-heals on every future sync too).
-export const syncCampaigns = asyncHandler(async (req, res) => {
-  const { rows: adAccountRows } = await query('SELECT * FROM meta_ad_accounts WHERE id = $1', [req.params.id]);
-  const adAccount = adAccountRows[0];
-  if (!adAccount) throw new ApiError(404, 'Ad account not found');
-
+// Core sync logic, pulled out of the HTTP handler so the scheduled
+// auto-sync job (metaCampaignSync.job.js) can call the exact same code
+// path as the manual "Sync Campaigns" button — one implementation, two
+// triggers, same as every other "shared core, thin wrappers" pattern in
+// this codebase (e.g. whatsappWebConversation.service.js#deliverReply).
+// Throws ApiError on any failure — callers decide how to handle it
+// (the HTTP handler re-throws to the client, the scheduled job catches
+// per-account so one account's failure doesn't block the others).
+export async function syncCampaignsForAdAccount(adAccount, { since, until } = {}) {
   const { rows: tokenRows } = await query(
     `SELECT encrypted_token FROM meta_tokens WHERE meta_account_id = $1 AND token_type = 'user' ORDER BY created_at DESC LIMIT 1`,
     [adAccount.meta_account_id]
@@ -54,7 +53,8 @@ export const syncCampaigns = asyncHandler(async (req, res) => {
   if (!tokenRows[0]) throw new ApiError(404, 'No stored access token for this account — reconnect the Meta account.');
   const userAccessToken = decrypt(tokenRows[0].encrypted_token);
 
-  const { since, until } = resolveSyncRange(syncBodySchema.parse(req.body || {}));
+  const range = resolveSyncRange({ since, until });
+  ({ since, until } = range);
 
   try {
     const campaigns = await getCampaigns(adAccount.ad_account_id, userAccessToken);
@@ -139,11 +139,33 @@ export const syncCampaigns = asyncHandler(async (req, res) => {
       `Synced ${campaigns.length} campaign(s), ${adSets.length} ad set(s), ${ads.length} ad(s), ${insightRows} insight-day row(s) for "${adAccount.name}" (${since}–${until}); backfilled ${backfilled} lead ad-set name(s).`
     );
 
-    res.json({ campaigns: campaigns.length, adSets: adSets.length, ads: ads.length, insightDays: insightRows, backfilledLeadAdSetNames: backfilled, range: { since, until } });
+    return { campaigns: campaigns.length, adSets: adSets.length, ads: ads.length, insightDays: insightRows, backfilledLeadAdSetNames: backfilled, range: { since, until } };
   } catch (err) {
+    // A Graph API auth error (expired/revoked user token) means every
+    // future sync for this meta_account will fail identically until
+    // reconnected — flip status here so the UI can surface "reconnect
+    // needed" instead of the account silently going stale forever with
+    // no visible signal (see the "not showing live data" root cause:
+    // there was previously no way to detect this at all).
+    if (/OAuthException|Error validating access token|session has expired|invalid.*token/i.test(err.message)) {
+      await query(`UPDATE meta_accounts SET status = 'revoked' WHERE id = $1`, [adAccount.meta_account_id]);
+    }
     await logSync(adAccount.meta_account_id, 'campaigns', 'failed', err.message);
     throw new ApiError(502, `Campaign sync failed: ${err.message}`);
   }
+}
+
+// POST /crm/meta/ad-accounts/:id/sync-campaigns — :id is meta_ad_accounts.id
+// (internal uuid, same convention as syncPageLeads's :pageId). Thin HTTP
+// wrapper around syncCampaignsForAdAccount — see that function for what
+// actually happens.
+export const syncCampaigns = asyncHandler(async (req, res) => {
+  const { rows: adAccountRows } = await query('SELECT * FROM meta_ad_accounts WHERE id = $1', [req.params.id]);
+  const adAccount = adAccountRows[0];
+  if (!adAccount) throw new ApiError(404, 'Ad account not found');
+
+  const result = await syncCampaignsForAdAccount(adAccount, syncBodySchema.parse(req.body || {}));
+  res.json(result);
 });
 
 const analyticsQuerySchema = z.object({

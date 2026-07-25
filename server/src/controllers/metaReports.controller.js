@@ -23,6 +23,7 @@ const REPORT_LABELS = {
   'conversion-funnel': 'Conversion Funnel',
   'revenue-by-campaign': 'Revenue by Campaign',
   'lead-source-analysis': 'Lead Source Analysis',
+  'lead-submissions': 'Lead Submissions',
 };
 
 function assertValidType(type) {

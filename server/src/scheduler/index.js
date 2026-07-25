@@ -47,6 +47,9 @@ export async function startScheduler() {
   const { register: registerDailyExecutiveReport } = await import('./jobs/dailyExecutiveReport.job.js');
   registerDailyExecutiveReport();
 
+  const { register: registerMetaCampaignSync } = await import('./jobs/metaCampaignSync.job.js');
+  registerMetaCampaignSync();
+
   for (const { name, cronExpression, task } of registeredJobs) {
     task.start();
     console.log(`[scheduler] started "${name}" (${cronExpression})`);

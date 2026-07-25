@@ -282,6 +282,66 @@ export async function getLeadSourceAnalysisReport({ since, until, sourceDimensio
   };
 }
 
+// Every other report here is an aggregate/count — this is the one that
+// surfaces the actual individual form submission, field by field.
+// custom_fields (the form's own custom questions, e.g. "budget range")
+// is flattened into one readable "key: value; key2: value2" string per
+// row rather than getting its own dynamic column-per-question, since
+// different forms ask different custom questions and the generic
+// column-driven CSV/PDF export (documents.service.js#generateReportPdfBuffer)
+// has no notion of a per-row-varying column set.
+function flattenCustomFields(customFields) {
+  const entries = Object.entries(customFields || {});
+  if (entries.length === 0) return null;
+  return entries.map(([k, v]) => `${k}: ${v}`).join('; ');
+}
+
+export async function getLeadSubmissionsReport({ since, until, search } = {}) {
+  const range = resolveDateRange({ since, until });
+  const params = [range.since, range.until];
+  let searchClause = '';
+  if (search) {
+    params.push(`%${search}%`);
+    searchClause = ` AND (l.full_name ILIKE $${params.length} OR l.email ILIKE $${params.length} OR l.phone ILIKE $${params.length} OR l.campaign_name ILIKE $${params.length})`;
+  }
+  const { rows } = await query(
+    `SELECT l.full_name, l.email, l.phone, l.city, l.company, l.campaign_name,
+            COALESCE(f.name, '(unknown form)') AS form_name, l.custom_fields,
+            COALESCE(l.created_time, l.synced_at) AS submitted_at
+     FROM meta_leads l
+     LEFT JOIN meta_lead_forms f ON f.id = l.form_id
+     WHERE COALESCE(l.created_time, l.synced_at)::date BETWEEN $1 AND $2${searchClause}
+     ORDER BY submitted_at DESC`,
+    params
+  );
+  const reportRows = rows.map((r) => ({
+    fullName: r.full_name || '(no name given)',
+    email: r.email,
+    phone: r.phone,
+    city: r.city,
+    company: r.company,
+    campaignName: r.campaign_name || '(unknown campaign)',
+    formName: r.form_name,
+    customAnswers: flattenCustomFields(r.custom_fields),
+    submittedAt: r.submitted_at,
+  }));
+  return {
+    range,
+    columns: [
+      { key: 'fullName', label: 'Name', width: 120 },
+      { key: 'email', label: 'Email', width: 140 },
+      { key: 'phone', label: 'Phone', width: 90 },
+      { key: 'city', label: 'City', width: 80 },
+      { key: 'company', label: 'Company', width: 100 },
+      { key: 'campaignName', label: 'Campaign', width: 130 },
+      { key: 'formName', label: 'Form', width: 110 },
+      { key: 'customAnswers', label: 'Other Answers', width: 200 },
+      { key: 'submittedAt', label: 'Submitted', width: 100 },
+    ],
+    rows: reportRows,
+  };
+}
+
 export const REPORT_TYPES = [
   'leads-over-time',
   'campaign-performance',
@@ -289,6 +349,7 @@ export const REPORT_TYPES = [
   'conversion-funnel',
   'revenue-by-campaign',
   'lead-source-analysis',
+  'lead-submissions',
 ];
 
 const REPORT_FNS = {
@@ -298,6 +359,7 @@ const REPORT_FNS = {
   'conversion-funnel': getConversionFunnelReport,
   'revenue-by-campaign': getRevenueByCampaignReport,
   'lead-source-analysis': getLeadSourceAnalysisReport,
+  'lead-submissions': getLeadSubmissionsReport,
 };
 
 export async function generateReport(type, params) {
