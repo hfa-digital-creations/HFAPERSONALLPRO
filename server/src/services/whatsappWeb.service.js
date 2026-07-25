@@ -167,14 +167,28 @@ export async function recordInboundMessage({
   // the transcript for free through the existing body column — no
   // separate transcript column or call-site changes needed.
   let effectiveBody = body;
-  if (!effectiveBody && mediaBuffer && messageType === 'audio') {
-    try {
-      const mimeType = (mediaMimeType || 'audio/ogg').split(';')[0].trim();
-      const transcript = await geminiProvider.transcribeAudio(mediaBuffer.toString('base64'), mimeType);
-      effectiveBody = transcript || '[Voice message — no speech detected]';
-    } catch (err) {
-      console.error('[whatsapp-web] voice transcription failed:', err.message);
-      effectiveBody = '[Voice message — transcription failed]';
+  if (!effectiveBody && messageType === 'audio') {
+    if (!mediaBuffer) {
+      // A currently-open whatsapp-web.js bug (wwebjs/whatsapp-web.js
+      // #201828/#201833, the same class of upstream break as #201838
+      // fixed in Phase 63 — confirmed live via
+      // whatsapp-web-service's own "media download failed: r" log line)
+      // means msg.downloadMedia() throws for every voice note against
+      // the current WhatsApp Web app version, so mediaBuffer never
+      // arrives here at all — there's no data to transcribe. Still
+      // giving this a real body (instead of leaving it null) means the
+      // AI gets a real turn to react to and the lead gets an actual
+      // reply asking them to type it instead, rather than silence.
+      effectiveBody = "[Voice message received, but the audio couldn't be downloaded — ask the lead to type their message instead.]";
+    } else {
+      try {
+        const mimeType = (mediaMimeType || 'audio/ogg').split(';')[0].trim();
+        const transcript = await geminiProvider.transcribeAudio(mediaBuffer.toString('base64'), mimeType);
+        effectiveBody = transcript || '[Voice message — no speech detected]';
+      } catch (err) {
+        console.error('[whatsapp-web] voice transcription failed:', err.message);
+        effectiveBody = '[Voice message — transcription failed]';
+      }
     }
   }
 
