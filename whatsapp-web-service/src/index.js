@@ -137,6 +137,26 @@ function createSessionClient(accountId) {
         }
       }
 
+      // Confirmed live: msg.id._serialized comes back undefined for every
+      // real inbound message in this environment (151 real messages
+      // recorded, 0 with a non-null wa_message_id) — the same class of
+      // WhatsApp-Web-internal shape drift as the getChat/getContact and
+      // downloadMedia breaks above, just silent until a reconnect's
+      // history-sync re-delivered a burst of old messages with no way to
+      // dedupe them (whatsappWeb.service.js's `ON CONFLICT
+      // (chat_id, wa_message_id) DO NOTHING` never matches on NULL,
+      // Postgres treats every NULL as distinct). msg.id.id is the raw
+      // per-message component `_serialized` is normally built from
+      // (fromMe + remote + id) — falling back to it, combined with the
+      // already-chat-scoped UNIQUE constraint, restores real dedup even
+      // though it isn't the full canonical serialized form. Logged once
+      // per message when the fallback is needed so the exact shape is
+      // visible if it ever needs a tighter fix.
+      const waMessageId = msg.id?._serialized || msg.id?.id || null;
+      if (!msg.id?._serialized) {
+        console.warn('[whatsapp-web-service] msg.id._serialized missing, falling back:', JSON.stringify(msg.id));
+      }
+
       await callMainApi(`/accounts/${accountId}/message`, {
         waChatId,
         waId,
@@ -144,7 +164,7 @@ function createSessionClient(accountId) {
         contactPhone: waId?.split('@')[0] || null,
         isGroup,
         chatName: null, // needs msg.getChat(), currently broken upstream — chats.name stays null, UI falls back to contact name/phone
-        waMessageId: msg.id._serialized,
+        waMessageId,
         messageType,
         body: msg.body || null,
         mediaBase64,
