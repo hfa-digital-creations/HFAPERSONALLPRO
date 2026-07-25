@@ -195,13 +195,23 @@ export const geminiProvider = {
   // using MediaRecorder (reuses the same pcmCapture.ts primitive the Live
   // path already relies on).
   async transcribeWav(base64Wav) {
+    return this.transcribeAudio(base64Wav, 'audio/wav');
+  },
+
+  // General-purpose sibling of transcribeWav — same one-shot
+  // generateContent call, but takes the real mimeType instead of
+  // hardcoding WAV, since Gemini natively accepts WAV/MP3/AIFF/AAC/OGG/
+  // FLAC directly (see transcribeWav's own comment). Added for WhatsApp
+  // voice notes, which whatsapp-web.js delivers as audio/ogg — no format
+  // conversion needed, just pass the real mimeType through.
+  async transcribeAudio(base64Audio, mimeType) {
     const response = await getClient().models.generateContent({
       model: env.aiEngine.geminiChatModel,
       contents: [
         {
           role: 'user',
           parts: [
-            { inlineData: { data: base64Wav, mimeType: 'audio/wav' } },
+            { inlineData: { data: base64Audio, mimeType } },
             { text: 'Transcribe this audio verbatim. If there is no discernible speech, respond with an empty string and nothing else.' },
           ],
         },
