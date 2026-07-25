@@ -20,7 +20,7 @@ import { notifyUser } from './notification.service.js';
 // whatsappTools.js) already has it at hand either way.
 export async function requestHumanHandoff(chat, clientId, reason) {
   const { rows } = await query(
-    `UPDATE whatsapp_web_chats SET status = 'pending_human', handed_off_at = now() WHERE id = $1 AND status = 'bot_active' RETURNING *`,
+    `UPDATE whatsapp_web_chats SET status = 'pending_human' WHERE id = $1 AND status = 'bot_active' RETURNING *`,
     [chat.id]
   );
   if (!rows[0]) return false;

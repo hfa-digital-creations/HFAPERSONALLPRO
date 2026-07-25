@@ -13,36 +13,6 @@ import { getIo } from '../sockets/index.js';
 // whatsappWeb.service.js#sendMessage instead of the Graph API.
 const HANDOFF_KEYWORDS = /\b(contract|legal|lawsuit|sue|refund|chargeback|discount|lowest price|negotiate|custom quote|cancel my)\b/i;
 
-// A handed-off chat previously had no way back to bot_active at all —
-// manual or automatic — so a lead whose assigned human never actually
-// replied (busy, missed the notification, or the chat is a stale
-// leftover from before a client record was lost, see
-// docs/ROADMAP.md Phase 68) went permanently silent even when they
-// messaged again days later. Checked at the top of every inbound turn
-// (event-driven off real activity) rather than a separate polling job —
-// the moment a lead who's been waiting messages again is exactly when
-// resuming matters.
-const HANDOFF_IDLE_RESUME_HOURS = 2;
-
-async function maybeAutoResume(chat) {
-  if (chat.status !== 'pending_human' && chat.status !== 'human_active') return chat;
-  if (!chat.handed_off_at) return chat; // pre-migration row with no timestamp — leave as-is rather than guess
-  const idleHours = (Date.now() - new Date(chat.handed_off_at).getTime()) / 3_600_000;
-  if (idleHours < HANDOFF_IDLE_RESUME_HOURS) return chat;
-
-  const { rows: humanReplyRows } = await query(
-    `SELECT 1 FROM whatsapp_web_messages WHERE chat_id = $1 AND sender_type = 'user' AND created_at > $2 LIMIT 1`,
-    [chat.id, chat.handed_off_at]
-  );
-  if (humanReplyRows[0]) return chat; // a human genuinely took it from here — stay out for good, don't second-guess them
-
-  const { rows } = await query(
-    `UPDATE whatsapp_web_chats SET status = 'bot_active', handed_off_at = NULL WHERE id = $1 RETURNING *`,
-    [chat.id]
-  );
-  return rows[0] || chat;
-}
-
 async function getRecentMessages(chatId, limit = 20) {
   const { rows } = await query(
     `SELECT sender_type, body, direction, created_at FROM whatsapp_web_messages
@@ -76,19 +46,7 @@ export async function deliverReply(chat, body) {
 // unlinked chats — same scoping Phase 62 already applied to CRM linking,
 // now also gating AI auto-reply).
 export async function handleInboundTurn(chat, clientId) {
-  if (chat.status === 'closed') return; // deliberate terminal state — never auto-resume
-
-  if (chat.status !== 'bot_active') {
-    const resumed = await maybeAutoResume(chat);
-    if (resumed.status !== 'bot_active') return; // still within the human's window, or a human already replied
-    chat = resumed;
-    if (clientId) {
-      await query(`INSERT INTO client_activities (client_id, type, content) VALUES ($1, 'whatsapp_web', $2)`, [
-        clientId,
-        `AI auto-resumed this WhatsApp conversation after ${HANDOFF_IDLE_RESUME_HOURS}h with no human reply since handoff.`,
-      ]);
-    }
-  }
+  if (chat.status !== 'bot_active') return; // pending_human/human_active/closed: AI stays out of it
 
   const history = await getRecentMessages(chat.id);
 

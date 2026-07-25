@@ -2,7 +2,6 @@ import { query } from '../config/db.js';
 import { uploadBuffer } from './storage.service.js';
 import { getIo } from '../sockets/index.js';
 import { env } from '../config/env.js';
-import { geminiProvider } from '../ai-engine/providers/gemini.provider.js';
 
 // Phase 62's "one shared place" — every write to whatsapp_web_* tables,
 // CRM linking, and socket emission happens here, whether the caller is
@@ -159,45 +158,12 @@ export async function recordInboundMessage({
     await uploadBuffer(mediaPath, mediaBuffer, mediaMimeType || 'application/octet-stream');
   }
 
-  // Voice notes arrive with no body/caption at all — left as-is, they'd
-  // flow into the AI's history as a blank turn (whatsappOrchestrator.js's
-  // `m.body || ''` mapping) and a human viewing the chat would see only
-  // "(audio)". Transcribing here, once, means every downstream consumer
-  // (AI auto-reply, the handoff-keyword check, the CRM chat view) gets
-  // the transcript for free through the existing body column — no
-  // separate transcript column or call-site changes needed.
-  let effectiveBody = body;
-  if (!effectiveBody && messageType === 'audio') {
-    if (!mediaBuffer) {
-      // A currently-open whatsapp-web.js bug (wwebjs/whatsapp-web.js
-      // #201828/#201833, the same class of upstream break as #201838
-      // fixed in Phase 63 — confirmed live via
-      // whatsapp-web-service's own "media download failed: r" log line)
-      // means msg.downloadMedia() throws for every voice note against
-      // the current WhatsApp Web app version, so mediaBuffer never
-      // arrives here at all — there's no data to transcribe. Still
-      // giving this a real body (instead of leaving it null) means the
-      // AI gets a real turn to react to and the lead gets an actual
-      // reply asking them to type it instead, rather than silence.
-      effectiveBody = "[Voice message received, but the audio couldn't be downloaded — ask the lead to type their message instead.]";
-    } else {
-      try {
-        const mimeType = (mediaMimeType || 'audio/ogg').split(';')[0].trim();
-        const transcript = await geminiProvider.transcribeAudio(mediaBuffer.toString('base64'), mimeType);
-        effectiveBody = transcript || '[Voice message — no speech detected]';
-      } catch (err) {
-        console.error('[whatsapp-web] voice transcription failed:', err.message);
-        effectiveBody = '[Voice message — transcription failed]';
-      }
-    }
-  }
-
   const { rows } = await query(
     `INSERT INTO whatsapp_web_messages (chat_id, wa_message_id, direction, sender_type, message_type, body, media_path, status)
      VALUES ($1, $2, 'inbound', 'contact', $3, $4, $5, 'delivered')
      ON CONFLICT (chat_id, wa_message_id) DO NOTHING
      RETURNING *`,
-    [chat.id, waMessageId || null, messageType, effectiveBody || null, mediaPath]
+    [chat.id, waMessageId || null, messageType, body || null, mediaPath]
   );
   const message = rows[0];
   if (!message) return null; // duplicate delivery of the same wa_message_id — nothing new to do
@@ -214,7 +180,7 @@ export async function recordInboundMessage({
   if (clientId) {
     logClientActivity(
       clientId,
-      `WhatsApp Web message from ${contactRows[0].name || 'contact'}: ${effectiveBody || `(${messageType})`}`
+      `WhatsApp Web message from ${contactRows[0].name || 'contact'}: ${body || `(${messageType})`}`
     ).catch((err) => console.error('[whatsapp-web] activity log failed:', err.message));
   }
 

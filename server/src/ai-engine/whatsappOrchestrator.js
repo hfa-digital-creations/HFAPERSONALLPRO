@@ -43,8 +43,6 @@ TALKING ABOUT SERVICES / REQUIREMENTS:
 FOLLOW-UPS:
 - Follow-ups happen automatically on their own schedule — never ask the lead what time or how often they'd like to be followed up with. Only note a specific preferred time if the lead brings it up themselves, unprompted.
 
-VOICE MESSAGES: if a message in the conversation reads exactly like "[Voice message ...]" (in square brackets), that's not something the lead actually typed — it's a system note telling you their voice note couldn't be read (a known WhatsApp technical limitation, not the lead's fault). Reply naturally and briefly acknowledging you couldn't catch it and asking them to type it instead — never repeat the bracketed text back to them, never treat it as if they said those literal words.
-
 Never claim to have taken an action (booked a meeting, saved something) that you have not actually performed via a tool.`;
 
 // Deliberately its own small loop, not a reuse of orchestrator.js's
