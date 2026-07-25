@@ -6,6 +6,8 @@ import { connectSocket } from '@/lib/socket';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Card } from '@/components/ui/Card';
+import { DataBackground } from '@/components/ui/DataBackground';
+import { CustomCursor } from '@/components/ui/CustomCursor';
 
 export function LoginPage() {
   const [email, setEmail] = useState('');
@@ -32,12 +34,12 @@ export function LoginPage() {
   }
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center bg-surface px-4 overflow-hidden">
-      {/* Ambient background glows */}
-      <div className="absolute top-[20%] left-[20%] w-[450px] h-[450px] rounded-full bg-glow-orange pointer-events-none z-0" />
-      <div className="absolute bottom-[20%] right-[20%] w-[400px] h-[400px] rounded-full bg-glow-orange pointer-events-none z-0 opacity-80" />
+    <div className="relative min-h-screen flex items-center justify-center p-4 bg-background overflow-hidden">
+      {/* Animated Data Background */}
+      <DataBackground />
+      <CustomCursor />
 
-      <Card className="relative w-full max-w-sm border-glow border-accent/10 bg-surface-raised/80 backdrop-blur-md z-10">
+      <Card className="w-full max-w-md p-8 relative z-10 bg-surface-raised border border-surface-border">
         <div className="mb-6 text-center">
           <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-orange-500 to-amber-500 font-extrabold text-lg text-white shadow-[0_0_20px_rgba(249,115,22,0.4)]">
             H

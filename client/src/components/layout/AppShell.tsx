@@ -1,21 +1,38 @@
-import { Outlet } from 'react-router-dom';
+import { useOutlet, useLocation } from 'react-router-dom';
+import { motion, AnimatePresence } from 'framer-motion';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { DataBackground } from '@/components/ui/DataBackground';
+import { CustomCursor } from '@/components/ui/CustomCursor';
 import { AiWidget } from '@/components/ai/AiWidget';
 
 export function AppShell() {
+  const location = useLocation();
+  const outlet = useOutlet();
   return (
-    <div className="relative flex h-screen bg-surface overflow-hidden">
-      {/* Ambient Orange & Amber Glow Backgrounds */}
-      <div className="absolute top-[-20%] right-[-10%] w-[600px] h-[600px] rounded-full bg-glow-orange pointer-events-none z-0" />
-      <div className="absolute bottom-[-15%] left-[20%] w-[500px] h-[500px] rounded-full bg-glow-orange pointer-events-none z-0 opacity-70" />
+    <div className="relative flex h-screen bg-background overflow-hidden">
+      {/* Animated Data Background */}
+      <DataBackground />
+      <CustomCursor />
 
+      {/* Main Layout */}
       <Sidebar />
       <div className="relative flex flex-1 flex-col overflow-hidden z-10">
         <Topbar />
-        <main className="scrollbar-thin flex-1 overflow-y-auto p-6">
-          <Outlet />
+        <main className="scrollbar-thin flex-1 overflow-y-auto overflow-x-hidden p-6 relative">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={location.pathname}
+              initial={{ opacity: 0, y: 15 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -15 }}
+              transition={{ duration: 0.3, ease: 'easeOut' }}
+              className="h-full w-full"
+            >
+              {outlet}
+            </motion.div>
+          </AnimatePresence>
         </main>
       </div>
       <ConfirmDialog />

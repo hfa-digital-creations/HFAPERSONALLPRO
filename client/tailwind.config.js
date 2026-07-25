@@ -5,6 +5,7 @@ export default {
   theme: {
     extend: {
       colors: {
+        background: 'var(--color-background)',
         surface: {
           DEFAULT: 'var(--color-surface-default)',
           raised: 'var(--color-surface-raised)',

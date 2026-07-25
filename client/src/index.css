@@ -3,9 +3,10 @@
 @tailwind utilities;
 
 :root {
-  --color-surface-default: #ffffff;
-  --color-surface-raised: #f8fafc;
-  --color-surface-border: #e2e8f0;
+  --color-background: #f1f5f9;
+  --color-surface-default: rgba(255, 255, 255, 0.4);
+  --color-surface-raised: rgba(255, 255, 255, 0.65);
+  --color-surface-border: rgba(255, 255, 255, 0.5);
   --color-text-slate-100: #0f172a;
   --color-text-slate-200: #1e293b;
   --color-text-slate-300: #334155;
@@ -19,9 +20,10 @@
 }
 
 html.dark {
-  --color-surface-default: #090807;
-  --color-surface-raised: #12100e;
-  --color-surface-border: #251e18;
+  --color-background: #090807;
+  --color-surface-default: rgba(18, 16, 14, 0.4);
+  --color-surface-raised: rgba(37, 30, 24, 0.5);
+  --color-surface-border: rgba(255, 255, 255, 0.08);
   --color-text-slate-100: #f8fafc;
   --color-text-slate-200: #e2e8f0;
   --color-text-slate-300: #cbd5e1;
@@ -42,7 +44,19 @@ html.dark {
   }
 
   body {
-    @apply bg-surface text-slate-200 antialiased;
+    background-color: var(--color-background);
+    @apply text-slate-200 antialiased;
+    cursor: none;
+  }
+
+  /* Hide cursor on interactive elements since we have a custom cursor */
+  a, button, [role="button"] {
+    cursor: none !important;
+  }
+
+  /* Allow text cursor for inputs */
+  input, textarea {
+    cursor: text;
   }
 
   ::selection {
@@ -131,4 +145,10 @@ html.dark {
   50% {
     box-shadow: 0 0 26px 8px rgba(249, 115, 22, 0.85);
   }
+}
+
+/* Glass UI Effects */
+.bg-surface, .bg-surface-raised {
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
 }
