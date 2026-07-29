@@ -1,4 +1,5 @@
 import { useOutlet, useLocation } from 'react-router-dom';
+import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
@@ -10,6 +11,7 @@ import { AiWidget } from '@/components/ai/AiWidget';
 export function AppShell() {
   const location = useLocation();
   const outlet = useOutlet();
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   return (
     <div className="relative flex h-screen bg-background overflow-hidden">
       {/* Animated Data Background */}
@@ -17,10 +19,16 @@ export function AppShell() {
       <CustomCursor />
 
       {/* Main Layout */}
-      <Sidebar />
+      {isMobileSidebarOpen && (
+        <div 
+          className="fixed inset-0 z-30 bg-black/60 backdrop-blur-sm md:hidden"
+          onClick={() => setIsMobileSidebarOpen(false)}
+        />
+      )}
+      <Sidebar isMobileOpen={isMobileSidebarOpen} setIsMobileOpen={setIsMobileSidebarOpen} />
       <div className="relative flex flex-1 flex-col overflow-hidden z-10">
-        <Topbar />
-        <main className="scrollbar-thin flex-1 overflow-y-auto overflow-x-hidden p-6 relative">
+        <Topbar toggleMobileSidebar={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)} />
+        <main className="scrollbar-thin flex-1 overflow-y-auto overflow-x-hidden p-4 md:p-6 relative">
           <AnimatePresence mode="wait">
             <motion.div
               key={location.pathname}

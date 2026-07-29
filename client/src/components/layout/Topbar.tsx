@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { LogOut, Sun, Moon, Bell } from 'lucide-react';
+import { LogOut, Sun, Moon, Bell, Menu } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/store/auth.store';
 import { api } from '@/lib/api';
@@ -23,7 +23,7 @@ function timeAgo(iso: string) {
   return `${Math.floor(hours / 24)}d ago`;
 }
 
-export function Topbar() {
+export function Topbar({ toggleMobileSidebar }: { toggleMobileSidebar: () => void }) {
   const { user, clearSession } = useAuthStore();
   const navigate = useNavigate();
   // index.html hardcodes class="dark" on <html> for the pre-login pages
@@ -70,11 +70,19 @@ export function Topbar() {
   }
 
   return (
-    <header className="flex h-16 items-center justify-between border-b border-surface-border bg-surface px-6 z-20">
-      <div>
-        <p className="text-sm text-slate-400">
-          {greeting()}, <span className="text-slate-100">{user?.name}</span>
-        </p>
+    <header className="flex h-16 items-center justify-between border-b border-surface-border bg-surface px-4 md:px-6 z-20">
+      <div className="flex items-center gap-3">
+        <button
+          onClick={toggleMobileSidebar}
+          className="md:hidden rounded-lg p-2 text-slate-400 hover:bg-surface-raised hover:text-slate-200 transition-colors"
+        >
+          <Menu size={20} />
+        </button>
+        <div>
+          <p className="text-sm text-slate-400">
+            {greeting()}, <span className="text-slate-100">{user?.name}</span>
+          </p>
+        </div>
       </div>
       <div className="flex items-center gap-3">
         <div className="relative" ref={notifRef}>

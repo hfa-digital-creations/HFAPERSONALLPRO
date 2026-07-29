@@ -35,9 +35,14 @@ const NAV_ITEMS = [
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
 
-export function Sidebar() {
+export function Sidebar({ isMobileOpen, setIsMobileOpen }: { isMobileOpen: boolean; setIsMobileOpen: (v: boolean) => void }) {
   return (
-    <aside className="flex h-screen w-64 shrink-0 flex-col border-r border-surface-border bg-surface">
+    <aside
+      className={clsx(
+        'fixed inset-y-0 left-0 z-40 flex h-screen w-64 shrink-0 flex-col border-r border-surface-border bg-surface transition-transform duration-300 md:relative md:translate-x-0',
+        isMobileOpen ? 'translate-x-0' : '-translate-x-full'
+      )}
+    >
       <div className="flex items-center gap-2 px-5 py-5">
         <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-orange-500 to-amber-500 font-bold text-white shadow-[0_0_15px_rgba(249,115,22,0.4)]">
           H
@@ -54,6 +59,7 @@ export function Sidebar() {
             key={to}
             to={to}
             end={end}
+            onClick={() => setIsMobileOpen(false)}
             className={({ isActive }) =>
               clsx(
                 'relative mb-1 flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors',

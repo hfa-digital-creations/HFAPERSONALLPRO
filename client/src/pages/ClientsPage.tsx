@@ -108,9 +108,9 @@ export function ClientsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <p className="text-sm text-slate-500">Every client, project, and follow-up in one place.</p>
-        <Button onClick={() => setShowForm((v) => !v)}>
+        <Button onClick={() => setShowForm((v) => !v)} className="w-full sm:w-auto">
           <Plus size={16} /> New Client
         </Button>
       </div>
@@ -135,15 +135,15 @@ export function ClientsPage() {
         </Card>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <div className="relative">
+      <div className="flex flex-col sm:flex-row flex-wrap items-start sm:items-center justify-between gap-3">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
+          <div className="relative w-full sm:w-auto">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" size={14} />
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search clients…"
-              className="w-56 pl-8"
+              className="w-full sm:w-56 pl-8"
             />
           </div>
           <select

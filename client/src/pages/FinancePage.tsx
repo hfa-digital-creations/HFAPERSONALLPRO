@@ -108,9 +108,9 @@ export function FinancePage() {
         </Card>
       )}
 
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <h2 className="text-sm font-semibold text-slate-200">Expenses</h2>
-        <Button onClick={() => setShowForm((v) => !v)}>
+        <Button onClick={() => setShowForm((v) => !v)} className="w-full sm:w-auto">
           <Plus size={16} /> New Expense
         </Button>
       </div>

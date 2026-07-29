@@ -133,14 +133,14 @@ export function DashboardPage() {
       </div>
 
       <Card>
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h2 className="text-sm font-semibold text-slate-200">CEO Mode</h2>
             <p className="text-xs text-slate-500">
               {ceoDigest.data ? 'Grounded in your real numbers below.' : 'Ask: "How is my company doing?"'}
             </p>
           </div>
-          <Button onClick={() => ceoDigest.mutate()} disabled={ceoDigest.isPending}>
+          <Button onClick={() => ceoDigest.mutate()} disabled={ceoDigest.isPending} className="w-full sm:w-auto">
             <Sparkles size={16} /> {ceoDigest.isPending ? 'Analyzing…' : 'Get Briefing'}
           </Button>
         </div>
