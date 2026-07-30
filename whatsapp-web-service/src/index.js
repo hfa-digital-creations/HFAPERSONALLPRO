@@ -31,6 +31,16 @@ process.on('unhandledRejection', (err) => {
 // crash-prone dependency (Chromium) fully isolated from the main app's
 // process — a Puppeteer OOM or crash here can never take down the API.
 const clients = new Map(); // accountId -> whatsapp-web.js Client
+// Confirmed live: a session can sit as a live Client object indefinitely
+// without ever reaching 'qr' or 'ready' after a stop/start cycle (19+
+// minutes observed, no error, no event — just silently stuck), while
+// clients.size (the only thing /health reported before this) still
+// counted it as active. Tracked per account so /health can report the
+// real state and the startup watchdog below knows what "stuck" means:
+// 'initializing' (no qr/ready yet) | 'qr_pending' (waiting on a scan,
+// not stuck) | 'ready'.
+const sessionState = new Map(); // accountId -> 'initializing' | 'qr_pending' | 'ready'
+const STARTUP_TIMEOUT_MS = 90_000;
 
 async function callMainApi(path, body) {
   const res = await fetch(`${MAIN_API_URL}/internal/whatsapp-web${path}`, {
@@ -58,11 +68,13 @@ function createSessionClient(accountId) {
   });
 
   client.on('qr', async (qr) => {
+    sessionState.set(accountId, 'qr_pending');
     const qrCode = await qrcode.toDataURL(qr);
     callMainApi(`/accounts/${accountId}/qr`, { qrCode }).catch((err) => console.error('[whatsapp-web-service]', err.message));
   });
 
   client.on('ready', () => {
+    sessionState.set(accountId, 'ready');
     const phoneNumber = client.info?.wid?.user || null;
     callMainApi(`/accounts/${accountId}/ready`, { phoneNumber }).catch((err) => console.error('[whatsapp-web-service]', err.message));
   });
@@ -71,6 +83,7 @@ function createSessionClient(accountId) {
 
   client.on('disconnected', () => {
     clients.delete(accountId);
+    sessionState.delete(accountId);
     callMainApi(`/accounts/${accountId}/disconnected`, {}).catch((err) => console.error('[whatsapp-web-service]', err.message));
   });
 
@@ -193,17 +206,27 @@ app.use((req, res, next) => {
   next();
 });
 
-app.get('/health', (req, res) => res.json({ status: 'ok', activeSessions: clients.size }));
+// activeSessions previously just counted Map entries — misleading, since
+// a session stuck in 'initializing' (see STARTUP_TIMEOUT_MS above)
+// counted identically to a genuinely working one. sessions here reports
+// each account's real state so a stuck-but-uncaught case is visible
+// instead of looking identical to healthy from the outside.
+app.get('/health', (req, res) =>
+  res.json({ status: 'ok', activeSessions: clients.size, sessions: Object.fromEntries(sessionState) })
+);
 
 app.post('/accounts/:id/start', (req, res) => {
   const { id } = req.params;
   if (clients.has(id)) return res.json({ started: true, alreadyRunning: true });
   const client = createSessionClient(id);
   clients.set(id, client);
+  sessionState.set(id, 'initializing');
   client.initialize().catch((err) => {
     console.error(`[whatsapp-web-service] initialize failed for ${id}:`, err.message);
     clients.delete(id);
+    sessionState.delete(id);
   });
+  scheduleStartupWatchdog(id);
   res.json({ started: true });
 });
 
@@ -212,6 +235,7 @@ app.post('/accounts/:id/stop', async (req, res) => {
   if (client) {
     await client.destroy().catch((err) => console.error('[whatsapp-web-service] destroy failed:', err.message));
     clients.delete(req.params.id);
+    sessionState.delete(req.params.id);
   }
   res.json({ stopped: true });
 });
@@ -222,6 +246,7 @@ app.post('/accounts/:id/logout', async (req, res) => {
     await client.logout().catch((err) => console.error('[whatsapp-web-service] logout failed:', err.message));
     await client.destroy().catch(() => {});
     clients.delete(req.params.id);
+    sessionState.delete(req.params.id);
   }
   res.json({ loggedOut: true });
 });
@@ -240,12 +265,35 @@ function isRecoverableSessionError(err) {
   return /detached Frame|detached frame|Session closed|Target closed|Protocol error/i.test(err?.message || '');
 }
 
+// Confirmed live: a session can sit as a live Client object indefinitely
+// without ever reaching 'qr' or 'ready' after a stop/start cycle (19+
+// minutes observed once, no error, no event — client.initialize()'s own
+// promise never settled either). If neither event fires within the
+// timeout, that's not "still loading" — every normal reconnect this
+// integration has ever seen lands in seconds — so treat it as stuck and
+// recover automatically rather than requiring someone to notice and
+// restart it by hand.
+function scheduleStartupWatchdog(id) {
+  setTimeout(async () => {
+    if (sessionState.get(id) !== 'initializing') return; // reached qr_pending or ready, or was stopped — nothing to do
+    console.error(`[whatsapp-web-service] session ${id} still stuck in 'initializing' after ${STARTUP_TIMEOUT_MS / 1000}s, restarting`);
+    try {
+      await restartSession(id);
+    } catch (err) {
+      console.error(`[whatsapp-web-service] watchdog restart failed for ${id}:`, err.message);
+    }
+  }, STARTUP_TIMEOUT_MS);
+}
+
 async function restartSession(id) {
   const old = clients.get(id);
   clients.delete(id);
+  sessionState.delete(id);
   if (old) await old.destroy().catch((err) => console.error(`[whatsapp-web-service] destroy during recovery failed for ${id}:`, err.message));
   const fresh = createSessionClient(id);
   clients.set(id, fresh);
+  sessionState.set(id, 'initializing');
+  scheduleStartupWatchdog(id);
   await fresh.initialize();
   return fresh;
 }
