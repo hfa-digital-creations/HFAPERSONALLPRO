@@ -64,12 +64,34 @@ export const reportInboundMessage = asyncHandler(async (req, res) => {
   // number" caution. A group's individual sender still gets a contact
   // record (for message attribution) but never becomes a lead purely for
   // posting in a group.
-  const contact = await getOrCreateContact(accountId, body.waId, {
+  let contact = await getOrCreateContact(accountId, body.waId, {
     name: body.contactName,
     phone: body.contactPhone,
     isBusiness: false,
     autoCreateLead: !body.isGroup,
   });
+
+  // Defensive retry: a real 1:1 sender should always come back with a
+  // client_id (the AI-reply gate below depends on it), but this has been
+  // observed live to occasionally not happen on the first pass — several
+  // real contacts ended up permanently un-replied-to with no error logged
+  // anywhere, root cause not yet pinned down. Re-running the exact same
+  // call is safe (idempotent — getOrCreateContact self-heals an existing
+  // unlinked row) and guarantees the "every real lead gets a reply"
+  // promise actually holds instead of silently depending on the first
+  // attempt having worked.
+  if (!body.isGroup && !contact.client_id) {
+    contact = await getOrCreateContact(accountId, body.waId, {
+      name: body.contactName,
+      phone: body.contactPhone,
+      isBusiness: false,
+      autoCreateLead: true,
+    });
+    if (!contact.client_id) {
+      console.error(`[whatsapp-web] contact ${contact.id} (${body.waId}) still has no client_id after retry — needs investigation.`);
+    }
+  }
+
   const chat = await getOrCreateChat(accountId, body.waChatId, {
     contactId: body.isGroup ? null : contact.id,
     isGroup: body.isGroup,
@@ -98,12 +120,19 @@ export const reportInboundMessage = asyncHandler(async (req, res) => {
 
     // Neither awaited — an AI turn and a lead-insights pass can each take
     // a few seconds (real Gemini calls), and there's no reason to hold
-    // the Puppeteer service's request open for either; errors are caught
-    // and logged rather than silently swallowed or left as an unhandled
-    // rejection.
-    handleInboundTurn(chat, contact.client_id).catch((err) =>
-      console.error('[whatsapp-web] AI auto-reply turn failed:', err.message)
-    );
+    // the Puppeteer service's request open for either. A final failure
+    // (retries inside sendMessage already absorb transient Puppeteer
+    // glitches) is now also written to client_activities — confirmed
+    // live that a console.error-only failure is invisible to everyone;
+    // the lead just silently never gets a reply with no record anywhere
+    // a human would see it.
+    handleInboundTurn(chat, contact.client_id).catch((err) => {
+      console.error('[whatsapp-web] AI auto-reply turn failed:', err.message);
+      query(`INSERT INTO client_activities (client_id, type, content) VALUES ($1, 'whatsapp_web', $2)`, [
+        contact.client_id,
+        `AI auto-reply failed to send: ${err.message}`,
+      ]).catch(() => {});
+    });
 
     // Captures "what does this lead actually want" into clients.ai_summary
     // (and a score/recommended owner/follow-up timing alongside it) from

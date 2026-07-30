@@ -188,6 +188,41 @@ export async function recordInboundMessage({
   return message;
 }
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Confirmed live: a send can transiently fail with a Puppeteer-level
+// error ("Attempted to use detached Frame ...") that has nothing to do
+// with the message itself — the underlying Chromium page/frame
+// momentarily destabilizes (the same broad class of whatsapp-web.js/
+// WhatsApp-Web-internals flakiness already hit elsewhere in this
+// integration), and a retry moments later succeeds normally. Without
+// this, handleInboundTurn's own catch just logged the error to the
+// console and gave up — a real lead's AI reply silently vanished with
+// no retry and nothing recorded anywhere a human could see it. Two
+// retries, short fixed delay — this is about riding out a
+// sub-second-scale glitch, not working around a sustained outage.
+async function sendViaWhatsAppWebService(accountId, path, payload, attempts = 3) {
+  let lastErr;
+  for (let i = 0; i < attempts; i++) {
+    if (i > 0) await sleep(1500);
+    try {
+      const res = await fetch(`${env.whatsappWeb.serviceUrl}/accounts/${accountId}${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': env.whatsappWeb.serviceApiKey },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `whatsapp-web-service responded ${res.status}`);
+      return data;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr;
+}
+
 // Shared by the user-facing "send a message" endpoint and (later) any
 // automation action — the one place that both calls the Puppeteer
 // service to actually dispatch and records the resulting row, so
@@ -203,13 +238,7 @@ export async function sendMessage({ accountId, chatId, body, senderType = 'user'
   const chat = chatRows[0];
   if (!chat) throw new Error('Chat not found for this account');
 
-  const res = await fetch(`${env.whatsappWeb.serviceUrl}/accounts/${accountId}/send`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-api-key': env.whatsappWeb.serviceApiKey },
-    body: JSON.stringify({ waChatId: chat.wa_chat_id, body }),
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || `whatsapp-web-service responded ${res.status}`);
+  const data = await sendViaWhatsAppWebService(accountId, '/send', { waChatId: chat.wa_chat_id, body });
 
   const { rows } = await query(
     `INSERT INTO whatsapp_web_messages (chat_id, wa_message_id, direction, sender_type, message_type, body, status)
@@ -237,13 +266,7 @@ export async function sendMessage({ accountId, chatId, body, senderType = 'user'
 // path already does, so a phone-based automation send ends up
 // indistinguishable in the UI from a chat a human started.
 export async function sendMessageByPhone({ accountId, phone, body, senderType = 'ai' }) {
-  const res = await fetch(`${env.whatsappWeb.serviceUrl}/accounts/${accountId}/send-to-number`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-api-key': env.whatsappWeb.serviceApiKey },
-    body: JSON.stringify({ phone, body }),
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || `whatsapp-web-service responded ${res.status}`);
+  const data = await sendViaWhatsAppWebService(accountId, '/send-to-number', { phone, body });
 
   const contact = await getOrCreateContact(accountId, data.waId, { phone });
   const chat = await getOrCreateChat(accountId, data.waChatId, { contactId: contact.id });

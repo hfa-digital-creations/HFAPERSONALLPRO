@@ -1,7 +1,13 @@
 import { getAiProvider } from './index.js';
 import { whatsappTools, getWhatsAppToolHandler, getWhatsAppToolDefinitions } from './tools/whatsappTools.js';
 
-const MAX_ITERATIONS = 3;
+// Confirmed live: 3 was too tight once the LANGUAGE gate (get_client_context
+// -> save_lead_details -> final text) became a near-mandatory extra
+// round-trip on top of whatever else a turn needs (e.g. also calling
+// flag_buying_intent) — a real lead's turn hit the cap and threw,
+// producing total silence instead of a reply. Raised to give real
+// headroom; still bounded, not unlimited.
+const MAX_ITERATIONS = 6;
 
 // A conversation with an external lead has no authenticated internal
 // user and no legal-commitment authority — the system prompt encodes
@@ -97,5 +103,11 @@ export async function runWhatsAppOrchestratorTurn({ clientId, conversationId, hi
     }
   }
 
-  throw new Error('WhatsApp orchestrator loop exceeded its iteration limit.');
+  // Hitting the cap and just throwing meant the lead got total silence —
+  // confirmed live. One last no-tools call forces a plain text reply out
+  // of whatever's already been gathered in `messages` so far (client
+  // context, any saved details) instead of leaving the turn with
+  // nothing sent at all.
+  const fallback = await provider.chat({ messages });
+  return { reply: fallback.content || '' };
 }

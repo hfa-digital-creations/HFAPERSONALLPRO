@@ -145,16 +145,17 @@ function createSessionClient(accountId) {
       // history-sync re-delivered a burst of old messages with no way to
       // dedupe them (whatsappWeb.service.js's `ON CONFLICT
       // (chat_id, wa_message_id) DO NOTHING` never matches on NULL,
-      // Postgres treats every NULL as distinct). msg.id.id is the raw
-      // per-message component `_serialized` is normally built from
-      // (fromMe + remote + id) — falling back to it, combined with the
-      // already-chat-scoped UNIQUE constraint, restores real dedup even
-      // though it isn't the full canonical serialized form. Logged once
-      // per message when the fallback is needed so the exact shape is
-      // visible if it ever needs a tighter fix.
-      const waMessageId = msg.id?._serialized || msg.id?.id || null;
+      // Postgres treats every NULL as distinct). Diagnostic logging of
+      // the raw msg.id shape (added when this was first found) showed
+      // WhatsApp Web's own internal object already carries the fully
+      // serialized id under a differently-named field, `$1` (e.g.
+      // "false_<remote>_<id>_<participant>") — using that directly is
+      // the real fix, not a fallback approximation; msg.id.id alone
+      // (just the last segment) is kept as a last-resort backstop for
+      // the unlikely case `$1` itself is ever missing too.
+      const waMessageId = msg.id?._serialized || msg.id?.$1 || msg.id?.id || null;
       if (!msg.id?._serialized) {
-        console.warn('[whatsapp-web-service] msg.id._serialized missing, falling back:', JSON.stringify(msg.id));
+        console.warn('[whatsapp-web-service] msg.id._serialized missing, used fallback:', JSON.stringify(msg.id));
       }
 
       await callMainApi(`/accounts/${accountId}/message`, {
@@ -225,8 +226,33 @@ app.post('/accounts/:id/logout', async (req, res) => {
   res.json({ loggedOut: true });
 });
 
+// Confirmed live: a connected session's Chromium page can end up with a
+// detached execution context ("Attempted to use detached Frame ...")
+// while whatsapp-web.js itself still reports the session as connected —
+// every send then fails identically until something restarts the
+// Puppeteer client, with no automatic recovery before this. A plain
+// stop-then-start over two separate HTTP calls (the manual recovery
+// path used before this existed) raced against Chromium's own shutdown
+// and could leave the userDataDir locked with no session running at
+// all — doing destroy+recreate+initialize as one in-process sequence
+// avoids that race entirely.
+function isRecoverableSessionError(err) {
+  return /detached Frame|detached frame|Session closed|Target closed|Protocol error/i.test(err?.message || '');
+}
+
+async function restartSession(id) {
+  const old = clients.get(id);
+  clients.delete(id);
+  if (old) await old.destroy().catch((err) => console.error(`[whatsapp-web-service] destroy during recovery failed for ${id}:`, err.message));
+  const fresh = createSessionClient(id);
+  clients.set(id, fresh);
+  await fresh.initialize();
+  return fresh;
+}
+
 app.post('/accounts/:id/send', async (req, res) => {
-  const client = clients.get(req.params.id);
+  const { id } = req.params;
+  let client = clients.get(id);
   if (!client) return res.status(409).json({ error: 'This account has no active session — connect it first.' });
   const { waChatId, body } = req.body;
   try {
@@ -240,12 +266,21 @@ app.post('/accounts/:id/send', async (req, res) => {
     const message = await client.sendMessage(waChatId, body);
     res.json({ waMessageId: message?.id?._serialized || null });
   } catch (err) {
-    res.status(502).json({ error: err.message });
+    if (!isRecoverableSessionError(err)) return res.status(502).json({ error: err.message });
+    console.error(`[whatsapp-web-service] send failed with a recoverable session error for ${id}, restarting session:`, err.message);
+    try {
+      client = await restartSession(id);
+      const message = await client.sendMessage(waChatId, body);
+      res.json({ waMessageId: message?.id?._serialized || null });
+    } catch (err2) {
+      res.status(502).json({ error: `Session restarted but send still failed: ${err2.message}` });
+    }
   }
 });
 
 app.post('/accounts/:id/send-to-number', async (req, res) => {
-  const client = clients.get(req.params.id);
+  const { id } = req.params;
+  let client = clients.get(id);
   if (!client) return res.status(409).json({ error: 'This account has no active session — connect it first.' });
   const { phone, body } = req.body;
   const waChatId = `${phone.replace(/\D/g, '')}@c.us`;
@@ -270,7 +305,15 @@ app.post('/accounts/:id/send-to-number', async (req, res) => {
     const message = await client.sendMessage(waChatId, body);
     res.json({ waId: waChatId, waChatId, waMessageId: message?.id?._serialized || null });
   } catch (err) {
-    res.status(502).json({ error: err.message });
+    if (!isRecoverableSessionError(err)) return res.status(502).json({ error: err.message });
+    console.error(`[whatsapp-web-service] send-to-number failed with a recoverable session error for ${id}, restarting session:`, err.message);
+    try {
+      client = await restartSession(id);
+      const message = await client.sendMessage(waChatId, body);
+      res.json({ waId: waChatId, waChatId, waMessageId: message?.id?._serialized || null });
+    } catch (err2) {
+      res.status(502).json({ error: `Session restarted but send still failed: ${err2.message}` });
+    }
   }
 });
 
