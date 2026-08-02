@@ -4,6 +4,7 @@ import { createProposalRecord } from './proposals.controller.js';
 import { fireAutomationEvent } from '../services/automationEvents.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
+import { softDelete } from '../services/trash.service.js';
 
 export const listPipelines = asyncHandler(async (req, res) => {
   const { rows: pipelines } = await query('SELECT * FROM pipelines ORDER BY is_default DESC, name ASC');
@@ -26,7 +27,7 @@ export const listDeals = asyncHandler(async (req, res) => {
      FROM deals d
      LEFT JOIN clients c ON c.id = d.client_id
      JOIN pipeline_stages s ON s.id = d.stage_id
-     WHERE true ${pipelineFilter}
+     WHERE d.deleted_at IS NULL ${pipelineFilter}
      ORDER BY d.created_at DESC`,
     params
   );
@@ -36,7 +37,8 @@ export const listDeals = asyncHandler(async (req, res) => {
 export const getPipelineSummary = asyncHandler(async (req, res) => {
   const { rows } = await query(
     `SELECT d.value, s.probability_pct, s.is_won, s.is_lost
-     FROM deals d JOIN pipeline_stages s ON s.id = d.stage_id`
+     FROM deals d JOIN pipeline_stages s ON s.id = d.stage_id
+     WHERE d.deleted_at IS NULL`
   );
 
   const openDeals = rows.filter((r) => !r.is_won && !r.is_lost);
@@ -140,8 +142,8 @@ export const updateDeal = asyncHandler(async (req, res) => {
 });
 
 export const deleteDeal = asyncHandler(async (req, res) => {
-  const { rowCount } = await query('DELETE FROM deals WHERE id = $1', [req.params.id]);
-  if (!rowCount) throw new ApiError(404, 'Deal not found');
+  const deleted = await softDelete('deal', req.params.id);
+  if (!deleted) throw new ApiError(404, 'Deal not found');
   res.status(204).send();
 });
 

@@ -19,6 +19,7 @@ export function ResearchPage() {
   const queryClient = useQueryClient();
   const [topic, setTopic] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const { data, isLoading } = useQuery<{ reports: ResearchReport[] }>({
     queryKey: ['research-reports'],
@@ -47,10 +48,39 @@ export function ResearchPage() {
     if (
       await confirmAction({
         title: 'Delete research report?',
-        message: `"${report.topic}" will be permanently deleted, along with its entry in the knowledge base.`,
+        message: `"${report.topic}" will move to Trash and can be restored later.`,
       })
     ) {
       deleteReport.mutate(report.id);
+    }
+  }
+
+  const bulkDeleteReports = useMutation({
+    mutationFn: async (ids: string[]) => Promise.all(ids.map((id) => api.delete(`/research/${id}`))),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['research-reports'] });
+      setSelectedIds(new Set());
+    },
+  });
+
+  function toggleSelected(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function handleBulkDelete() {
+    const ids = Array.from(selectedIds);
+    if (
+      await confirmAction({
+        title: `Delete ${ids.length} report${ids.length === 1 ? '' : 's'}?`,
+        message: `They'll move to Trash and can be restored later.`,
+      })
+    ) {
+      bulkDeleteReports.mutate(ids);
     }
   }
 
@@ -90,6 +120,22 @@ export function ResearchPage() {
         </Card>
       )}
 
+      {selectedIds.size > 0 && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/10 px-4 py-2.5">
+          <p className="text-sm text-slate-200">
+            {selectedIds.size} report{selectedIds.size === 1 ? '' : 's'} selected
+          </p>
+          <div className="flex items-center gap-2">
+            <button onClick={() => setSelectedIds(new Set())} className="text-xs text-slate-400 hover:text-slate-200">
+              Clear
+            </button>
+            <Button variant="danger" onClick={handleBulkDelete} disabled={bulkDeleteReports.isPending}>
+              <Trash2 size={14} /> {bulkDeleteReports.isPending ? 'Deleting…' : 'Delete Selected'}
+            </Button>
+          </div>
+        </div>
+      )}
+
       <div className="space-y-4">
         {isLoading && <Card className="text-sm text-slate-500">Loading…</Card>}
         {!isLoading && data?.reports.length === 0 && !notice && (
@@ -98,7 +144,16 @@ export function ResearchPage() {
         {data?.reports.map((r) => (
           <Card key={r.id}>
             <div className="flex items-start justify-between gap-3">
-              <p className="text-sm font-semibold text-slate-100">{r.topic}</p>
+              <div className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={selectedIds.has(r.id)}
+                  onChange={() => toggleSelected(r.id)}
+                  className="cursor-pointer accent-accent"
+                  aria-label={`Select ${r.topic}`}
+                />
+                <p className="text-sm font-semibold text-slate-100">{r.topic}</p>
+              </div>
               <button
                 onClick={() => handleDeleteReport(r)}
                 disabled={deleteReport.isPending && deleteReport.variables === r.id}

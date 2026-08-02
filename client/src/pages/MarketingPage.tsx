@@ -42,6 +42,7 @@ export function MarketingPage() {
   const queryClient = useQueryClient();
   const [topic, setTopic] = useState('');
   const [platform, setPlatform] = useState<(typeof PLATFORMS)[number]>('instagram');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const { data, isLoading } = useQuery<{ content: ContentItem[] }>({
     queryKey: ['marketing-content'],
@@ -65,10 +66,39 @@ export function MarketingPage() {
     if (
       await confirmAction({
         title: 'Delete content?',
-        message: `"${item.topic}" (${item.platform}) will be permanently deleted, along with its entry in the knowledge base.`,
+        message: `"${item.topic}" (${item.platform}) will move to Trash and can be restored later.`,
       })
     ) {
       deleteContent.mutate(item.id);
+    }
+  }
+
+  const bulkDeleteContent = useMutation({
+    mutationFn: async (ids: string[]) => Promise.all(ids.map((id) => api.delete(`/marketing/content/${id}`))),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['marketing-content'] });
+      setSelectedIds(new Set());
+    },
+  });
+
+  function toggleSelected(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function handleBulkDelete() {
+    const ids = Array.from(selectedIds);
+    if (
+      await confirmAction({
+        title: `Delete ${ids.length} item${ids.length === 1 ? '' : 's'}?`,
+        message: `They'll move to Trash and can be restored later.`,
+      })
+    ) {
+      bulkDeleteContent.mutate(ids);
     }
   }
 
@@ -114,6 +144,22 @@ export function MarketingPage() {
         )}
       </Card>
 
+      {selectedIds.size > 0 && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/10 px-4 py-2.5">
+          <p className="text-sm text-slate-200">
+            {selectedIds.size} item{selectedIds.size === 1 ? '' : 's'} selected
+          </p>
+          <div className="flex items-center gap-2">
+            <button onClick={() => setSelectedIds(new Set())} className="text-xs text-slate-400 hover:text-slate-200">
+              Clear
+            </button>
+            <Button variant="danger" onClick={handleBulkDelete} disabled={bulkDeleteContent.isPending}>
+              <Trash2 size={14} /> {bulkDeleteContent.isPending ? 'Deleting…' : 'Delete Selected'}
+            </Button>
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {isLoading && <Card className="text-sm text-slate-500">Loading…</Card>}
         {!isLoading && data?.content.length === 0 && (
@@ -124,9 +170,18 @@ export function MarketingPage() {
         {data?.content.map((item) => (
           <Card key={item.id} className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="rounded-full bg-accent/15 px-2 py-1 text-xs capitalize text-accent-hover">
-                {item.platform}
-              </span>
+              <div className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={selectedIds.has(item.id)}
+                  onChange={() => toggleSelected(item.id)}
+                  className="cursor-pointer accent-accent"
+                  aria-label={`Select ${item.topic}`}
+                />
+                <span className="rounded-full bg-accent/15 px-2 py-1 text-xs capitalize text-accent-hover">
+                  {item.platform}
+                </span>
+              </div>
               <div className="flex items-center gap-3">
                 <span className="text-xs text-slate-500">
                   {new Date(item.created_at).toLocaleDateString('en-IN')}

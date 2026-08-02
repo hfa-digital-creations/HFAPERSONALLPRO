@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { query } from '../config/db.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
+import { softDelete } from '../services/trash.service.js';
 
 export const listEpics = asyncHandler(async (req, res) => {
   const { rows } = await query(
@@ -9,8 +10,8 @@ export const listEpics = asyncHandler(async (req, res) => {
        COUNT(t.id)::int AS task_count,
        COUNT(t.id) FILTER (WHERE t.status = 'done')::int AS done_task_count
      FROM epics e
-     LEFT JOIN tasks t ON t.epic_id = e.id AND t.parent_task_id IS NULL
-     WHERE e.project_id = $1
+     LEFT JOIN tasks t ON t.epic_id = e.id AND t.parent_task_id IS NULL AND t.deleted_at IS NULL
+     WHERE e.project_id = $1 AND e.deleted_at IS NULL
      GROUP BY e.id
      ORDER BY e.created_at DESC`,
     [req.params.projectId]
@@ -41,8 +42,8 @@ export const updateEpic = asyncHandler(async (req, res) => {
 });
 
 export const deleteEpic = asyncHandler(async (req, res) => {
-  const { rowCount } = await query('DELETE FROM epics WHERE id = $1', [req.params.epicId]);
-  if (!rowCount) throw new ApiError(404, 'Epic not found');
+  const deleted = await softDelete('epic', req.params.epicId);
+  if (!deleted) throw new ApiError(404, 'Epic not found');
   res.status(204).send();
 });
 
@@ -54,8 +55,8 @@ export const listSprints = asyncHandler(async (req, res) => {
        COALESCE(SUM(t.story_points), 0)::int AS total_points,
        COALESCE(SUM(t.story_points) FILTER (WHERE t.status = 'done'), 0)::int AS done_points
      FROM sprints s
-     LEFT JOIN tasks t ON t.sprint_id = s.id AND t.parent_task_id IS NULL
-     WHERE s.project_id = $1
+     LEFT JOIN tasks t ON t.sprint_id = s.id AND t.parent_task_id IS NULL AND t.deleted_at IS NULL
+     WHERE s.project_id = $1 AND s.deleted_at IS NULL
      GROUP BY s.id
      ORDER BY s.start_date DESC`,
     [req.params.projectId]
@@ -92,8 +93,8 @@ export const updateSprintStatus = asyncHandler(async (req, res) => {
 });
 
 export const deleteSprint = asyncHandler(async (req, res) => {
-  const { rowCount } = await query('DELETE FROM sprints WHERE id = $1', [req.params.sprintId]);
-  if (!rowCount) throw new ApiError(404, 'Sprint not found');
+  const deleted = await softDelete('sprint', req.params.sprintId);
+  if (!deleted) throw new ApiError(404, 'Sprint not found');
   res.status(204).send();
 });
 

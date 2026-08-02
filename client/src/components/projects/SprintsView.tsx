@@ -70,6 +70,8 @@ export function SprintsView({ projectId }: SprintsViewProps) {
   const [sprintStart, setSprintStart] = useState('');
   const [sprintEnd, setSprintEnd] = useState('');
   const [selectedSprintId, setSelectedSprintId] = useState<string | null>(null);
+  const [selectedEpicIds, setSelectedEpicIds] = useState<Set<string>>(new Set());
+  const [selectedSprintIds, setSelectedSprintIds] = useState<Set<string>>(new Set());
 
   const { data: epicsData } = useQuery<{ epics: Epic[] }>({
     queryKey: ['epics', projectId],
@@ -146,15 +148,76 @@ export function SprintsView({ projectId }: SprintsViewProps) {
 
   async function handleDeleteEpic(e: MouseEvent, epic: Epic) {
     e.stopPropagation();
-    if (await confirmAction({ title: 'Delete epic?', message: `"${epic.title}" will be permanently deleted. Its tasks are not deleted, just unlinked from the epic.` })) {
+    if (await confirmAction({ title: 'Delete epic?', message: `"${epic.title}" will move to Trash and can be restored later. Its tasks are not deleted, just unlinked from the epic.` })) {
       deleteEpic.mutate(epic.id);
     }
   }
 
   async function handleDeleteSprint(e: MouseEvent, sprint: Sprint) {
     e.stopPropagation();
-    if (await confirmAction({ title: 'Delete sprint?', message: `"${sprint.name}" will be permanently deleted. Its tasks are not deleted, just moved back to the backlog.` })) {
+    if (await confirmAction({ title: 'Delete sprint?', message: `"${sprint.name}" will move to Trash and can be restored later. Its tasks are not deleted, just moved back to the backlog.` })) {
       deleteSprint.mutate(sprint.id);
+    }
+  }
+
+  const bulkDeleteEpics = useMutation({
+    mutationFn: async (ids: string[]) => Promise.all(ids.map((id) => api.delete(`/projects/epics/${id}`))),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['epics', projectId] });
+      setSelectedEpicIds(new Set());
+    },
+  });
+
+  const bulkDeleteSprints = useMutation({
+    mutationFn: async (ids: string[]) => Promise.all(ids.map((id) => api.delete(`/projects/sprints/${id}`))),
+    onSuccess: (_data, ids) => {
+      queryClient.invalidateQueries({ queryKey: ['sprints', projectId] });
+      if (selectedSprintId && ids.includes(selectedSprintId)) setSelectedSprintId(null);
+      setSelectedSprintIds(new Set());
+    },
+  });
+
+  function toggleEpicSelected(e: MouseEvent, id: string) {
+    e.stopPropagation();
+    setSelectedEpicIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleSprintSelected(e: MouseEvent, id: string) {
+    e.stopPropagation();
+    setSelectedSprintIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function handleBulkDeleteEpics() {
+    const ids = Array.from(selectedEpicIds);
+    if (
+      await confirmAction({
+        title: `Delete ${ids.length} epic${ids.length === 1 ? '' : 's'}?`,
+        message: `They'll move to Trash and can be restored later. Their tasks are not deleted, just unlinked.`,
+      })
+    ) {
+      bulkDeleteEpics.mutate(ids);
+    }
+  }
+
+  async function handleBulkDeleteSprints() {
+    const ids = Array.from(selectedSprintIds);
+    if (
+      await confirmAction({
+        title: `Delete ${ids.length} sprint${ids.length === 1 ? '' : 's'}?`,
+        message: `They'll move to Trash and can be restored later. Their tasks are not deleted, just moved back to the backlog.`,
+      })
+    ) {
+      bulkDeleteSprints.mutate(ids);
     }
   }
 
@@ -199,11 +262,36 @@ export function SprintsView({ projectId }: SprintsViewProps) {
             </Button>
           </form>
         )}
+        {selectedEpicIds.size > 0 && (
+          <div className="mb-2 flex items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/10 px-4 py-2.5">
+            <p className="text-sm text-slate-200">
+              {selectedEpicIds.size} epic{selectedEpicIds.size === 1 ? '' : 's'} selected
+            </p>
+            <div className="flex items-center gap-2">
+              <button onClick={() => setSelectedEpicIds(new Set())} className="text-xs text-slate-400 hover:text-slate-200">
+                Clear
+              </button>
+              <Button variant="danger" onClick={handleBulkDeleteEpics} disabled={bulkDeleteEpics.isPending}>
+                <Trash2 size={14} /> {bulkDeleteEpics.isPending ? 'Deleting…' : 'Delete Selected'}
+              </Button>
+            </div>
+          </div>
+        )}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           {epicsData?.epics.map((epic) => (
             <Card key={epic.id}>
               <div className="flex items-start justify-between gap-2">
-                <p className="text-sm text-slate-200">{epic.title}</p>
+                <div className="flex items-start gap-2">
+                  <input
+                    type="checkbox"
+                    checked={selectedEpicIds.has(epic.id)}
+                    onClick={(e) => toggleEpicSelected(e, epic.id)}
+                    onChange={() => {}}
+                    className="mt-0.5 cursor-pointer accent-accent"
+                    aria-label={`Select ${epic.title}`}
+                  />
+                  <p className="text-sm text-slate-200">{epic.title}</p>
+                </div>
                 <button onClick={(e) => handleDeleteEpic(e, epic)} className="shrink-0 text-slate-600 hover:text-red-400">
                   <Trash2 size={12} />
                 </button>
@@ -243,6 +331,21 @@ export function SprintsView({ projectId }: SprintsViewProps) {
           </Card>
         )}
 
+        {selectedSprintIds.size > 0 && (
+          <div className="mb-2 flex items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/10 px-4 py-2.5">
+            <p className="text-sm text-slate-200">
+              {selectedSprintIds.size} sprint{selectedSprintIds.size === 1 ? '' : 's'} selected
+            </p>
+            <div className="flex items-center gap-2">
+              <button onClick={() => setSelectedSprintIds(new Set())} className="text-xs text-slate-400 hover:text-slate-200">
+                Clear
+              </button>
+              <Button variant="danger" onClick={handleBulkDeleteSprints} disabled={bulkDeleteSprints.isPending}>
+                <Trash2 size={14} /> {bulkDeleteSprints.isPending ? 'Deleting…' : 'Delete Selected'}
+              </Button>
+            </div>
+          </div>
+        )}
         <div className="mb-3 flex flex-wrap gap-2">
           {sprintsData?.sprints.map((s) => (
             <div
@@ -251,6 +354,14 @@ export function SprintsView({ projectId }: SprintsViewProps) {
                 activeSprintId === s.id ? 'border-accent bg-accent/10 text-accent-hover' : 'border-surface-border text-slate-400 hover:border-accent/40'
               }`}
             >
+              <input
+                type="checkbox"
+                checked={selectedSprintIds.has(s.id)}
+                onClick={(e) => toggleSprintSelected(e, s.id)}
+                onChange={() => {}}
+                className="cursor-pointer accent-accent"
+                aria-label={`Select ${s.name}`}
+              />
               <button onClick={() => setSelectedSprintId(s.id)}>
                 {s.name} <span className="text-slate-600">({s.status})</span>
               </button>

@@ -69,6 +69,7 @@ export function HelpDeskTab() {
     description: '',
     priority: 'medium' as Ticket['priority'],
   });
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const { data: employeesData } = useQuery<{ employees: EmployeeOption[] }>({
     queryKey: ['employees'],
@@ -142,10 +143,41 @@ export function HelpDeskTab() {
     if (
       await confirmAction({
         title: 'Delete ticket?',
-        message: `"${ticket.subject}" and its ${ticket.comment_count} comment${ticket.comment_count === 1 ? '' : 's'} will be permanently deleted. This cannot be undone.`,
+        message: `"${ticket.subject}" will move to Trash and can be restored later.`,
       })
     ) {
       deleteTicket.mutate(ticket.id);
+    }
+  }
+
+  const bulkDeleteTickets = useMutation({
+    mutationFn: async (ids: string[]) => Promise.all(ids.map((id) => api.delete(`/support/tickets/${id}`))),
+    onSuccess: () => {
+      setExpandedId(null);
+      queryClient.invalidateQueries({ queryKey: ['hr-tickets'] });
+      setSelectedIds(new Set());
+    },
+  });
+
+  function toggleSelected(e: MouseEvent, id: string) {
+    e.stopPropagation();
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function handleBulkDelete() {
+    const ids = Array.from(selectedIds);
+    if (
+      await confirmAction({
+        title: `Delete ${ids.length} ticket${ids.length === 1 ? '' : 's'}?`,
+        message: `They'll move to Trash and can be restored later.`,
+      })
+    ) {
+      bulkDeleteTickets.mutate(ids);
     }
   }
 
@@ -239,10 +271,35 @@ export function HelpDeskTab() {
         ))}
       </div>
 
+      {selectedIds.size > 0 && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/10 px-4 py-2.5">
+          <p className="text-sm text-slate-200">
+            {selectedIds.size} ticket{selectedIds.size === 1 ? '' : 's'} selected
+          </p>
+          <div className="flex items-center gap-2">
+            <button onClick={() => setSelectedIds(new Set())} className="text-xs text-slate-400 hover:text-slate-200">
+              Clear
+            </button>
+            <Button variant="danger" onClick={handleBulkDelete} disabled={bulkDeleteTickets.isPending}>
+              <Trash2 size={14} /> {bulkDeleteTickets.isPending ? 'Deleting…' : 'Delete Selected'}
+            </Button>
+          </div>
+        </div>
+      )}
+
       <Card className="p-0">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-surface-border text-xs uppercase text-slate-500">
             <tr>
+              <th className="w-10 px-4 py-3">
+                <input
+                  type="checkbox"
+                  checked={!!data && data.tickets.length > 0 && selectedIds.size === data.tickets.length}
+                  onChange={() => setSelectedIds((prev) => (data && prev.size === data.tickets.length ? new Set() : new Set(data?.tickets.map((t) => t.id))))}
+                  className="cursor-pointer accent-accent"
+                  aria-label="Select all tickets"
+                />
+              </th>
               <th className="px-4 py-3">Subject</th>
               <th className="px-4 py-3">Category</th>
               <th className="px-4 py-3">Employee</th>
@@ -254,14 +311,14 @@ export function HelpDeskTab() {
           <tbody>
             {isLoading && (
               <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={6}>
+                <td className="px-4 py-4 text-slate-500" colSpan={7}>
                   Loading…
                 </td>
               </tr>
             )}
             {!isLoading && data?.tickets.length === 0 && (
               <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={6}>
+                <td className="px-4 py-4 text-slate-500" colSpan={7}>
                   No HR tickets.
                 </td>
               </tr>
@@ -270,8 +327,18 @@ export function HelpDeskTab() {
               <Fragment key={t.id}>
                 <tr
                   onClick={() => setExpandedId(expandedId === t.id ? null : t.id)}
-                  className="cursor-pointer border-b border-surface-border last:border-0 hover:bg-surface-raised"
+                  className={`cursor-pointer border-b border-surface-border last:border-0 hover:bg-surface-raised ${selectedIds.has(t.id) ? 'bg-accent/5' : ''}`}
                 >
+                  <td className="px-4 py-3">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.has(t.id)}
+                      onClick={(e) => toggleSelected(e, t.id)}
+                      onChange={() => {}}
+                      className="cursor-pointer accent-accent"
+                      aria-label={`Select ${t.subject}`}
+                    />
+                  </td>
                   <td className="px-4 py-3 text-slate-200">{t.subject}</td>
                   <td className="px-4 py-3 text-slate-400">{CATEGORY_LABELS[t.category] || t.category}</td>
                   <td className="px-4 py-3 text-slate-400">{t.employee_name || '—'}</td>
@@ -295,7 +362,7 @@ export function HelpDeskTab() {
                 </tr>
                 {expandedId === t.id && (
                   <tr className="border-b border-surface-border last:border-0">
-                    <td colSpan={6} className="bg-surface px-4 py-4">
+                    <td colSpan={7} className="bg-surface px-4 py-4">
                       <div className="space-y-3">
                         {detail?.ticket.description && <p className="text-sm text-slate-400">{detail.ticket.description}</p>}
                         <div className="flex items-center gap-3">

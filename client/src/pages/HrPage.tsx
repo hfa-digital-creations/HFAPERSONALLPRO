@@ -91,6 +91,7 @@ function EmployeesTab() {
   const [designationId, setDesignationId] = useState('');
   const [departmentId, setDepartmentId] = useState('');
   const [salary, setSalary] = useState('');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const createEmployee = useMutation({
     mutationFn: async () =>
@@ -125,15 +126,45 @@ function EmployeesTab() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['employees'] }),
   });
 
+  const bulkDeleteEmployees = useMutation({
+    mutationFn: async (ids: string[]) => Promise.all(ids.map((id) => api.delete(`/hr/employees/${id}`))),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['employees'] });
+      setSelectedIds(new Set());
+    },
+  });
+
   async function handleDeleteEmployee(e: MouseEvent, employee: Employee) {
     e.stopPropagation();
     if (
       await confirmAction({
         title: 'Delete employee?',
-        message: `"${employee.name}" and their attendance, leave, and payslip history will be permanently deleted. This cannot be undone.`,
+        message: `"${employee.name}" will move to Trash and can be restored later, along with their attendance, leave, and payslip history.`,
       })
     ) {
       deleteEmployee.mutate(employee.id);
+    }
+  }
+
+  function toggleSelected(e: MouseEvent, id: string) {
+    e.stopPropagation();
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function handleBulkDelete() {
+    const ids = Array.from(selectedIds);
+    if (
+      await confirmAction({
+        title: `Delete ${ids.length} employee${ids.length === 1 ? '' : 's'}?`,
+        message: `They'll move to Trash and can be restored later.`,
+      })
+    ) {
+      bulkDeleteEmployees.mutate(ids);
     }
   }
 
@@ -193,10 +224,35 @@ function EmployeesTab() {
         </Card>
       )}
 
+      {selectedIds.size > 0 && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/10 px-4 py-2.5">
+          <p className="text-sm text-slate-200">
+            {selectedIds.size} employee{selectedIds.size === 1 ? '' : 's'} selected
+          </p>
+          <div className="flex items-center gap-2">
+            <button onClick={() => setSelectedIds(new Set())} className="text-xs text-slate-400 hover:text-slate-200">
+              Clear
+            </button>
+            <Button variant="danger" onClick={handleBulkDelete} disabled={bulkDeleteEmployees.isPending}>
+              <Trash2 size={14} /> {bulkDeleteEmployees.isPending ? 'Deleting…' : 'Delete Selected'}
+            </Button>
+          </div>
+        </div>
+      )}
+
       <Card className="p-0">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-surface-border text-xs uppercase text-slate-500">
             <tr>
+              <th className="w-10 px-4 py-3">
+                <input
+                  type="checkbox"
+                  checked={!!data && data.employees.length > 0 && selectedIds.size === data.employees.length}
+                  onChange={() => setSelectedIds((prev) => (data && prev.size === data.employees.length ? new Set() : new Set(data?.employees.map((e) => e.id))))}
+                  className="cursor-pointer accent-accent"
+                  aria-label="Select all employees"
+                />
+              </th>
               <th className="px-4 py-3">Code</th>
               <th className="px-4 py-3">Name</th>
               <th className="px-4 py-3">Designation</th>
@@ -209,14 +265,14 @@ function EmployeesTab() {
           <tbody>
             {isLoading && (
               <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={7}>
+                <td className="px-4 py-4 text-slate-500" colSpan={8}>
                   Loading…
                 </td>
               </tr>
             )}
             {!isLoading && data?.employees.length === 0 && (
               <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={7}>
+                <td className="px-4 py-4 text-slate-500" colSpan={8}>
                   No employees yet.
                 </td>
               </tr>
@@ -225,8 +281,18 @@ function EmployeesTab() {
               <tr
                 key={emp.id}
                 onClick={() => setOpenEmployeeId(emp.id)}
-                className="cursor-pointer border-b border-surface-border last:border-0 hover:bg-surface"
+                className={`cursor-pointer border-b border-surface-border last:border-0 hover:bg-surface ${selectedIds.has(emp.id) ? 'bg-accent/5' : ''}`}
               >
+                <td className="px-4 py-3">
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.has(emp.id)}
+                    onClick={(e) => toggleSelected(e, emp.id)}
+                    onChange={() => {}}
+                    className="cursor-pointer accent-accent"
+                    aria-label={`Select ${emp.name}`}
+                  />
+                </td>
                 <td className="px-4 py-3 text-slate-500">{emp.employee_code || '—'}</td>
                 <td className="px-4 py-3 text-slate-200">{emp.name}</td>
                 <td className="px-4 py-3 text-slate-400">{emp.designation_title || '—'}</td>
@@ -601,6 +667,7 @@ function LeavesTab() {
   const [endDate, setEndDate] = useState('');
   const [reason, setReason] = useState('');
   const [isHalfDay, setIsHalfDay] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const requestLeave = useMutation({
     mutationFn: async () =>
@@ -627,14 +694,43 @@ function LeavesTab() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['leaves'] }),
   });
 
+  const bulkDeleteLeaves = useMutation({
+    mutationFn: async (ids: string[]) => Promise.all(ids.map((id) => api.delete(`/hr/leaves/${id}`))),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['leaves'] });
+      setSelectedIds(new Set());
+    },
+  });
+
   async function handleDeleteLeave(leave: LeaveRow) {
     if (
       await confirmAction({
         title: 'Delete leave request?',
-        message: `${leave.employee_name}'s leave request will be permanently deleted.`,
+        message: `${leave.employee_name}'s leave request will move to Trash and can be restored later.`,
       })
     ) {
       deleteLeave.mutate(leave.id);
+    }
+  }
+
+  function toggleSelected(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function handleBulkDelete() {
+    const ids = Array.from(selectedIds);
+    if (
+      await confirmAction({
+        title: `Delete ${ids.length} leave request${ids.length === 1 ? '' : 's'}?`,
+        message: `They'll move to Trash and can be restored later.`,
+      })
+    ) {
+      bulkDeleteLeaves.mutate(ids);
     }
   }
 
@@ -687,10 +783,35 @@ function LeavesTab() {
         </form>
       </Card>
 
+      {selectedIds.size > 0 && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/10 px-4 py-2.5">
+          <p className="text-sm text-slate-200">
+            {selectedIds.size} leave request{selectedIds.size === 1 ? '' : 's'} selected
+          </p>
+          <div className="flex items-center gap-2">
+            <button onClick={() => setSelectedIds(new Set())} className="text-xs text-slate-400 hover:text-slate-200">
+              Clear
+            </button>
+            <Button variant="danger" onClick={handleBulkDelete} disabled={bulkDeleteLeaves.isPending}>
+              <Trash2 size={14} /> {bulkDeleteLeaves.isPending ? 'Deleting…' : 'Delete Selected'}
+            </Button>
+          </div>
+        </div>
+      )}
+
       <Card className="p-0">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-surface-border text-xs uppercase text-slate-500">
             <tr>
+              <th className="w-10 px-4 py-3">
+                <input
+                  type="checkbox"
+                  checked={!!data && data.leaves.length > 0 && selectedIds.size === data.leaves.length}
+                  onChange={() => setSelectedIds((prev) => (data && prev.size === data.leaves.length ? new Set() : new Set(data?.leaves.map((l) => l.id))))}
+                  className="cursor-pointer accent-accent"
+                  aria-label="Select all leave requests"
+                />
+              </th>
               <th className="px-4 py-3">Employee</th>
               <th className="px-4 py-3">Type</th>
               <th className="px-4 py-3">Dates</th>
@@ -702,20 +823,29 @@ function LeavesTab() {
           <tbody>
             {isLoading && (
               <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={6}>
+                <td className="px-4 py-4 text-slate-500" colSpan={7}>
                   Loading…
                 </td>
               </tr>
             )}
             {!isLoading && data?.leaves.length === 0 && (
               <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={6}>
+                <td className="px-4 py-4 text-slate-500" colSpan={7}>
                   No leave requests yet.
                 </td>
               </tr>
             )}
             {data?.leaves.map((l) => (
-              <tr key={l.id} className="border-b border-surface-border last:border-0">
+              <tr key={l.id} className={`border-b border-surface-border last:border-0 ${selectedIds.has(l.id) ? 'bg-accent/5' : ''}`}>
+                <td className="px-4 py-3">
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.has(l.id)}
+                    onChange={() => toggleSelected(l.id)}
+                    className="cursor-pointer accent-accent"
+                    aria-label={`Select ${l.employee_name}'s leave request`}
+                  />
+                </td>
                 <td className="px-4 py-3 text-slate-200">{l.employee_name}</td>
                 <td className="px-4 py-3 text-slate-400">{l.leave_type_name || '—'}</td>
                 <td className="px-4 py-3 text-slate-400">
@@ -761,6 +891,7 @@ function PayrollTab() {
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [year, setYear] = useState(now.getFullYear());
   const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const { data, isLoading } = useQuery<{ runs: PayrollRun[] }>({
     queryKey: ['payroll-runs'],
@@ -789,15 +920,46 @@ function PayrollTab() {
     },
   });
 
+  const bulkDeleteRuns = useMutation({
+    mutationFn: async (ids: string[]) => Promise.all(ids.map((id) => api.delete(`/hr/payroll/runs/${id}`))),
+    onSuccess: () => {
+      setExpandedRunId(null);
+      queryClient.invalidateQueries({ queryKey: ['payroll-runs'] });
+      setSelectedIds(new Set());
+    },
+  });
+
   async function handleDeleteRun(e: MouseEvent, run: PayrollRun) {
     e.stopPropagation();
     if (
       await confirmAction({
         title: 'Delete payroll run?',
-        message: `${MONTH_NAMES[run.period_month - 1]} ${run.period_year}'s payroll run and its ${run.employee_count} payslip${run.employee_count === 1 ? '' : 's'} will be permanently deleted. The salary expense already logged in Finance is kept, but unlinked from this run. This cannot be undone.`,
+        message: `${MONTH_NAMES[run.period_month - 1]} ${run.period_year}'s payroll run and its ${run.employee_count} payslip${run.employee_count === 1 ? '' : 's'} will move to Trash and can be restored later. The salary expense already logged in Finance stays linked.`,
       })
     ) {
       deleteRun.mutate(run.id);
+    }
+  }
+
+  function toggleSelected(e: MouseEvent, id: string) {
+    e.stopPropagation();
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function handleBulkDelete() {
+    const ids = Array.from(selectedIds);
+    if (
+      await confirmAction({
+        title: `Delete ${ids.length} payroll run${ids.length === 1 ? '' : 's'}?`,
+        message: `They'll move to Trash and can be restored later.`,
+      })
+    ) {
+      bulkDeleteRuns.mutate(ids);
     }
   }
 
@@ -838,10 +1000,35 @@ function PayrollTab() {
         </p>
       )}
 
+      {selectedIds.size > 0 && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/10 px-4 py-2.5">
+          <p className="text-sm text-slate-200">
+            {selectedIds.size} run{selectedIds.size === 1 ? '' : 's'} selected
+          </p>
+          <div className="flex items-center gap-2">
+            <button onClick={() => setSelectedIds(new Set())} className="text-xs text-slate-400 hover:text-slate-200">
+              Clear
+            </button>
+            <Button variant="danger" onClick={handleBulkDelete} disabled={bulkDeleteRuns.isPending}>
+              <Trash2 size={14} /> {bulkDeleteRuns.isPending ? 'Deleting…' : 'Delete Selected'}
+            </Button>
+          </div>
+        </div>
+      )}
+
       <Card className="p-0">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-surface-border text-xs uppercase text-slate-500">
             <tr>
+              <th className="w-10 px-4 py-3">
+                <input
+                  type="checkbox"
+                  checked={!!data && data.runs.length > 0 && selectedIds.size === data.runs.length}
+                  onChange={() => setSelectedIds((prev) => (data && prev.size === data.runs.length ? new Set() : new Set(data?.runs.map((r) => r.id))))}
+                  className="cursor-pointer accent-accent"
+                  aria-label="Select all payroll runs"
+                />
+              </th>
               <th className="px-4 py-3">Period</th>
               <th className="px-4 py-3">Employees</th>
               <th className="px-4 py-3">Total Net Pay</th>
@@ -852,21 +1039,31 @@ function PayrollTab() {
           <tbody>
             {isLoading && (
               <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={5}>
+                <td className="px-4 py-4 text-slate-500" colSpan={6}>
                   Loading…
                 </td>
               </tr>
             )}
             {!isLoading && data?.runs.length === 0 && (
               <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={5}>
+                <td className="px-4 py-4 text-slate-500" colSpan={6}>
                   No payroll runs yet.
                 </td>
               </tr>
             )}
             {data?.runs.map((run) => (
               <Fragment key={run.id}>
-                <tr className="border-b border-surface-border last:border-0">
+                <tr className={`border-b border-surface-border last:border-0 ${selectedIds.has(run.id) ? 'bg-accent/5' : ''}`}>
+                  <td className="px-4 py-3">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.has(run.id)}
+                      onClick={(e) => toggleSelected(e, run.id)}
+                      onChange={() => {}}
+                      className="cursor-pointer accent-accent"
+                      aria-label={`Select ${MONTH_NAMES[run.period_month - 1]} ${run.period_year} payroll run`}
+                    />
+                  </td>
                   <td className="px-4 py-3 text-slate-200">
                     {MONTH_NAMES[run.period_month - 1]} {run.period_year}
                   </td>
@@ -905,7 +1102,7 @@ function PayrollTab() {
                 </tr>
                 {expandedRunId === run.id && (
                   <tr className="border-b border-surface-border last:border-0">
-                    <td colSpan={5} className="bg-surface px-4 py-3">
+                    <td colSpan={6} className="bg-surface px-4 py-3">
                       <div className="space-y-2">
                         {runDetail?.payslips.map((p) => (
                           <div key={p.id} className="flex items-center justify-between text-xs">

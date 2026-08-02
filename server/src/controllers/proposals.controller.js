@@ -2,10 +2,11 @@ import { z } from 'zod';
 import { query } from '../config/db.js';
 import { generateProposalFiles, computeTotals } from '../services/documents.service.js';
 import { indexDocument } from '../services/knowledge.service.js';
-import { streamObjectToResponse, deleteObject } from '../services/storage.service.js';
+import { streamObjectToResponse } from '../services/storage.service.js';
 import { createInvoiceRecord } from './invoices.controller.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
+import { softDelete } from '../services/trash.service.js';
 
 const itemSchema = z.object({
   description: z.string().min(1),
@@ -27,6 +28,7 @@ export const listProposals = asyncHandler(async (req, res) => {
     `SELECT p.*, c.name AS client_name
      FROM proposals p
      LEFT JOIN clients c ON c.id = p.client_id
+     WHERE p.deleted_at IS NULL
      ORDER BY p.created_at DESC`
   );
   res.json({ proposals: rows });
@@ -166,11 +168,7 @@ export const deleteProposal = asyncHandler(async (req, res) => {
   const proposal = rows[0];
   if (!proposal) throw new ApiError(404, 'Proposal not found');
 
-  // The DB row cascades to its knowledge-base entry automatically
-  // (documents.proposal_id -> ON DELETE CASCADE, Phase 2); the PDF/DOCX
-  // files in MinIO don't, since that's a separate object store.
-  await query('DELETE FROM proposals WHERE id = $1', [req.params.id]);
-  await Promise.all([deleteObject(proposal.pdf_path), deleteObject(proposal.docx_path)]);
+  await softDelete('proposal', req.params.id);
 
   res.status(204).send();
 });

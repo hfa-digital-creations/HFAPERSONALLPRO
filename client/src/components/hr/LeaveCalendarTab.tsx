@@ -28,6 +28,7 @@ export function LeaveCalendarTab() {
   const [name, setName] = useState('');
   const [holidayDate, setHolidayDate] = useState('');
   const [region, setRegion] = useState('');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const { data: leavesData } = useQuery<{ leaves: LeaveRow[] }>({
     queryKey: ['leaves'],
@@ -51,8 +52,37 @@ export function LeaveCalendarTab() {
   });
 
   async function handleDeleteHoliday(id: string, holidayName: string) {
-    if (await confirmAction({ title: 'Delete holiday?', message: `"${holidayName}" will be permanently removed.` })) {
+    if (await confirmAction({ title: 'Delete holiday?', message: `"${holidayName}" will move to Trash and can be restored later.` })) {
       deleteHoliday.mutate(id);
+    }
+  }
+
+  const bulkDeleteHolidays = useMutation({
+    mutationFn: async (ids: string[]) => Promise.all(ids.map((id) => api.delete(`/hr/holidays/${id}`))),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['hr-holidays'] });
+      setSelectedIds(new Set());
+    },
+  });
+
+  function toggleSelected(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function handleBulkDelete() {
+    const ids = Array.from(selectedIds);
+    if (
+      await confirmAction({
+        title: `Delete ${ids.length} holiday${ids.length === 1 ? '' : 's'}?`,
+        message: `They'll move to Trash and can be restored later.`,
+      })
+    ) {
+      bulkDeleteHolidays.mutate(ids);
     }
   }
 
@@ -157,14 +187,39 @@ export function LeaveCalendarTab() {
           </Button>
         </form>
 
+        {selectedIds.size > 0 && (
+          <div className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/10 px-4 py-2.5">
+            <p className="text-sm text-slate-200">
+              {selectedIds.size} holiday{selectedIds.size === 1 ? '' : 's'} selected
+            </p>
+            <div className="flex items-center gap-2">
+              <button onClick={() => setSelectedIds(new Set())} className="text-xs text-slate-400 hover:text-slate-200">
+                Clear
+              </button>
+              <Button variant="danger" onClick={handleBulkDelete} disabled={bulkDeleteHolidays.isPending}>
+                <Trash2 size={14} /> {bulkDeleteHolidays.isPending ? 'Deleting…' : 'Delete Selected'}
+              </Button>
+            </div>
+          </div>
+        )}
+
         <div className="mt-4 space-y-1">
           {holidaysData?.holidays.length === 0 && <p className="text-xs text-slate-500">No holidays added yet.</p>}
           {holidaysData?.holidays.map((h) => (
             <div key={h.id} className="flex items-center justify-between text-sm">
-              <span className="text-slate-300">
-                {new Date(h.holiday_date).toLocaleDateString('en-IN')} — {h.name}
-                {h.region && <span className="text-slate-500"> ({h.region})</span>}
-              </span>
+              <div className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={selectedIds.has(h.id)}
+                  onChange={() => toggleSelected(h.id)}
+                  className="cursor-pointer accent-accent"
+                  aria-label={`Select ${h.name}`}
+                />
+                <span className="text-slate-300">
+                  {new Date(h.holiday_date).toLocaleDateString('en-IN')} — {h.name}
+                  {h.region && <span className="text-slate-500"> ({h.region})</span>}
+                </span>
+              </div>
               <button onClick={() => handleDeleteHoliday(h.id, h.name)} className="text-slate-500 hover:text-red-400">
                 <Trash2 size={14} />
               </button>

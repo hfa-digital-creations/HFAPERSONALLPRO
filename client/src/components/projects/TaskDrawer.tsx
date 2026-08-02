@@ -310,7 +310,7 @@ export function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
     if (
       await confirmAction({
         title: 'Delete task?',
-        message: `"${data.task.title}" will be permanently deleted${extra}. This cannot be undone.`,
+        message: `"${data.task.title}" will move to Trash and can be restored later${extra}.`,
       })
     ) {
       deleteTask.mutate();
@@ -588,7 +588,7 @@ export function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                   </span>
                   <button
                     onClick={async () => {
-                      if (await confirmAction({ title: 'Delete time entry?', message: `${formatEstimate(e.duration_minutes) || '0m'} logged by ${e.user_name || 'Unknown'} will be permanently deleted.` })) {
+                      if (await confirmAction({ title: 'Delete time entry?', message: `${formatEstimate(e.duration_minutes) || '0m'} logged by ${e.user_name || 'Unknown'} will move to Trash and can be restored later.` })) {
                         deleteTimeEntry.mutate(e.id);
                       }
                     }}

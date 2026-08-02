@@ -82,6 +82,7 @@ export function MetaRoutingTab() {
   const [matchValue, setMatchValue] = useState('');
   const [assignmentMethod, setAssignmentMethod] = useState<AssignmentMethod>('round_robin');
   const [userPool, setUserPool] = useState<string[]>([]);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const { data: rulesData, isLoading } = useQuery<{ rules: RoutingRule[] }>({
     queryKey: ['meta-routing-rules'],
@@ -132,6 +133,35 @@ export function MetaRoutingTab() {
     mutationFn: async (id: string) => api.delete(`/crm/meta/routing/rules/${id}`),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['meta-routing-rules'] }),
   });
+
+  const bulkDeleteRules = useMutation({
+    mutationFn: async (ids: string[]) => Promise.all(ids.map((id) => api.delete(`/crm/meta/routing/rules/${id}`))),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['meta-routing-rules'] });
+      setSelectedIds(new Set());
+    },
+  });
+
+  function toggleSelected(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function handleBulkDelete() {
+    const ids = Array.from(selectedIds);
+    if (
+      await confirmAction({
+        title: `Delete ${ids.length} rule${ids.length === 1 ? '' : 's'}?`,
+        message: `They'll move to Trash and can be restored later.`,
+      })
+    ) {
+      bulkDeleteRules.mutate(ids);
+    }
+  }
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -251,16 +281,42 @@ export function MetaRoutingTab() {
         <p className="mb-2 flex items-center gap-1 text-xs font-semibold uppercase text-slate-500">
           <Shuffle size={12} /> Rules
         </p>
+
+        {selectedIds.size > 0 && (
+          <div className="mb-2 flex items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/10 px-4 py-2.5">
+            <p className="text-sm text-slate-200">
+              {selectedIds.size} rule{selectedIds.size === 1 ? '' : 's'} selected
+            </p>
+            <div className="flex items-center gap-2">
+              <button onClick={() => setSelectedIds(new Set())} className="text-xs text-slate-400 hover:text-slate-200">
+                Clear
+              </button>
+              <Button variant="danger" onClick={handleBulkDelete} disabled={bulkDeleteRules.isPending}>
+                <Trash2 size={14} /> {bulkDeleteRules.isPending ? 'Deleting…' : 'Delete Selected'}
+              </Button>
+            </div>
+          </div>
+        )}
+
         <div className="space-y-2">
           {isLoading && <p className="text-sm text-slate-500">Loading…</p>}
           {!isLoading && rulesData?.rules.length === 0 && <p className="text-sm text-slate-500">No routing rules yet — new leads stay unassigned.</p>}
           {rulesData?.rules.map((r) => (
             <Card key={r.id} className="flex items-center justify-between gap-3">
-              <div>
-                <p className="text-sm text-slate-200">
-                  {r.name} <span className="text-xs text-slate-600">(priority {r.priority})</span>
-                </p>
-                <p className="text-xs text-slate-500">{describeRoutingRule(r, userNameById)}</p>
+              <div className="flex items-center gap-3">
+                <input
+                  type="checkbox"
+                  checked={selectedIds.has(r.id)}
+                  onChange={() => toggleSelected(r.id)}
+                  className="cursor-pointer accent-accent"
+                  aria-label={`Select ${r.name}`}
+                />
+                <div>
+                  <p className="text-sm text-slate-200">
+                    {r.name} <span className="text-xs text-slate-600">(priority {r.priority})</span>
+                  </p>
+                  <p className="text-xs text-slate-500">{describeRoutingRule(r, userNameById)}</p>
+                </div>
               </div>
               <div className="flex items-center gap-3">
                 <label className="flex items-center gap-1.5 text-xs text-slate-400">
@@ -274,7 +330,7 @@ export function MetaRoutingTab() {
                 </label>
                 <button
                   onClick={async () => {
-                    if (await confirmAction({ title: 'Delete routing rule?', message: `"${r.name}" will be permanently deleted.` })) {
+                    if (await confirmAction({ title: 'Delete routing rule?', message: `"${r.name}" will move to Trash and can be restored later.` })) {
                       deleteRule.mutate(r.id);
                     }
                   }}

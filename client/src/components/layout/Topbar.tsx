@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { LogOut, Sun, Moon, Bell, Menu } from 'lucide-react';
+import { LogOut, Sun, Moon, Bell, Menu, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/store/auth.store';
 import { api } from '@/lib/api';
@@ -85,6 +85,13 @@ export function Topbar({ toggleMobileSidebar }: { toggleMobileSidebar: () => voi
         </div>
       </div>
       <div className="flex items-center gap-3">
+        <button
+          onClick={() => navigate('/trash')}
+          className="rounded-lg p-2 text-slate-400 hover:bg-surface-raised hover:text-slate-200 transition-colors"
+          title="Trash"
+        >
+          <Trash2 size={18} />
+        </button>
         <div className="relative" ref={notifRef}>
           <button
             onClick={() => setNotifOpen((o) => !o)}

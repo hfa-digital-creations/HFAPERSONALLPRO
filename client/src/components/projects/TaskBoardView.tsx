@@ -20,9 +20,11 @@ interface TaskBoardViewProps {
   tasks: Task[];
   onTaskClick: (id: string) => void;
   onStatusChange: (taskId: string, status: Task['status']) => void;
+  selectedIds: Set<string>;
+  onToggleSelect: (id: string) => void;
 }
 
-export function TaskBoardView({ tasks, onTaskClick, onStatusChange }: TaskBoardViewProps) {
+export function TaskBoardView({ tasks, onTaskClick, onStatusChange, selectedIds, onToggleSelect }: TaskBoardViewProps) {
   return (
     <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
       {TASK_COLUMNS.map((status) => {
@@ -49,7 +51,20 @@ export function TaskBoardView({ tasks, onTaskClick, onStatusChange }: TaskBoardV
                   className="cursor-grab active:cursor-grabbing hover:border-accent/40"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm text-slate-200">{t.title}</p>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.has(t.id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleSelect(t.id);
+                        }}
+                        onChange={() => {}}
+                        className="cursor-pointer accent-accent"
+                        aria-label={`Select ${t.title}`}
+                      />
+                      <p className="text-sm text-slate-200">{t.title}</p>
+                    </div>
                     <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] ${PRIORITY_STYLES[t.priority]}`}>
                       {t.priority}
                     </span>

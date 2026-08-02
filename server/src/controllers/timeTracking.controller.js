@@ -5,6 +5,7 @@ import { createInvoiceRecord } from './invoices.controller.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 import { csvField } from '../utils/csv.js';
+import { softDelete } from '../services/trash.service.js';
 
 export const getRunningTimer = asyncHandler(async (req, res) => {
   const { rows } = await query(
@@ -79,7 +80,7 @@ export const listTaskTimeEntries = asyncHandler(async (req, res) => {
   const { rows } = await query(
     `SELECT te.*, u.name AS user_name FROM time_entries te
      LEFT JOIN users u ON u.id = te.user_id
-     WHERE te.task_id = $1
+     WHERE te.task_id = $1 AND te.deleted_at IS NULL
      ORDER BY te.started_at DESC`,
     [req.params.id]
   );
@@ -87,8 +88,8 @@ export const listTaskTimeEntries = asyncHandler(async (req, res) => {
 });
 
 export const deleteTimeEntry = asyncHandler(async (req, res) => {
-  const { rowCount } = await query('DELETE FROM time_entries WHERE id = $1', [req.params.entryId]);
-  if (!rowCount) throw new ApiError(404, 'Time entry not found');
+  const deleted = await softDelete('time_entry', req.params.entryId);
+  if (!deleted) throw new ApiError(404, 'Time entry not found');
   res.status(204).send();
 });
 
@@ -100,7 +101,7 @@ export const getProjectTimesheet = asyncHandler(async (req, res) => {
        COUNT(te.id)::int AS entry_count
      FROM time_entries te
      JOIN users u ON u.id = te.user_id
-     WHERE te.project_id = $1 AND te.ended_at IS NOT NULL
+     WHERE te.project_id = $1 AND te.ended_at IS NOT NULL AND te.deleted_at IS NULL
      GROUP BY u.id, u.name
      ORDER BY total_minutes DESC`,
     [req.params.projectId]
@@ -115,7 +116,7 @@ export const exportTimesheetCsv = asyncHandler(async (req, res) => {
      FROM time_entries te
      JOIN tasks t ON t.id = te.task_id
      JOIN users u ON u.id = te.user_id
-     WHERE te.project_id = $1 AND te.ended_at IS NOT NULL
+     WHERE te.project_id = $1 AND te.ended_at IS NOT NULL AND te.deleted_at IS NULL
      ORDER BY te.started_at ASC`,
     [req.params.projectId]
   );
@@ -151,7 +152,7 @@ export const getBillableSummary = asyncHandler(async (req, res) => {
     `SELECT t.id AS task_id, t.title AS task_title, SUM(te.duration_minutes)::int AS minutes
      FROM time_entries te
      JOIN tasks t ON t.id = te.task_id
-     WHERE te.project_id = $1 AND te.is_billable = true AND te.ended_at IS NOT NULL AND te.invoice_id IS NULL
+     WHERE te.project_id = $1 AND te.is_billable = true AND te.ended_at IS NOT NULL AND te.deleted_at IS NULL AND te.invoice_id IS NULL
      GROUP BY t.id, t.title
      ORDER BY t.title ASC`,
     [req.params.projectId]
@@ -186,7 +187,7 @@ export const convertBillableTimeToInvoice = asyncHandler(async (req, res) => {
     `SELECT te.id, t.id AS task_id, t.title AS task_title, te.duration_minutes
      FROM time_entries te
      JOIN tasks t ON t.id = te.task_id
-     WHERE te.project_id = $1 AND te.is_billable = true AND te.ended_at IS NOT NULL AND te.invoice_id IS NULL`,
+     WHERE te.project_id = $1 AND te.is_billable = true AND te.ended_at IS NOT NULL AND te.deleted_at IS NULL AND te.invoice_id IS NULL`,
     [req.params.projectId]
   );
   if (entryRows.length === 0) throw new ApiError(400, 'No uninvoiced billable time to convert.');
@@ -232,7 +233,7 @@ export const exportTimesheetPdf = asyncHandler(async (req, res) => {
        COALESCE(SUM(te.duration_minutes) FILTER (WHERE te.is_billable), 0)::int AS billable_minutes
      FROM time_entries te
      JOIN users u ON u.id = te.user_id
-     WHERE te.project_id = $1 AND te.ended_at IS NOT NULL
+     WHERE te.project_id = $1 AND te.ended_at IS NOT NULL AND te.deleted_at IS NULL
      GROUP BY u.id, u.name
      ORDER BY total_minutes DESC`,
     [req.params.projectId]

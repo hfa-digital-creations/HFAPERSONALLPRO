@@ -37,25 +37,44 @@ interface DocTreeProps {
   depth: number;
   selectedId: string | null;
   onSelect: (id: string) => void;
+  selectedIds: Set<string>;
+  onToggleSelect: (id: string) => void;
 }
 
-function DocTree({ docs, parentId, depth, selectedId, onSelect }: DocTreeProps) {
+function DocTree({ docs, parentId, depth, selectedId, onSelect, selectedIds, onToggleSelect }: DocTreeProps) {
   const children = buildTree(docs, parentId);
   if (children.length === 0) return null;
   return (
     <div style={{ paddingLeft: depth * 12 }}>
       {children.map((d) => (
         <div key={d.id}>
-          <button
-            onClick={() => onSelect(d.id)}
-            className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm ${
+          <div
+            className={`flex w-full items-center gap-1 rounded-lg px-1 py-1 text-left text-sm ${
               selectedId === d.id ? 'bg-accent/15 text-accent-hover' : 'text-slate-300 hover:bg-surface-raised'
             }`}
           >
-            <FileText size={13} className="shrink-0" />
-            <span className="truncate">{d.title}</span>
-          </button>
-          <DocTree docs={docs} parentId={d.id} depth={depth + 1} selectedId={selectedId} onSelect={onSelect} />
+            <input
+              type="checkbox"
+              checked={selectedIds.has(d.id)}
+              onClick={(e) => e.stopPropagation()}
+              onChange={() => onToggleSelect(d.id)}
+              className="cursor-pointer accent-accent"
+              aria-label={`Select ${d.title}`}
+            />
+            <button onClick={() => onSelect(d.id)} className="flex flex-1 items-center gap-2 truncate">
+              <FileText size={13} className="shrink-0" />
+              <span className="truncate">{d.title}</span>
+            </button>
+          </div>
+          <DocTree
+            docs={docs}
+            parentId={d.id}
+            depth={depth + 1}
+            selectedId={selectedId}
+            onSelect={onSelect}
+            selectedIds={selectedIds}
+            onToggleSelect={onToggleSelect}
+          />
         </div>
       ))}
     </div>
@@ -75,6 +94,7 @@ export function ProjectDocsView({ projectId }: ProjectDocsViewProps) {
   const [showVersions, setShowVersions] = useState(false);
   const [draftTitle, setDraftTitle] = useState('');
   const [draftContent, setDraftContent] = useState('');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const { data: docsData } = useQuery<{ docs: DocSummary[] }>({
     queryKey: ['project-docs', projectId],
@@ -128,6 +148,36 @@ export function ProjectDocsView({ projectId }: ProjectDocsViewProps) {
     },
   });
 
+  const bulkDeleteDocs = useMutation({
+    mutationFn: async (ids: string[]) => Promise.all(ids.map((id) => api.delete(`/projects/docs/${id}`))),
+    onSuccess: (_data, ids) => {
+      queryClient.invalidateQueries({ queryKey: ['project-docs', projectId] });
+      if (selectedId && ids.includes(selectedId)) setSelectedId(null);
+      setSelectedIds(new Set());
+    },
+  });
+
+  function toggleSelected(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function handleBulkDelete() {
+    const ids = Array.from(selectedIds);
+    if (
+      await confirmAction({
+        title: `Delete ${ids.length} page${ids.length === 1 ? '' : 's'}?`,
+        message: `They'll move to Trash and can be restored later.`,
+      })
+    ) {
+      bulkDeleteDocs.mutate(ids);
+    }
+  }
+
   function handleCreateSubmit(e: FormEvent) {
     e.preventDefault();
     if (!newTitle.trim()) return;
@@ -160,8 +210,33 @@ export function ProjectDocsView({ projectId }: ProjectDocsViewProps) {
             </Button>
           </form>
         )}
+        {selectedIds.size > 0 && (
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-accent/30 bg-accent/10 px-2 py-1.5">
+            <p className="text-xs text-slate-200">{selectedIds.size} selected</p>
+            <div className="flex items-center gap-1">
+              <button onClick={() => setSelectedIds(new Set())} className="text-xs text-slate-400 hover:text-slate-200">
+                Clear
+              </button>
+              <button
+                onClick={handleBulkDelete}
+                disabled={bulkDeleteDocs.isPending}
+                className="text-xs text-red-400 hover:underline disabled:opacity-50"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        )}
         {docs.length === 0 && <p className="text-xs text-slate-600">No pages yet.</p>}
-        <DocTree docs={docs} parentId={null} depth={0} selectedId={selectedId} onSelect={setSelectedId} />
+        <DocTree
+          docs={docs}
+          parentId={null}
+          depth={0}
+          selectedId={selectedId}
+          onSelect={setSelectedId}
+          selectedIds={selectedIds}
+          onToggleSelect={toggleSelected}
+        />
       </Card>
 
       <Card className="md:col-span-3">
@@ -190,7 +265,7 @@ export function ProjectDocsView({ projectId }: ProjectDocsViewProps) {
                 </button>
                 <button
                   onClick={async () => {
-                    if (await confirmAction({ title: 'Delete page?', message: `"${docDetail?.doc.title}" and its version history will be permanently deleted.` })) {
+                    if (await confirmAction({ title: 'Delete page?', message: `"${docDetail?.doc.title}" will move to Trash and can be restored later.` })) {
                       deleteDoc.mutate(selectedId);
                     }
                   }}

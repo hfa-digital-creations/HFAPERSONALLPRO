@@ -3,6 +3,7 @@ import { query } from '../config/db.js';
 import { indexDocument } from '../services/knowledge.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
+import { softDelete } from '../services/trash.service.js';
 
 export const listProjectDocs = asyncHandler(async (req, res) => {
   const { rows } = await query(
@@ -10,7 +11,7 @@ export const listProjectDocs = asyncHandler(async (req, res) => {
             u.name AS created_by_name
      FROM project_docs pd
      LEFT JOIN users u ON u.id = pd.created_by
-     WHERE pd.project_id = $1
+     WHERE pd.project_id = $1 AND pd.deleted_at IS NULL
      ORDER BY pd.sort_order ASC, pd.created_at ASC`,
     [req.params.projectId]
   );
@@ -21,7 +22,7 @@ export const getProjectDoc = asyncHandler(async (req, res) => {
   const { rows } = await query(
     `SELECT pd.*, u.name AS created_by_name FROM project_docs pd
      LEFT JOIN users u ON u.id = pd.created_by
-     WHERE pd.id = $1`,
+     WHERE pd.id = $1 AND pd.deleted_at IS NULL`,
     [req.params.id]
   );
   const doc = rows[0];
@@ -119,11 +120,8 @@ export const updateProjectDoc = asyncHandler(async (req, res) => {
 });
 
 export const deleteProjectDoc = asyncHandler(async (req, res) => {
-  const { rows } = await query('SELECT knowledge_document_id FROM project_docs WHERE id = $1', [req.params.id]);
-  if (!rows[0]) throw new ApiError(404, 'Doc not found');
-
-  await deletePreviousKnowledgeEntry(rows[0].knowledge_document_id);
-  await query('DELETE FROM project_docs WHERE id = $1', [req.params.id]);
+  const deleted = await softDelete('project_doc', req.params.id);
+  if (!deleted) throw new ApiError(404, 'Doc not found');
   res.status(204).send();
 });
 

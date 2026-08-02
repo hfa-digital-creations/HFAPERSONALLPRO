@@ -57,6 +57,7 @@ export function ProjectDetailPage() {
   const queryClient = useQueryClient();
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [selectedTaskIds, setSelectedTaskIds] = useState<Set<string>>(new Set());
   const [view, setView] = useState<
     | 'board'
     | 'list'
@@ -109,10 +110,44 @@ export function ProjectDetailPage() {
     if (
       await confirmAction({
         title: 'Delete project?',
-        message: `"${project.project.name}" and everything in it — all tasks, docs, sprints, chat history, the whiteboard, and time entries — will be permanently deleted. This cannot be undone.`,
+        message: `"${project.project.name}" and everything in it will move to Trash — tasks, docs, sprints, and time entries stay linked to it and can be restored together.`,
       })
     ) {
       deleteProject.mutate();
+    }
+  }
+
+  const bulkDeleteTasks = useMutation({
+    mutationFn: async (ids: string[]) => Promise.all(ids.map((taskId) => api.delete(`/projects/tasks/${taskId}`))),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['project-tasks', id] });
+      queryClient.invalidateQueries({ queryKey: ['projects'] });
+      setSelectedTaskIds(new Set());
+    },
+  });
+
+  function toggleTaskSelected(taskId: string) {
+    setSelectedTaskIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(taskId)) next.delete(taskId);
+      else next.add(taskId);
+      return next;
+    });
+  }
+
+  function toggleSelectAllTasks(ids: string[]) {
+    setSelectedTaskIds((prev) => (ids.length > 0 && ids.every((taskId) => prev.has(taskId)) ? new Set() : new Set(ids)));
+  }
+
+  async function handleBulkDeleteTasks() {
+    const ids = Array.from(selectedTaskIds);
+    if (
+      await confirmAction({
+        title: `Delete ${ids.length} task${ids.length === 1 ? '' : 's'}?`,
+        message: `They'll move to Trash and can be restored later.`,
+      })
+    ) {
+      bulkDeleteTasks.mutate(ids);
     }
   }
 
@@ -215,14 +250,40 @@ export function ProjectDetailPage() {
         ))}
       </div>
 
+      {(view === 'board' || view === 'list') && selectedTaskIds.size > 0 && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/10 px-4 py-2.5">
+          <p className="text-sm text-slate-200">
+            {selectedTaskIds.size} task{selectedTaskIds.size === 1 ? '' : 's'} selected
+          </p>
+          <div className="flex items-center gap-2">
+            <button onClick={() => setSelectedTaskIds(new Set())} className="text-xs text-slate-400 hover:text-slate-200">
+              Clear
+            </button>
+            <Button variant="danger" onClick={handleBulkDeleteTasks} disabled={bulkDeleteTasks.isPending}>
+              <Trash2 size={14} /> {bulkDeleteTasks.isPending ? 'Deleting…' : 'Delete Selected'}
+            </Button>
+          </div>
+        </div>
+      )}
+
       {view === 'board' && (
         <TaskBoardView
           tasks={tasks}
           onTaskClick={setSelectedTaskId}
           onStatusChange={(taskId, status) => updateTaskStatus.mutate({ taskId, status })}
+          selectedIds={selectedTaskIds}
+          onToggleSelect={toggleTaskSelected}
         />
       )}
-      {view === 'list' && <TaskListView tasks={tasks} onTaskClick={setSelectedTaskId} />}
+      {view === 'list' && (
+        <TaskListView
+          tasks={tasks}
+          onTaskClick={setSelectedTaskId}
+          selectedIds={selectedTaskIds}
+          onToggleSelect={toggleTaskSelected}
+          onToggleSelectAll={toggleSelectAllTasks}
+        />
+      )}
       {view === 'calendar' && <TaskCalendarView tasks={tasks} onTaskClick={setSelectedTaskId} />}
       {view === 'automations' && id && <AutomationRulesView projectId={id} />}
       {view === 'docs' && id && <ProjectDocsView projectId={id} />}

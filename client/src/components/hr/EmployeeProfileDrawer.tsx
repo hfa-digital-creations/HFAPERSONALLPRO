@@ -216,6 +216,36 @@ export function EmployeeProfileDrawer({ employeeId, onClose }: { employeeId: str
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['hr-employee-documents', employeeId] }),
   });
 
+  const bulkDeleteDocs = useMutation({
+    mutationFn: async (ids: string[]) => Promise.all(ids.map((docId) => api.delete(`/hr/employees/documents/${docId}`))),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['hr-employee-documents', employeeId] });
+      setSelectedDocIds(new Set());
+    },
+  });
+  const [selectedDocIds, setSelectedDocIds] = useState<Set<string>>(new Set());
+
+  function toggleDocSelected(docId: string) {
+    setSelectedDocIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(docId)) next.delete(docId);
+      else next.add(docId);
+      return next;
+    });
+  }
+
+  async function handleBulkDeleteDocs() {
+    const ids = Array.from(selectedDocIds);
+    if (
+      await confirmAction({
+        title: `Delete ${ids.length} document${ids.length === 1 ? '' : 's'}?`,
+        message: `They'll move to Trash and can be restored later.`,
+      })
+    ) {
+      bulkDeleteDocs.mutate(ids);
+    }
+  }
+
   const { data: eventsData } = useQuery<{ events: EmployeeEvent[] }>({
     queryKey: ['hr-employee-events', employeeId],
     queryFn: async () => (await api.get(`/hr/employees/${employeeId}/events`)).data,
@@ -300,6 +330,36 @@ export function EmployeeProfileDrawer({ employeeId, onClose }: { employeeId: str
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['hr-employee-goals', employeeId] }),
   });
 
+  const bulkDeleteGoals = useMutation({
+    mutationFn: async (ids: string[]) => Promise.all(ids.map((goalId) => api.delete(`/hr/goals/${goalId}`))),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['hr-employee-goals', employeeId] });
+      setSelectedGoalIds(new Set());
+    },
+  });
+  const [selectedGoalIds, setSelectedGoalIds] = useState<Set<string>>(new Set());
+
+  function toggleGoalSelected(goalId: string) {
+    setSelectedGoalIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(goalId)) next.delete(goalId);
+      else next.add(goalId);
+      return next;
+    });
+  }
+
+  async function handleBulkDeleteGoals() {
+    const ids = Array.from(selectedGoalIds);
+    if (
+      await confirmAction({
+        title: `Delete ${ids.length} goal${ids.length === 1 ? '' : 's'}?`,
+        message: `They'll move to Trash and can be restored later.`,
+      })
+    ) {
+      bulkDeleteGoals.mutate(ids);
+    }
+  }
+
   const { data: reviewsData } = useQuery<{ reviews: PerformanceReview[] }>({
     queryKey: ['hr-employee-reviews', employeeId],
     queryFn: async () => (await api.get(`/hr/employees/${employeeId}/reviews`)).data,
@@ -378,7 +438,7 @@ export function EmployeeProfileDrawer({ employeeId, onClose }: { employeeId: str
   }
 
   async function handleDeleteDoc(doc: EmployeeDocument) {
-    if (await confirmAction({ title: 'Delete document?', message: `"${doc.file_name}" will be permanently deleted.` })) {
+    if (await confirmAction({ title: 'Delete document?', message: `"${doc.file_name}" will move to Trash and can be restored later.` })) {
       deleteDoc.mutate(doc.id);
     }
   }
@@ -687,16 +747,42 @@ export function EmployeeProfileDrawer({ employeeId, onClose }: { employeeId: str
                     <p className="mb-2 flex items-center gap-1 text-xs font-semibold uppercase text-slate-500">
                       <Paperclip size={12} /> Documents
                     </p>
+                    {selectedDocIds.size > 0 && (
+                      <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-accent/30 bg-accent/10 px-2 py-1.5">
+                        <p className="text-xs text-slate-200">{selectedDocIds.size} selected</p>
+                        <div className="flex items-center gap-2">
+                          <button onClick={() => setSelectedDocIds(new Set())} className="text-xs text-slate-400 hover:text-slate-200">
+                            Clear
+                          </button>
+                          <button
+                            onClick={handleBulkDeleteDocs}
+                            disabled={bulkDeleteDocs.isPending}
+                            className="text-xs text-red-400 hover:underline disabled:opacity-50"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    )}
                     <div className="space-y-1">
                       {docsData?.documents.length === 0 && <p className="text-xs text-slate-500">No documents uploaded.</p>}
                       {docsData?.documents.map((d) => (
                         <div key={d.id} className="flex items-center justify-between gap-2">
-                          <button
-                            onClick={() => downloadFile(`/hr/employees/documents/${d.id}/download`, d.file_name)}
-                            className="flex items-center gap-2 text-xs text-accent-hover hover:underline"
-                          >
-                            <Paperclip size={12} /> {d.file_name}
-                          </button>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={selectedDocIds.has(d.id)}
+                              onChange={() => toggleDocSelected(d.id)}
+                              className="cursor-pointer accent-accent"
+                              aria-label={`Select ${d.file_name}`}
+                            />
+                            <button
+                              onClick={() => downloadFile(`/hr/employees/documents/${d.id}/download`, d.file_name)}
+                              className="flex items-center gap-2 text-xs text-accent-hover hover:underline"
+                            >
+                              <Paperclip size={12} /> {d.file_name}
+                            </button>
+                          </div>
                           <button onClick={() => handleDeleteDoc(d)} className="text-slate-500 hover:text-red-400">
                             <Trash2 size={12} />
                           </button>
@@ -768,12 +854,38 @@ export function EmployeeProfileDrawer({ employeeId, onClose }: { employeeId: str
                         Add
                       </Button>
                     </form>
+                    {selectedGoalIds.size > 0 && (
+                      <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-accent/30 bg-accent/10 px-2 py-1.5">
+                        <p className="text-xs text-slate-200">{selectedGoalIds.size} selected</p>
+                        <div className="flex items-center gap-2">
+                          <button onClick={() => setSelectedGoalIds(new Set())} className="text-xs text-slate-400 hover:text-slate-200">
+                            Clear
+                          </button>
+                          <button
+                            onClick={handleBulkDeleteGoals}
+                            disabled={bulkDeleteGoals.isPending}
+                            className="text-xs text-red-400 hover:underline disabled:opacity-50"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    )}
                     <div className="space-y-2">
                       {goalsData?.goals.length === 0 && <p className="text-xs text-slate-500">No goals yet.</p>}
                       {goalsData?.goals.map((g) => (
                         <div key={g.id} className="rounded-lg border border-surface-border p-2">
                           <div className="mb-1 flex items-center justify-between">
-                            <span className="text-sm text-slate-200">{g.title}</span>
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={selectedGoalIds.has(g.id)}
+                                onChange={() => toggleGoalSelected(g.id)}
+                                className="cursor-pointer accent-accent"
+                                aria-label={`Select ${g.title}`}
+                              />
+                              <span className="text-sm text-slate-200">{g.title}</span>
+                            </div>
                             <button onClick={() => deleteGoal.mutate(g.id)} className="text-slate-500 hover:text-red-400">
                               <Trash2 size={12} />
                             </button>

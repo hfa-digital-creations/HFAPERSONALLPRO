@@ -78,6 +78,7 @@ export async function listContent() {
     `SELECT ci.*, c.name AS client_name
      FROM content_items ci
      LEFT JOIN clients c ON c.id = ci.client_id
+     WHERE ci.deleted_at IS NULL
      ORDER BY ci.created_at DESC`
   );
   return rows;

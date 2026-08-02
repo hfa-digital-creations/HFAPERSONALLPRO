@@ -66,6 +66,6 @@ export async function researchTopic(topic, userId) {
 }
 
 export async function listResearchReports() {
-  const { rows } = await query('SELECT * FROM research_reports ORDER BY created_at DESC');
+  const { rows } = await query('SELECT * FROM research_reports WHERE deleted_at IS NULL ORDER BY created_at DESC');
   return rows;
 }

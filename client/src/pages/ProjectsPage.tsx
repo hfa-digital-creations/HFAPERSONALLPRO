@@ -36,6 +36,7 @@ export function ProjectsPage() {
   const navigate = useNavigate();
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ name: '', clientId: '', description: '', budget: '', dueDate: '' });
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const { data, isLoading } = useQuery<{ projects: Project[] }>({
     queryKey: ['projects'],
@@ -76,15 +77,45 @@ export function ProjectsPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
   });
 
+  const bulkDeleteProjects = useMutation({
+    mutationFn: async (ids: string[]) => Promise.all(ids.map((id) => api.delete(`/projects/${id}`))),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['projects'] });
+      setSelectedIds(new Set());
+    },
+  });
+
   async function handleDeleteProject(e: MouseEvent, project: Project) {
     e.stopPropagation();
     if (
       await confirmAction({
         title: 'Delete project?',
-        message: `"${project.name}" and everything in it — all tasks, docs, sprints, chat history, the whiteboard, and time entries — will be permanently deleted. This cannot be undone.`,
+        message: `"${project.name}" and everything in it will move to Trash — tasks, docs, sprints, and time entries stay linked to it and can be restored together.`,
       })
     ) {
       deleteProject.mutate(project.id);
+    }
+  }
+
+  function toggleSelected(e: MouseEvent, id: string) {
+    e.stopPropagation();
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function handleBulkDelete() {
+    const ids = Array.from(selectedIds);
+    if (
+      await confirmAction({
+        title: `Delete ${ids.length} project${ids.length === 1 ? '' : 's'}?`,
+        message: `They'll move to Trash and can be restored later.`,
+      })
+    ) {
+      bulkDeleteProjects.mutate(ids);
     }
   }
 
@@ -151,6 +182,22 @@ export function ProjectsPage() {
         </Card>
       )}
 
+      {selectedIds.size > 0 && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/10 px-4 py-2.5">
+          <p className="text-sm text-slate-200">
+            {selectedIds.size} project{selectedIds.size === 1 ? '' : 's'} selected
+          </p>
+          <div className="flex items-center gap-2">
+            <button onClick={() => setSelectedIds(new Set())} className="text-xs text-slate-400 hover:text-slate-200">
+              Clear
+            </button>
+            <Button variant="danger" onClick={handleBulkDelete} disabled={bulkDeleteProjects.isPending}>
+              <Trash2 size={14} /> {bulkDeleteProjects.isPending ? 'Deleting…' : 'Delete Selected'}
+            </Button>
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
         {COLUMNS.map((status) => {
           const items = data?.projects.filter((p) => p.status === status) ?? [];
@@ -177,7 +224,17 @@ export function ProjectsPage() {
                     className="cursor-pointer"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <p className="text-sm font-medium text-slate-200">{p.name}</p>
+                      <div className="flex items-start gap-2">
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.has(p.id)}
+                          onClick={(e) => toggleSelected(e, p.id)}
+                          onChange={() => {}}
+                          className="mt-0.5 cursor-pointer accent-accent"
+                          aria-label={`Select ${p.name}`}
+                        />
+                        <p className="text-sm font-medium text-slate-200">{p.name}</p>
+                      </div>
                       <button onClick={(e) => handleDeleteProject(e, p)} className="shrink-0 text-slate-600 hover:text-red-400">
                         <Trash2 size={12} />
                       </button>

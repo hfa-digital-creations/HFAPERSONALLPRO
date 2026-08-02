@@ -22,9 +22,12 @@ type SortKey = 'title' | 'status' | 'priority' | 'due_date';
 interface TaskListViewProps {
   tasks: Task[];
   onTaskClick: (id: string) => void;
+  selectedIds: Set<string>;
+  onToggleSelect: (id: string) => void;
+  onToggleSelectAll: (ids: string[]) => void;
 }
 
-export function TaskListView({ tasks, onTaskClick }: TaskListViewProps) {
+export function TaskListView({ tasks, onTaskClick, selectedIds, onToggleSelect, onToggleSelectAll }: TaskListViewProps) {
   const [statusFilter, setStatusFilter] = useState<Task['status'] | 'all'>('all');
   const [priorityFilter, setPriorityFilter] = useState<Task['priority'] | 'all'>('all');
   const [sortKey, setSortKey] = useState<SortKey>('due_date');
@@ -100,6 +103,15 @@ export function TaskListView({ tasks, onTaskClick }: TaskListViewProps) {
         <table className="w-full text-left text-sm">
           <thead className="border-b border-surface-border text-xs uppercase text-slate-500">
             <tr>
+              <th className="w-10 px-4 py-3">
+                <input
+                  type="checkbox"
+                  checked={filtered.length > 0 && filtered.every((t) => selectedIds.has(t.id))}
+                  onChange={() => onToggleSelectAll(filtered.map((t) => t.id))}
+                  className="cursor-pointer accent-accent"
+                  aria-label="Select all tasks"
+                />
+              </th>
               <th className="px-4 py-3"><SortHeader label="Title" sortKeyName="title" /></th>
               <th className="px-4 py-3"><SortHeader label="Status" sortKeyName="status" /></th>
               <th className="px-4 py-3"><SortHeader label="Priority" sortKeyName="priority" /></th>
@@ -111,7 +123,7 @@ export function TaskListView({ tasks, onTaskClick }: TaskListViewProps) {
           <tbody>
             {filtered.length === 0 && (
               <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={6}>
+                <td className="px-4 py-4 text-slate-500" colSpan={7}>
                   No tasks match these filters.
                 </td>
               </tr>
@@ -120,8 +132,21 @@ export function TaskListView({ tasks, onTaskClick }: TaskListViewProps) {
               <tr
                 key={t.id}
                 onClick={() => onTaskClick(t.id)}
-                className="cursor-pointer border-b border-surface-border last:border-0 hover:bg-surface-raised"
+                className={`cursor-pointer border-b border-surface-border last:border-0 hover:bg-surface-raised ${selectedIds.has(t.id) ? 'bg-accent/5' : ''}`}
               >
+                <td className="px-4 py-3">
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.has(t.id)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleSelect(t.id);
+                    }}
+                    onChange={() => {}}
+                    className="cursor-pointer accent-accent"
+                    aria-label={`Select ${t.title}`}
+                  />
+                </td>
                 <td className="px-4 py-3 text-slate-200">{t.title}</td>
                 <td className="px-4 py-3">
                   <span className={`rounded-full px-2 py-1 text-xs ${STATUS_STYLES[t.status]}`}>

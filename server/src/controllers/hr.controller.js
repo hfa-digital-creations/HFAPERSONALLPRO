@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import { query, withTransaction } from '../config/db.js';
 import { generateOfferLetterFiles, generatePayslipFiles } from '../services/documents.service.js';
-import { streamObjectToResponse, deleteObject, uploadBuffer } from '../services/storage.service.js';
+import { streamObjectToResponse, uploadBuffer } from '../services/storage.service.js';
 import { fireAutomationEvent } from '../services/automationEvents.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
+import { softDelete } from '../services/trash.service.js';
 
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -22,7 +23,7 @@ const EMPLOYEE_SELECT = `
     et.name AS employment_type_name,
     m.name AS reporting_manager_name,
     s.name AS shift_name,
-    (SELECT COUNT(*)::int FROM employees r WHERE r.reporting_manager_id = e.id) AS direct_report_count
+    (SELECT COUNT(*)::int FROM employees r WHERE r.reporting_manager_id = e.id AND r.deleted_at IS NULL) AS direct_report_count
   FROM employees e
   LEFT JOIN departments d ON d.id = e.department_id
   LEFT JOIN branches b ON b.id = e.branch_id
@@ -101,12 +102,12 @@ async function logEmployeeEvent(client, employeeId, eventType, description, user
 }
 
 export const listEmployees = asyncHandler(async (req, res) => {
-  const { rows } = await query(`${EMPLOYEE_SELECT} ORDER BY e.created_at DESC`);
+  const { rows } = await query(`${EMPLOYEE_SELECT} WHERE e.deleted_at IS NULL ORDER BY e.created_at DESC`);
   res.json({ employees: rows });
 });
 
 export const getEmployee = asyncHandler(async (req, res) => {
-  const { rows } = await query(`${EMPLOYEE_SELECT} WHERE e.id = $1`, [req.params.id]);
+  const { rows } = await query(`${EMPLOYEE_SELECT} WHERE e.id = $1 AND e.deleted_at IS NULL`, [req.params.id]);
   if (!rows[0]) throw new ApiError(404, 'Employee not found');
   res.json({ employee: rows[0] });
 });
@@ -198,22 +199,8 @@ export const updateEmployee = asyncHandler(async (req, res) => {
 });
 
 export const deleteEmployee = asyncHandler(async (req, res) => {
-  const { rows } = await query('SELECT id FROM employees WHERE id = $1', [req.params.id]);
-  if (!rows[0]) throw new ApiError(404, 'Employee not found');
-
-  // attendance/leaves/payslips/employee_documents/employee_events all
-  // cascade via FK (employee_id ON DELETE CASCADE). Payslip PDFs, the
-  // offer letter, and uploaded documents live in MinIO and need explicit
-  // cleanup — the DB row disappearing doesn't free the object.
-  const { rows: payslips } = await query('SELECT pdf_path FROM payslips WHERE employee_id = $1', [req.params.id]);
-  const { rows: docs } = await query('SELECT object_key FROM employee_documents WHERE employee_id = $1', [req.params.id]);
-
-  await query('DELETE FROM employees WHERE id = $1', [req.params.id]);
-  await Promise.all([
-    deleteObject(`hr/offer-${req.params.id}.pdf`),
-    ...payslips.map((p) => deleteObject(p.pdf_path)),
-    ...docs.map((d) => deleteObject(d.object_key)),
-  ]);
+  const deleted = await softDelete('employee', req.params.id);
+  if (!deleted) throw new ApiError(404, 'Employee not found');
 
   res.status(204).send();
 });
@@ -307,6 +294,7 @@ export const listLeaves = asyncHandler(async (req, res) => {
     `SELECT l.*, e.name AS employee_name, lt.name AS leave_type_name FROM leaves l
      JOIN employees e ON e.id = l.employee_id
      LEFT JOIN leave_types lt ON lt.id = l.leave_type_id
+     WHERE l.deleted_at IS NULL
      ORDER BY l.created_at DESC`
   );
   res.json({ leaves: rows });
@@ -328,8 +316,8 @@ export const updateLeaveStatus = asyncHandler(async (req, res) => {
 });
 
 export const deleteLeave = asyncHandler(async (req, res) => {
-  const { rowCount } = await query('DELETE FROM leaves WHERE id = $1', [req.params.id]);
-  if (!rowCount) throw new ApiError(404, 'Leave request not found');
+  const deleted = await softDelete('leave', req.params.id);
+  if (!deleted) throw new ApiError(404, 'Leave request not found');
   res.status(204).send();
 });
 
@@ -338,6 +326,7 @@ export const listPayrollRuns = asyncHandler(async (req, res) => {
     `SELECT r.*, COUNT(p.id)::int AS employee_count, COALESCE(SUM(p.net_pay), 0) AS total_net_pay
      FROM payroll_runs r
      LEFT JOIN payslips p ON p.payroll_run_id = r.id
+     WHERE r.deleted_at IS NULL
      GROUP BY r.id
      ORDER BY r.period_year DESC, r.period_month DESC`
   );
@@ -496,17 +485,8 @@ export const createPayrollRun = asyncHandler(async (req, res) => {
 });
 
 export const deletePayrollRun = asyncHandler(async (req, res) => {
-  const { rows } = await query('SELECT id FROM payroll_runs WHERE id = $1', [req.params.id]);
-  if (!rows[0]) throw new ApiError(404, 'Payroll run not found');
-
-  // payslips.payroll_run_id cascades (014_payroll.sql); the linked salary
-  // expense row (payroll_runs.expense_id) SET NULLs rather than cascading,
-  // so the money already logged in Finance isn't erased by undoing the run.
-  const { rows: payslips } = await query('SELECT pdf_path FROM payslips WHERE payroll_run_id = $1', [req.params.id]);
-
-  await query('DELETE FROM payroll_runs WHERE id = $1', [req.params.id]);
-  await Promise.all(payslips.map((p) => deleteObject(p.pdf_path)));
-
+  const deleted = await softDelete('payroll_run', req.params.id);
+  if (!deleted) throw new ApiError(404, 'Payroll run not found');
   res.status(204).send();
 });
 
@@ -586,7 +566,7 @@ export const listEmploymentTypes = asyncHandler(async (req, res) => {
 
 export const listEmployeeDocuments = asyncHandler(async (req, res) => {
   const { rows } = await query(
-    'SELECT * FROM employee_documents WHERE employee_id = $1 ORDER BY uploaded_at DESC',
+    'SELECT * FROM employee_documents WHERE employee_id = $1 AND deleted_at IS NULL ORDER BY uploaded_at DESC',
     [req.params.id]
   );
   res.json({ documents: rows });
@@ -619,11 +599,8 @@ export const downloadEmployeeDocument = asyncHandler(async (req, res) => {
 });
 
 export const deleteEmployeeDocument = asyncHandler(async (req, res) => {
-  const { rows } = await query('SELECT object_key FROM employee_documents WHERE id = $1', [req.params.docId]);
-  if (!rows[0]) throw new ApiError(404, 'Document not found');
-
-  await query('DELETE FROM employee_documents WHERE id = $1', [req.params.docId]);
-  await deleteObject(rows[0].object_key);
+  const deleted = await softDelete('employee_document', req.params.docId);
+  if (!deleted) throw new ApiError(404, 'Document not found');
   res.status(204).send();
 });
 
@@ -679,7 +656,7 @@ export const createLeaveType = asyncHandler(async (req, res) => {
 });
 
 export const listHolidays = asyncHandler(async (req, res) => {
-  const { rows } = await query('SELECT * FROM holidays ORDER BY holiday_date ASC');
+  const { rows } = await query('SELECT * FROM holidays WHERE deleted_at IS NULL ORDER BY holiday_date ASC');
   res.json({ holidays: rows });
 });
 
@@ -695,8 +672,8 @@ export const createHoliday = asyncHandler(async (req, res) => {
 });
 
 export const deleteHoliday = asyncHandler(async (req, res) => {
-  const { rowCount } = await query('DELETE FROM holidays WHERE id = $1', [req.params.id]);
-  if (!rowCount) throw new ApiError(404, 'Holiday not found');
+  const deleted = await softDelete('holiday', req.params.id);
+  if (!deleted) throw new ApiError(404, 'Holiday not found');
   res.status(204).send();
 });
 

@@ -59,6 +59,7 @@ export function DealsBoard() {
   const queryClient = useQueryClient();
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ title: '', clientId: '', value: '', expectedCloseDate: '' });
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const { data: pipelinesData } = useQuery<{ pipelines: Pipeline[] }>({
     queryKey: ['pipelines'],
@@ -109,10 +110,41 @@ export function DealsBoard() {
     },
   });
 
+  const bulkDeleteDeals = useMutation({
+    mutationFn: async (ids: string[]) => Promise.all(ids.map((id) => api.delete(`/deals/${id}`))),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['deals'] });
+      queryClient.invalidateQueries({ queryKey: ['deals-summary'] });
+      setSelectedIds(new Set());
+    },
+  });
+
   async function handleDeleteDeal(e: MouseEvent, deal: Deal) {
     e.stopPropagation();
-    if (await confirmAction({ title: 'Delete deal?', message: `"${deal.title}" (${money(deal.value)}) will be permanently deleted.` })) {
+    if (await confirmAction({ title: 'Delete deal?', message: `"${deal.title}" (${money(deal.value)}) will move to Trash and can be restored later.` })) {
       deleteDeal.mutate(deal.id);
+    }
+  }
+
+  function toggleSelected(e: MouseEvent, id: string) {
+    e.stopPropagation();
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function handleBulkDelete() {
+    const ids = Array.from(selectedIds);
+    if (
+      await confirmAction({
+        title: `Delete ${ids.length} deal${ids.length === 1 ? '' : 's'}?`,
+        message: `They'll move to Trash and can be restored later.`,
+      })
+    ) {
+      bulkDeleteDeals.mutate(ids);
     }
   }
 
@@ -190,6 +222,22 @@ export function DealsBoard() {
         </Card>
       </div>
 
+      {selectedIds.size > 0 && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/10 px-4 py-2.5">
+          <p className="text-sm text-slate-200">
+            {selectedIds.size} deal{selectedIds.size === 1 ? '' : 's'} selected
+          </p>
+          <div className="flex items-center gap-2">
+            <button onClick={() => setSelectedIds(new Set())} className="text-xs text-slate-400 hover:text-slate-200">
+              Clear
+            </button>
+            <Button variant="danger" onClick={handleBulkDelete} disabled={bulkDeleteDeals.isPending}>
+              <Trash2 size={14} /> {bulkDeleteDeals.isPending ? 'Deleting…' : 'Delete Selected'}
+            </Button>
+          </div>
+        </div>
+      )}
+
       {showForm && pipeline && (
         <Card>
           <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -262,7 +310,17 @@ export function DealsBoard() {
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <p className="text-sm font-medium text-slate-200">{d.title}</p>
+                      <div className="flex items-start gap-2">
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.has(d.id)}
+                          onClick={(e) => toggleSelected(e, d.id)}
+                          onChange={() => {}}
+                          className="mt-0.5 cursor-pointer accent-accent"
+                          aria-label={`Select ${d.title}`}
+                        />
+                        <p className="text-sm font-medium text-slate-200">{d.title}</p>
+                      </div>
                       <button onClick={(e) => handleDeleteDeal(e, d)} className="shrink-0 text-slate-600 hover:text-red-400">
                         <Trash2 size={12} />
                       </button>

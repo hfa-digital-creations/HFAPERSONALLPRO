@@ -12,6 +12,7 @@ async function findMatchingRule(metaLead) {
   const { rows } = await query(
     `SELECT * FROM meta_routing_rules
      WHERE is_active = true
+       AND deleted_at IS NULL
        AND (
          match_type = 'all'
          OR (match_type = 'campaign' AND match_value = $1)

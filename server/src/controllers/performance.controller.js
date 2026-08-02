@@ -2,13 +2,15 @@ import { z } from 'zod';
 import { query } from '../config/db.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
+import { softDelete } from '../services/trash.service.js';
 
 // --- Goals ---
 
 export const listEmployeeGoals = asyncHandler(async (req, res) => {
-  const { rows } = await query('SELECT * FROM employee_goals WHERE employee_id = $1 ORDER BY created_at DESC', [
-    req.params.id,
-  ]);
+  const { rows } = await query(
+    'SELECT * FROM employee_goals WHERE employee_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC',
+    [req.params.id]
+  );
   res.json({ goals: rows });
 });
 
@@ -56,8 +58,8 @@ export const updateGoal = asyncHandler(async (req, res) => {
 });
 
 export const deleteGoal = asyncHandler(async (req, res) => {
-  const { rowCount } = await query('DELETE FROM employee_goals WHERE id = $1', [req.params.goalId]);
-  if (!rowCount) throw new ApiError(404, 'Goal not found');
+  const deleted = await softDelete('employee_goal', req.params.goalId);
+  if (!deleted) throw new ApiError(404, 'Goal not found');
   res.status(204).send();
 });
 

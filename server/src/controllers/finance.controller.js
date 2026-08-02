@@ -3,6 +3,7 @@ import { query } from '../config/db.js';
 import { fireAutomationEvent } from '../services/automationEvents.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
+import { softDelete } from '../services/trash.service.js';
 
 const expenseSchema = z.object({
   category: z.enum(['salary', 'software', 'marketing', 'rent', 'equipment', 'travel', 'other']).default('other'),
@@ -12,7 +13,7 @@ const expenseSchema = z.object({
 });
 
 export const listExpenses = asyncHandler(async (req, res) => {
-  const { rows } = await query('SELECT * FROM expenses ORDER BY spent_on DESC, created_at DESC');
+  const { rows } = await query('SELECT * FROM expenses WHERE deleted_at IS NULL ORDER BY spent_on DESC, created_at DESC');
   res.json({ expenses: rows });
 });
 
@@ -32,15 +33,15 @@ export const createExpense = asyncHandler(async (req, res) => {
 });
 
 export const deleteExpense = asyncHandler(async (req, res) => {
-  const { rowCount } = await query('DELETE FROM expenses WHERE id = $1', [req.params.id]);
-  if (!rowCount) throw new ApiError(404, 'Expense not found');
+  const deleted = await softDelete('expense', req.params.id);
+  if (!deleted) throw new ApiError(404, 'Expense not found');
   res.status(204).send();
 });
 
 export const financeSummary = asyncHandler(async (req, res) => {
   const [revenueRows, expenseRows, monthlyRevenue, monthlyExpenses, byCategory] = await Promise.all([
     query(`SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE status = 'paid'`),
-    query(`SELECT COALESCE(SUM(amount), 0) AS total FROM expenses`),
+    query(`SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE deleted_at IS NULL`),
     query(`
       SELECT to_char(date_trunc('month', paid_at), 'YYYY-MM') AS month, SUM(amount) AS total
       FROM payments WHERE status = 'paid' AND paid_at IS NOT NULL
@@ -48,9 +49,9 @@ export const financeSummary = asyncHandler(async (req, res) => {
     `),
     query(`
       SELECT to_char(date_trunc('month', spent_on), 'YYYY-MM') AS month, SUM(amount) AS total
-      FROM expenses GROUP BY 1 ORDER BY 1 DESC LIMIT 6
+      FROM expenses WHERE deleted_at IS NULL GROUP BY 1 ORDER BY 1 DESC LIMIT 6
     `),
-    query(`SELECT category, COALESCE(SUM(amount), 0) AS total FROM expenses GROUP BY category ORDER BY total DESC`),
+    query(`SELECT category, COALESCE(SUM(amount), 0) AS total FROM expenses WHERE deleted_at IS NULL GROUP BY category ORDER BY total DESC`),
   ]);
 
   const revenue = Number(revenueRows.rows[0].total);

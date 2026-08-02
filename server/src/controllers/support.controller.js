@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { query } from '../config/db.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
+import { softDelete } from '../services/trash.service.js';
 
 export const listTickets = asyncHandler(async (req, res) => {
   const conditions = [];
@@ -23,7 +24,7 @@ export const listTickets = asyncHandler(async (req, res) => {
      LEFT JOIN clients c ON c.id = t.client_id
      LEFT JOIN users u ON u.id = t.assigned_to
      LEFT JOIN employees e ON e.id = t.employee_id
-     WHERE true ${whereClause}
+     WHERE t.deleted_at IS NULL ${whereClause}
      ORDER BY
        CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,
        t.created_at DESC`,
@@ -39,7 +40,7 @@ export const getTicket = asyncHandler(async (req, res) => {
      LEFT JOIN clients c ON c.id = t.client_id
      LEFT JOIN users u ON u.id = t.assigned_to
      LEFT JOIN employees e ON e.id = t.employee_id
-     WHERE t.id = $1`,
+     WHERE t.id = $1 AND t.deleted_at IS NULL`,
     [req.params.id]
   );
   const ticket = ticketRows[0];
@@ -108,8 +109,8 @@ export const updateTicket = asyncHandler(async (req, res) => {
 });
 
 export const deleteTicket = asyncHandler(async (req, res) => {
-  const { rowCount } = await query('DELETE FROM support_tickets WHERE id = $1', [req.params.id]);
-  if (!rowCount) throw new ApiError(404, 'Ticket not found');
+  const deleted = await softDelete('support_ticket', req.params.id);
+  if (!deleted) throw new ApiError(404, 'Ticket not found');
   res.status(204).send();
 });
 

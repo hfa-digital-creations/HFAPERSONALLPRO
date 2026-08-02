@@ -26,6 +26,7 @@ const KIND_ICON = {
 export function KnowledgePage() {
   const [q, setQ] = useState('');
   const [deletedIds, setDeletedIds] = useState<Set<string>>(new Set());
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const search = useMutation({
     mutationFn: async (query: string) => (await api.get('/knowledge/search', { params: { q: query } })).data as {
@@ -50,10 +51,41 @@ export function KnowledgePage() {
     }
   }
 
+  const bulkDeleteDocs = useMutation({
+    mutationFn: async (ids: string[]) => Promise.all(ids.map((id) => api.delete(`/knowledge/${id}`))),
+    onSuccess: (_data, ids) => {
+      setDeletedIds((prev) => new Set([...prev, ...ids]));
+      setSelectedIds(new Set());
+    },
+  });
+
+  function toggleSelected(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function handleBulkDelete() {
+    const ids = Array.from(selectedIds);
+    if (
+      await confirmAction({
+        title: `Remove ${ids.length} item${ids.length === 1 ? '' : 's'} from the knowledge base?`,
+        message: `They'll no longer be searchable here. Their source records aren't affected.`,
+        confirmLabel: 'Remove',
+      })
+    ) {
+      bulkDeleteDocs.mutate(ids);
+    }
+  }
+
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!q.trim()) return;
     setDeletedIds(new Set());
+    setSelectedIds(new Set());
     search.mutate(q);
   }
 
@@ -86,6 +118,23 @@ export function KnowledgePage() {
           {search.data.results.length === 0 && (
             <Card className="text-sm text-slate-500">No results. Try a different search term.</Card>
           )}
+
+          {selectedIds.size > 0 && (
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/10 px-4 py-2.5">
+              <p className="text-sm text-slate-200">
+                {selectedIds.size} item{selectedIds.size === 1 ? '' : 's'} selected
+              </p>
+              <div className="flex items-center gap-2">
+                <button onClick={() => setSelectedIds(new Set())} className="text-xs text-slate-400 hover:text-slate-200">
+                  Clear
+                </button>
+                <Button variant="danger" onClick={handleBulkDelete} disabled={bulkDeleteDocs.isPending}>
+                  <Trash2 size={14} /> {bulkDeleteDocs.isPending ? 'Removing…' : 'Remove Selected'}
+                </Button>
+              </div>
+            </div>
+          )}
+
           {search.data.results
             .filter((r) => !deletedIds.has(r.id))
             .map((r) => {
@@ -93,6 +142,13 @@ export function KnowledgePage() {
               return (
                 <Card key={r.id}>
                   <div className="flex items-start gap-3">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.has(r.id)}
+                      onChange={() => toggleSelected(r.id)}
+                      className="mt-1 cursor-pointer accent-accent"
+                      aria-label={`Select ${r.title}`}
+                    />
                     <div className="rounded-lg bg-accent/15 p-2 text-accent-hover">
                       <Icon size={16} />
                     </div>

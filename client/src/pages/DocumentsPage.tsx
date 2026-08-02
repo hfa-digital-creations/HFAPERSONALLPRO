@@ -69,6 +69,7 @@ function ProposalsTab() {
   const [clientId, setClientId] = useState('');
   const [taxRate, setTaxRate] = useState(18);
   const [items, setItems] = useState<LineItem[]>([{ description: '', quantity: 1, unitPrice: 0 }]);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const { data, isLoading } = useQuery<{ proposals: Proposal[] }>({
     queryKey: ['proposals'],
@@ -113,15 +114,48 @@ function ProposalsTab() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['proposals'] }),
   });
 
+  const bulkDeleteProposals = useMutation({
+    mutationFn: async (ids: string[]) => Promise.all(ids.map((id) => api.delete(`/proposals/${id}`))),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['proposals'] });
+      setSelectedIds(new Set());
+    },
+  });
+
   async function handleDeleteProposal(proposal: Proposal) {
     if (
       !(await confirmAction({
         title: 'Delete proposal?',
-        message: `"${proposal.title}" and its PDF/DOCX files will be permanently deleted, along with its entry in the knowledge base. This cannot be undone.`,
+        message: `"${proposal.title}" will move to Trash and can be restored later.`,
       }))
     )
       return;
     deleteProposal.mutate(proposal.id);
+  }
+
+  function toggleSelected(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleSelectAll() {
+    setSelectedIds((prev) => (data && prev.size === data.proposals.length ? new Set() : new Set(data?.proposals.map((p) => p.id))));
+  }
+
+  async function handleBulkDelete() {
+    const ids = Array.from(selectedIds);
+    if (
+      await confirmAction({
+        title: `Delete ${ids.length} proposal${ids.length === 1 ? '' : 's'}?`,
+        message: `They'll move to Trash and can be restored later.`,
+      })
+    ) {
+      bulkDeleteProposals.mutate(ids);
+    }
   }
 
   return (
@@ -179,10 +213,35 @@ function ProposalsTab() {
         </Card>
       )}
 
+      {selectedIds.size > 0 && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/10 px-4 py-2.5">
+          <p className="text-sm text-slate-200">
+            {selectedIds.size} proposal{selectedIds.size === 1 ? '' : 's'} selected
+          </p>
+          <div className="flex items-center gap-2">
+            <button onClick={() => setSelectedIds(new Set())} className="text-xs text-slate-400 hover:text-slate-200">
+              Clear
+            </button>
+            <Button variant="danger" onClick={handleBulkDelete} disabled={bulkDeleteProposals.isPending}>
+              <Trash2 size={14} /> {bulkDeleteProposals.isPending ? 'Deleting…' : 'Delete Selected'}
+            </Button>
+          </div>
+        </div>
+      )}
+
       <Card className="p-0">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-surface-border text-xs uppercase text-slate-500">
             <tr>
+              <th className="w-10 px-4 py-3">
+                <input
+                  type="checkbox"
+                  checked={!!data && data.proposals.length > 0 && selectedIds.size === data.proposals.length}
+                  onChange={toggleSelectAll}
+                  className="cursor-pointer accent-accent"
+                  aria-label="Select all proposals"
+                />
+              </th>
               <th className="px-4 py-3">Title</th>
               <th className="px-4 py-3">Client</th>
               <th className="px-4 py-3">Total</th>
@@ -193,20 +252,29 @@ function ProposalsTab() {
           <tbody>
             {isLoading && (
               <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={5}>
+                <td className="px-4 py-4 text-slate-500" colSpan={6}>
                   Loading…
                 </td>
               </tr>
             )}
             {!isLoading && data?.proposals.length === 0 && (
               <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={5}>
+                <td className="px-4 py-4 text-slate-500" colSpan={6}>
                   No proposals yet.
                 </td>
               </tr>
             )}
             {data?.proposals.map((p) => (
-              <tr key={p.id} className="border-b border-surface-border last:border-0">
+              <tr key={p.id} className={`border-b border-surface-border last:border-0 ${selectedIds.has(p.id) ? 'bg-accent/5' : ''}`}>
+                <td className="px-4 py-3">
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.has(p.id)}
+                    onChange={() => toggleSelected(p.id)}
+                    className="cursor-pointer accent-accent"
+                    aria-label={`Select ${p.title}`}
+                  />
+                </td>
                 <td className="px-4 py-3 text-slate-200">{p.title}</td>
                 <td className="px-4 py-3 text-slate-400">{p.client_name || '—'}</td>
                 <td className="px-4 py-3 text-slate-300">{money(p.total_amount)}</td>
@@ -271,6 +339,7 @@ function InvoicesTab() {
   const [dueDate, setDueDate] = useState('');
   const [taxRate, setTaxRate] = useState(18);
   const [items, setItems] = useState<LineItem[]>([{ description: '', quantity: 1, unitPrice: 0 }]);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const { data, isLoading } = useQuery<{ invoices: Invoice[] }>({
     queryKey: ['invoices'],
@@ -307,15 +376,48 @@ function InvoicesTab() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['invoices'] }),
   });
 
+  const bulkDeleteInvoices = useMutation({
+    mutationFn: async (ids: string[]) => Promise.all(ids.map((id) => api.delete(`/invoices/${id}`))),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['invoices'] });
+      setSelectedIds(new Set());
+    },
+  });
+
   async function handleDeleteInvoice(invoice: Invoice) {
     if (
       !(await confirmAction({
         title: 'Delete invoice?',
-        message: `"${invoice.invoice_number}" and its PDF file will be permanently deleted. Any payment record linked to it is kept but unlinked, and billed time entries become uninvoiced again. This cannot be undone.`,
+        message: `"${invoice.invoice_number}" will move to Trash and can be restored later.`,
       }))
     )
       return;
     deleteInvoice.mutate(invoice.id);
+  }
+
+  function toggleSelected(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleSelectAll() {
+    setSelectedIds((prev) => (data && prev.size === data.invoices.length ? new Set() : new Set(data?.invoices.map((i) => i.id))));
+  }
+
+  async function handleBulkDelete() {
+    const ids = Array.from(selectedIds);
+    if (
+      await confirmAction({
+        title: `Delete ${ids.length} invoice${ids.length === 1 ? '' : 's'}?`,
+        message: `They'll move to Trash and can be restored later.`,
+      })
+    ) {
+      bulkDeleteInvoices.mutate(ids);
+    }
   }
 
   function handleSubmit(e: FormEvent) {
@@ -372,10 +474,35 @@ function InvoicesTab() {
         </Card>
       )}
 
+      {selectedIds.size > 0 && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/10 px-4 py-2.5">
+          <p className="text-sm text-slate-200">
+            {selectedIds.size} invoice{selectedIds.size === 1 ? '' : 's'} selected
+          </p>
+          <div className="flex items-center gap-2">
+            <button onClick={() => setSelectedIds(new Set())} className="text-xs text-slate-400 hover:text-slate-200">
+              Clear
+            </button>
+            <Button variant="danger" onClick={handleBulkDelete} disabled={bulkDeleteInvoices.isPending}>
+              <Trash2 size={14} /> {bulkDeleteInvoices.isPending ? 'Deleting…' : 'Delete Selected'}
+            </Button>
+          </div>
+        </div>
+      )}
+
       <Card className="p-0">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-surface-border text-xs uppercase text-slate-500">
             <tr>
+              <th className="w-10 px-4 py-3">
+                <input
+                  type="checkbox"
+                  checked={!!data && data.invoices.length > 0 && selectedIds.size === data.invoices.length}
+                  onChange={toggleSelectAll}
+                  className="cursor-pointer accent-accent"
+                  aria-label="Select all invoices"
+                />
+              </th>
               <th className="px-4 py-3">Invoice #</th>
               <th className="px-4 py-3">Client</th>
               <th className="px-4 py-3">Total</th>
@@ -387,20 +514,29 @@ function InvoicesTab() {
           <tbody>
             {isLoading && (
               <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={6}>
+                <td className="px-4 py-4 text-slate-500" colSpan={7}>
                   Loading…
                 </td>
               </tr>
             )}
             {!isLoading && data?.invoices.length === 0 && (
               <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={6}>
+                <td className="px-4 py-4 text-slate-500" colSpan={7}>
                   No invoices yet.
                 </td>
               </tr>
             )}
             {data?.invoices.map((inv) => (
-              <tr key={inv.id} className="border-b border-surface-border last:border-0">
+              <tr key={inv.id} className={`border-b border-surface-border last:border-0 ${selectedIds.has(inv.id) ? 'bg-accent/5' : ''}`}>
+                <td className="px-4 py-3">
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.has(inv.id)}
+                    onChange={() => toggleSelected(inv.id)}
+                    className="cursor-pointer accent-accent"
+                    aria-label={`Select ${inv.invoice_number}`}
+                  />
+                </td>
                 <td className="px-4 py-3 text-slate-200">{inv.invoice_number}</td>
                 <td className="px-4 py-3 text-slate-400">{inv.client_name || '—'}</td>
                 <td className="px-4 py-3 text-slate-300">{money(inv.total_amount)}</td>

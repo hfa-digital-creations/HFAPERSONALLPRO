@@ -57,6 +57,7 @@ export async function searchKnowledge(questionText, limit = 10) {
             k.content, 1 - (k.embedding <=> $1) AS similarity
      FROM knowledge_chunks k
      JOIN documents d ON d.id = k.document_id
+     WHERE d.deleted_at IS NULL
      ORDER BY k.embedding <=> $1
      LIMIT $2`,
     [toVectorLiteral(embedding), limit]

@@ -4,6 +4,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 import { generateLeadInsights } from '../services/aiLeadInsights.service.js';
 import { fireAutomationEvent } from '../services/automationEvents.service.js';
+import { softDelete } from '../services/trash.service.js';
 
 const clientSchema = z.object({
   name: z.string().min(1).max(150),
@@ -38,6 +39,7 @@ export const listClients = asyncHandler(async (req, res) => {
     `SELECT c.*, u.name AS owner_name
      FROM clients c
      LEFT JOIN users u ON u.id = c.owner_id
+     WHERE c.deleted_at IS NULL
      ORDER BY c.created_at DESC`
   );
   res.json({ clients: rows });
@@ -46,7 +48,7 @@ export const listClients = asyncHandler(async (req, res) => {
 export const getClient = asyncHandler(async (req, res) => {
   const [client, activities, projects, proposals, invoices, meetings] = await Promise.all([
     query(
-      `SELECT c.*, u.name AS owner_name FROM clients c LEFT JOIN users u ON u.id = c.owner_id WHERE c.id = $1`,
+      `SELECT c.*, u.name AS owner_name FROM clients c LEFT JOIN users u ON u.id = c.owner_id WHERE c.id = $1 AND c.deleted_at IS NULL`,
       [req.params.id]
     ),
     query(
@@ -165,8 +167,8 @@ export const deleteClient = asyncHandler(async (req, res) => {
     `UPDATE payments SET status = 'cancelled' WHERE client_id = $1 AND status IN ('pending', 'overdue')`,
     [req.params.id]
   );
-  const { rowCount } = await query('DELETE FROM clients WHERE id = $1', [req.params.id]);
-  if (!rowCount) throw new ApiError(404, 'Client not found');
+  const deleted = await softDelete('client', req.params.id);
+  if (!deleted) throw new ApiError(404, 'Client not found');
   res.status(204).send();
 });
 

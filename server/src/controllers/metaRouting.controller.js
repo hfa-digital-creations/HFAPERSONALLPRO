@@ -2,9 +2,12 @@ import { z } from 'zod';
 import { query } from '../config/db.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
+import { softDelete } from '../services/trash.service.js';
 
 export const listRoutingRules = asyncHandler(async (req, res) => {
-  const { rows } = await query('SELECT * FROM meta_routing_rules ORDER BY priority ASC, created_at ASC');
+  const { rows } = await query(
+    'SELECT * FROM meta_routing_rules WHERE deleted_at IS NULL ORDER BY priority ASC, created_at ASC'
+  );
   res.json({ rules: rows });
 });
 
@@ -68,8 +71,8 @@ export const toggleRoutingRule = asyncHandler(async (req, res) => {
 });
 
 export const deleteRoutingRule = asyncHandler(async (req, res) => {
-  const { rows } = await query('DELETE FROM meta_routing_rules WHERE id = $1 RETURNING id', [req.params.id]);
-  if (!rows[0]) throw new ApiError(404, 'Routing rule not found');
+  const deleted = await softDelete('meta_routing_rule', req.params.id);
+  if (!deleted) throw new ApiError(404, 'Routing rule not found');
   res.json({ deleted: true });
 });
 

@@ -2,10 +2,11 @@ import { z } from 'zod';
 import { query, withTransaction } from '../config/db.js';
 import { generateInvoiceFiles, computeTotals } from '../services/documents.service.js';
 import { indexDocument } from '../services/knowledge.service.js';
-import { streamObjectToResponse, deleteObject } from '../services/storage.service.js';
+import { streamObjectToResponse } from '../services/storage.service.js';
 import { fireAutomationEvent } from '../services/automationEvents.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
+import { softDelete } from '../services/trash.service.js';
 
 const itemSchema = z.object({
   description: z.string().min(1),
@@ -27,6 +28,7 @@ export const listInvoices = asyncHandler(async (req, res) => {
     `SELECT i.*, c.name AS client_name
      FROM invoices i
      LEFT JOIN clients c ON c.id = i.client_id
+     WHERE i.deleted_at IS NULL
      ORDER BY i.created_at DESC`
   );
   res.json({ invoices: rows });
@@ -201,8 +203,7 @@ export const deleteInvoice = asyncHandler(async (req, res) => {
     `UPDATE payments SET status = 'cancelled' WHERE invoice_id = $1 AND status IN ('pending', 'overdue')`,
     [req.params.id]
   );
-  await query('DELETE FROM invoices WHERE id = $1', [req.params.id]);
-  await deleteObject(invoice.pdf_path);
+  await softDelete('invoice', req.params.id);
 
   res.status(204).send();
 });

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { query } from '../config/db.js';
-import { uploadBuffer, streamObjectToResponse, deleteObject } from '../services/storage.service.js';
+import { uploadBuffer, streamObjectToResponse } from '../services/storage.service.js';
 import {
   runTaskCreatedAutomations,
   runStatusChangedAutomations,
@@ -9,6 +9,7 @@ import {
 import { fireAutomationEvent } from '../services/automationEvents.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
+import { softDelete } from '../services/trash.service.js';
 
 const projectSchema = z.object({
   clientId: z.string().uuid().optional().nullable(),
@@ -24,10 +25,11 @@ const projectSchema = z.object({
 export const listProjects = asyncHandler(async (req, res) => {
   const { rows } = await query(
     `SELECT p.*, c.name AS client_name,
-       (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id) AS task_count,
-       (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id AND t.status = 'done') AS done_task_count
+       (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id AND t.deleted_at IS NULL) AS task_count,
+       (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id AND t.status = 'done' AND t.deleted_at IS NULL) AS done_task_count
      FROM projects p
      LEFT JOIN clients c ON c.id = p.client_id
+     WHERE p.deleted_at IS NULL
      ORDER BY p.created_at DESC`
   );
   res.json({ projects: rows });
@@ -37,7 +39,7 @@ export const getProject = asyncHandler(async (req, res) => {
   const { rows } = await query(
     `SELECT p.*, c.name AS client_name FROM projects p
      LEFT JOIN clients c ON c.id = p.client_id
-     WHERE p.id = $1`,
+     WHERE p.id = $1 AND p.deleted_at IS NULL`,
     [req.params.id]
   );
   if (!rows[0]) throw new ApiError(404, 'Project not found');
@@ -110,8 +112,8 @@ export const updateProject = asyncHandler(async (req, res) => {
 });
 
 export const deleteProject = asyncHandler(async (req, res) => {
-  const { rowCount } = await query('DELETE FROM projects WHERE id = $1', [req.params.id]);
-  if (!rowCount) throw new ApiError(404, 'Project not found');
+  const deleted = await softDelete('project', req.params.id);
+  if (!deleted) throw new ApiError(404, 'Project not found');
   res.status(204).send();
 });
 
@@ -133,11 +135,11 @@ const taskSchema = z.object({
 export const listTasks = asyncHandler(async (req, res) => {
   const { rows } = await query(
     `SELECT t.*, u.name AS assignee_name,
-       (SELECT COUNT(*)::int FROM tasks st WHERE st.parent_task_id = t.id) AS subtask_count,
-       (SELECT COUNT(*)::int FROM tasks st WHERE st.parent_task_id = t.id AND st.status = 'done') AS subtask_done_count
+       (SELECT COUNT(*)::int FROM tasks st WHERE st.parent_task_id = t.id AND st.deleted_at IS NULL) AS subtask_count,
+       (SELECT COUNT(*)::int FROM tasks st WHERE st.parent_task_id = t.id AND st.status = 'done' AND st.deleted_at IS NULL) AS subtask_done_count
      FROM tasks t
      LEFT JOIN users u ON u.id = t.assignee_id
-     WHERE t.project_id = $1 AND t.parent_task_id IS NULL
+     WHERE t.project_id = $1 AND t.parent_task_id IS NULL AND t.deleted_at IS NULL
      ORDER BY t.created_at DESC`,
     [req.params.projectId]
   );
@@ -245,7 +247,7 @@ export const getTaskDetail = asyncHandler(async (req, res) => {
      FROM tasks t
      LEFT JOIN users u ON u.id = t.assignee_id
      LEFT JOIN projects p ON p.id = t.project_id
-     WHERE t.id = $1`,
+     WHERE t.id = $1 AND t.deleted_at IS NULL`,
     [req.params.id]
   );
   const task = taskRows[0];
@@ -254,7 +256,7 @@ export const getTaskDetail = asyncHandler(async (req, res) => {
   const [subtasks, checklists, checklistItems, comments, attachments, blockedBy, blocking] = await Promise.all([
     query(
       `SELECT t.*, u.name AS assignee_name FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id
-       WHERE t.parent_task_id = $1 ORDER BY t.created_at ASC`,
+       WHERE t.parent_task_id = $1 AND t.deleted_at IS NULL ORDER BY t.created_at ASC`,
       [req.params.id]
     ),
     query('SELECT * FROM checklists WHERE task_id = $1 ORDER BY sort_order ASC, created_at ASC', [req.params.id]),
@@ -305,21 +307,14 @@ export const getTaskDetail = asyncHandler(async (req, res) => {
  * attachment cleanup.
  */
 export async function deleteTaskRecord(taskId) {
-  const { rows } = await query('SELECT id FROM tasks WHERE id = $1', [taskId]);
-  if (!rows[0]) throw new ApiError(404, 'Task not found');
-
-  // Subtasks, checklists/items, comments, attachments rows, dependencies,
-  // status history, and time entries all cascade via FK (016/019/022). Only
-  // the attachment files themselves live outside Postgres (MinIO) and need
-  // explicit cleanup.
-  const { rows: attachments } = await query(
-    `SELECT object_key FROM task_attachments WHERE task_id = $1
-     UNION SELECT object_key FROM task_attachments WHERE task_id IN (SELECT id FROM tasks WHERE parent_task_id = $1)`,
-    [taskId]
-  );
-
-  await query('DELETE FROM tasks WHERE id = $1', [taskId]);
-  await Promise.all(attachments.map((a) => deleteObject(a.object_key)));
+  // Soft delete only — subtasks aren't cascade-soft-deleted (no FK fires
+  // on an UPDATE), but they're only ever reached through this task's own
+  // detail view, which disappears from the task list the moment this
+  // row's deleted_at is set. Attachment files stay in MinIO until a
+  // PERMANENT delete (trash.service.js's 'task' entry), so restoring
+  // this task from Trash brings its attachments back too.
+  const deleted = await softDelete('task', taskId);
+  if (!deleted) throw new ApiError(404, 'Task not found');
 }
 
 export const deleteTask = asyncHandler(async (req, res) => {
@@ -413,7 +408,7 @@ export const removeTaskDependency = asyncHandler(async (req, res) => {
 
 export const listAutomationRules = asyncHandler(async (req, res) => {
   const { rows } = await query(
-    `SELECT * FROM automation_rules WHERE project_id = $1 OR project_id IS NULL ORDER BY created_at DESC`,
+    `SELECT * FROM automation_rules WHERE (project_id = $1 OR project_id IS NULL) AND deleted_at IS NULL ORDER BY created_at DESC`,
     [req.params.projectId]
   );
   res.json({ rules: rows });
@@ -456,8 +451,8 @@ export const toggleAutomationRule = asyncHandler(async (req, res) => {
 });
 
 export const deleteAutomationRule = asyncHandler(async (req, res) => {
-  const { rowCount } = await query('DELETE FROM automation_rules WHERE id = $1', [req.params.ruleId]);
-  if (!rowCount) throw new ApiError(404, 'Rule not found');
+  const deleted = await softDelete('automation_rule', req.params.ruleId);
+  if (!deleted) throw new ApiError(404, 'Rule not found');
   res.status(204).send();
 });
 
