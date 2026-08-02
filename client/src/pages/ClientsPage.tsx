@@ -45,6 +45,7 @@ export function ClientsPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<Client['status'] | 'all'>('all');
   const [form, setForm] = useState({ name: '', company: '', email: '', phone: '', source: '' });
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const { data, isLoading } = useQuery<{ clients: Client[] }>({
     queryKey: ['clients'],
@@ -71,6 +72,14 @@ export function ClientsPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['clients'] }),
   });
 
+  const bulkDeleteClients = useMutation({
+    mutationFn: async (ids: string[]) => Promise.all(ids.map((id) => api.delete(`/clients/${id}`))),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['clients'] });
+      setSelectedIds(new Set());
+    },
+  });
+
   async function handleDeleteClient(e: MouseEvent, client: Client) {
     e.stopPropagation();
     if (
@@ -80,6 +89,32 @@ export function ClientsPage() {
       })
     ) {
       deleteClient.mutate(client.id);
+    }
+  }
+
+  function toggleSelected(e: MouseEvent, id: string) {
+    e.stopPropagation();
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleSelectAll() {
+    setSelectedIds((prev) => (prev.size === filtered.length ? new Set() : new Set(filtered.map((c) => c.id))));
+  }
+
+  async function handleBulkDelete() {
+    const ids = Array.from(selectedIds);
+    if (
+      await confirmAction({
+        title: `Delete ${ids.length} client${ids.length === 1 ? '' : 's'}?`,
+        message: `Their activity history will be permanently deleted. Linked projects, deals, proposals, and invoices are not deleted, but will lose their client link.`,
+      })
+    ) {
+      bulkDeleteClients.mutate(ids);
     }
   }
 
@@ -179,11 +214,36 @@ export function ClientsPage() {
         </div>
       </div>
 
+      {view === 'list' && selectedIds.size > 0 && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/10 px-4 py-2.5">
+          <p className="text-sm text-slate-200">
+            {selectedIds.size} client{selectedIds.size === 1 ? '' : 's'} selected
+          </p>
+          <div className="flex items-center gap-2">
+            <button onClick={() => setSelectedIds(new Set())} className="text-xs text-slate-400 hover:text-slate-200">
+              Clear
+            </button>
+            <Button variant="danger" onClick={handleBulkDelete} disabled={bulkDeleteClients.isPending}>
+              <Trash2 size={14} /> {bulkDeleteClients.isPending ? 'Deleting…' : 'Delete Selected'}
+            </Button>
+          </div>
+        </div>
+      )}
+
       {view === 'list' ? (
         <Card className="overflow-x-auto p-0">
           <table className="w-full min-w-[1200px] text-left text-sm">
             <thead className="border-b border-surface-border text-xs uppercase text-slate-500">
               <tr>
+                <th className="w-10 px-4 py-3">
+                  <input
+                    type="checkbox"
+                    checked={filtered.length > 0 && selectedIds.size === filtered.length}
+                    onChange={toggleSelectAll}
+                    className="cursor-pointer accent-accent"
+                    aria-label="Select all clients"
+                  />
+                </th>
                 <th className="px-4 py-3">Name</th>
                 <th className="px-4 py-3">WhatsApp Name</th>
                 <th className="px-4 py-3">Company</th>
@@ -199,14 +259,14 @@ export function ClientsPage() {
             <tbody>
               {isLoading && (
                 <tr>
-                  <td className="px-4 py-4 text-slate-500" colSpan={10}>
+                  <td className="px-4 py-4 text-slate-500" colSpan={11}>
                     Loading…
                   </td>
                 </tr>
               )}
               {!isLoading && filtered.length === 0 && (
                 <tr>
-                  <td className="px-4 py-4 text-slate-500" colSpan={10}>
+                  <td className="px-4 py-4 text-slate-500" colSpan={11}>
                     No clients match. {data?.clients.length === 0 && 'Add your first one above.'}
                   </td>
                 </tr>
@@ -215,8 +275,20 @@ export function ClientsPage() {
                 <tr
                   key={c.id}
                   onClick={() => navigate(`/crm/${c.id}`)}
-                  className="cursor-pointer border-b border-surface-border last:border-0 hover:bg-surface"
+                  className={`cursor-pointer border-b border-surface-border last:border-0 hover:bg-surface ${
+                    selectedIds.has(c.id) ? 'bg-accent/5' : ''
+                  }`}
                 >
+                  <td className="px-4 py-3">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.has(c.id)}
+                      onClick={(e) => toggleSelected(e, c.id)}
+                      onChange={() => {}}
+                      className="cursor-pointer accent-accent"
+                      aria-label={`Select ${c.name}`}
+                    />
+                  </td>
                   <td className={`px-4 py-3 ${c.name === 'New WhatsApp Lead' ? 'italic text-slate-500' : 'text-slate-200'}`}>
                     {c.name === 'New WhatsApp Lead' ? 'Name not given yet' : c.name}
                   </td>
