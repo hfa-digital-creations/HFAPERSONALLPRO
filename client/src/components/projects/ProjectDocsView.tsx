@@ -171,7 +171,7 @@ export function ProjectDocsView({ projectId }: ProjectDocsViewProps) {
     if (
       await confirmAction({
         title: `Delete ${ids.length} page${ids.length === 1 ? '' : 's'}?`,
-        message: `They'll move to Trash and can be restored later.`,
+        message: `They'll move to Trash and can be restored within 30 days, after which they're permanently deleted.`,
       })
     ) {
       bulkDeleteDocs.mutate(ids);
@@ -265,7 +265,7 @@ export function ProjectDocsView({ projectId }: ProjectDocsViewProps) {
                 </button>
                 <button
                   onClick={async () => {
-                    if (await confirmAction({ title: 'Delete page?', message: `"${docDetail?.doc.title}" will move to Trash and can be restored later.` })) {
+                    if (await confirmAction({ title: 'Delete page?', message: `"${docDetail?.doc.title}" will move to Trash and can be restored within 30 days, after which it's permanently deleted.` })) {
                       deleteDoc.mutate(selectedId);
                     }
                   }}

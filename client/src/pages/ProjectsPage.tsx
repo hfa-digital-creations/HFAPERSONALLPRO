@@ -112,7 +112,7 @@ export function ProjectsPage() {
     if (
       await confirmAction({
         title: `Delete ${ids.length} project${ids.length === 1 ? '' : 's'}?`,
-        message: `They'll move to Trash and can be restored later.`,
+        message: `They'll move to Trash and can be restored within 30 days, after which they're permanently deleted.`,
       })
     ) {
       bulkDeleteProjects.mutate(ids);

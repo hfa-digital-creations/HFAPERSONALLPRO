@@ -48,7 +48,7 @@ export function ResearchPage() {
     if (
       await confirmAction({
         title: 'Delete research report?',
-        message: `"${report.topic}" will move to Trash and can be restored later.`,
+        message: `"${report.topic}" will move to Trash and can be restored within 30 days, after which it's permanently deleted.`,
       })
     ) {
       deleteReport.mutate(report.id);
@@ -77,7 +77,7 @@ export function ResearchPage() {
     if (
       await confirmAction({
         title: `Delete ${ids.length} report${ids.length === 1 ? '' : 's'}?`,
-        message: `They'll move to Trash and can be restored later.`,
+        message: `They'll move to Trash and can be restored within 30 days, after which they're permanently deleted.`,
       })
     ) {
       bulkDeleteReports.mutate(ids);

@@ -148,14 +148,14 @@ export function SprintsView({ projectId }: SprintsViewProps) {
 
   async function handleDeleteEpic(e: MouseEvent, epic: Epic) {
     e.stopPropagation();
-    if (await confirmAction({ title: 'Delete epic?', message: `"${epic.title}" will move to Trash and can be restored later. Its tasks are not deleted, just unlinked from the epic.` })) {
+    if (await confirmAction({ title: 'Delete epic?', message: `"${epic.title}" will move to Trash and can be restored within 30 days, after which it's permanently deleted. Its tasks are not deleted, just unlinked from the epic.` })) {
       deleteEpic.mutate(epic.id);
     }
   }
 
   async function handleDeleteSprint(e: MouseEvent, sprint: Sprint) {
     e.stopPropagation();
-    if (await confirmAction({ title: 'Delete sprint?', message: `"${sprint.name}" will move to Trash and can be restored later. Its tasks are not deleted, just moved back to the backlog.` })) {
+    if (await confirmAction({ title: 'Delete sprint?', message: `"${sprint.name}" will move to Trash and can be restored within 30 days, after which it's permanently deleted. Its tasks are not deleted, just moved back to the backlog.` })) {
       deleteSprint.mutate(sprint.id);
     }
   }
@@ -202,7 +202,7 @@ export function SprintsView({ projectId }: SprintsViewProps) {
     if (
       await confirmAction({
         title: `Delete ${ids.length} epic${ids.length === 1 ? '' : 's'}?`,
-        message: `They'll move to Trash and can be restored later. Their tasks are not deleted, just unlinked.`,
+        message: `They'll move to Trash and can be restored within 30 days, after which they're permanently deleted. Their tasks are not deleted, just unlinked.`,
       })
     ) {
       bulkDeleteEpics.mutate(ids);
@@ -214,7 +214,7 @@ export function SprintsView({ projectId }: SprintsViewProps) {
     if (
       await confirmAction({
         title: `Delete ${ids.length} sprint${ids.length === 1 ? '' : 's'}?`,
-        message: `They'll move to Trash and can be restored later. Their tasks are not deleted, just moved back to the backlog.`,
+        message: `They'll move to Trash and can be restored within 30 days, after which they're permanently deleted. Their tasks are not deleted, just moved back to the backlog.`,
       })
     ) {
       bulkDeleteSprints.mutate(ids);

@@ -52,7 +52,7 @@ export function LeaveCalendarTab() {
   });
 
   async function handleDeleteHoliday(id: string, holidayName: string) {
-    if (await confirmAction({ title: 'Delete holiday?', message: `"${holidayName}" will move to Trash and can be restored later.` })) {
+    if (await confirmAction({ title: 'Delete holiday?', message: `"${holidayName}" will move to Trash and can be restored within 30 days, after which it's permanently deleted.` })) {
       deleteHoliday.mutate(id);
     }
   }
@@ -79,7 +79,7 @@ export function LeaveCalendarTab() {
     if (
       await confirmAction({
         title: `Delete ${ids.length} holiday${ids.length === 1 ? '' : 's'}?`,
-        message: `They'll move to Trash and can be restored later.`,
+        message: `They'll move to Trash and can be restored within 30 days, after which they're permanently deleted.`,
       })
     ) {
       bulkDeleteHolidays.mutate(ids);

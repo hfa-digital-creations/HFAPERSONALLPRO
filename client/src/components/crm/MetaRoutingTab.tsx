@@ -156,7 +156,7 @@ export function MetaRoutingTab() {
     if (
       await confirmAction({
         title: `Delete ${ids.length} rule${ids.length === 1 ? '' : 's'}?`,
-        message: `They'll move to Trash and can be restored later.`,
+        message: `They'll move to Trash and can be restored within 30 days, after which they're permanently deleted.`,
       })
     ) {
       bulkDeleteRules.mutate(ids);
@@ -330,7 +330,7 @@ export function MetaRoutingTab() {
                 </label>
                 <button
                   onClick={async () => {
-                    if (await confirmAction({ title: 'Delete routing rule?', message: `"${r.name}" will move to Trash and can be restored later.` })) {
+                    if (await confirmAction({ title: 'Delete routing rule?', message: `"${r.name}" will move to Trash and can be restored within 30 days, after which it's permanently deleted.` })) {
                       deleteRule.mutate(r.id);
                     }
                   }}

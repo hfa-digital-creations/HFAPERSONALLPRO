@@ -50,6 +50,9 @@ export async function startScheduler() {
   const { register: registerMetaCampaignSync } = await import('./jobs/metaCampaignSync.job.js');
   registerMetaCampaignSync();
 
+  const { register: registerPurgeExpiredTrash } = await import('./jobs/purgeExpiredTrash.job.js');
+  registerPurgeExpiredTrash();
+
   for (const { name, cronExpression, task } of registeredJobs) {
     task.start();
     console.log(`[scheduler] started "${name}" (${cronExpression})`);

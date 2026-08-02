@@ -43,6 +43,8 @@ const ENTITY_LABELS: Record<string, string> = {
   meta_routing_rule: 'Meta Routing Rule',
 };
 
+const TRASH_RETENTION_DAYS = 30;
+
 function timeAgo(iso: string) {
   const diffMs = Date.now() - new Date(iso).getTime();
   const mins = Math.floor(diffMs / 60000);
@@ -51,6 +53,17 @@ function timeAgo(iso: string) {
   const hours = Math.floor(mins / 60);
   if (hours < 24) return `${hours}h ago`;
   return `${Math.floor(hours / 24)}d ago`;
+}
+
+// Purely informational — the real cutoff lives server-side in
+// trash.service.js#purgeExpiredTrash, which runs off the same
+// TRASH_RETENTION_DAYS value. Floors to 0 rather than going negative in
+// the rare window between "past 30 days" and the next daily purge run.
+function daysUntilPurge(iso: string) {
+  const deletedAt = new Date(iso).getTime();
+  const purgeAt = deletedAt + TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+  const daysLeft = Math.ceil((purgeAt - Date.now()) / (24 * 60 * 60 * 1000));
+  return Math.max(daysLeft, 0);
 }
 
 export function TrashPage() {
@@ -142,7 +155,7 @@ export function TrashPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <p className="text-sm text-slate-500">
-          Deleted items land here first. Restore them or delete permanently — nothing else empties the trash on its own.
+          Deleted items land here first. Restore them or delete permanently — anything left here is automatically deleted for good after 30 days.
         </p>
         <select
           value={typeFilter}
@@ -197,20 +210,21 @@ export function TrashPage() {
               <th className="px-4 py-3">Item</th>
               <th className="px-4 py-3">Type</th>
               <th className="px-4 py-3">Deleted</th>
+              <th className="px-4 py-3">Auto-deletes</th>
               <th className="px-4 py-3"></th>
             </tr>
           </thead>
           <tbody>
             {isLoading && (
               <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={5}>
+                <td className="px-4 py-4 text-slate-500" colSpan={6}>
                   Loading…
                 </td>
               </tr>
             )}
             {!isLoading && filtered.length === 0 && (
               <tr>
-                <td className="px-4 py-4 text-slate-500" colSpan={5}>
+                <td className="px-4 py-4 text-slate-500" colSpan={6}>
                   Trash is empty.
                 </td>
               </tr>
@@ -231,6 +245,12 @@ export function TrashPage() {
                   <td className="px-4 py-3 text-slate-200">{item.label}</td>
                   <td className="px-4 py-3 text-slate-400">{ENTITY_LABELS[item.entityType] || item.entityType}</td>
                   <td className="px-4 py-3 text-slate-400">{timeAgo(item.deletedAt)}</td>
+                  <td className="px-4 py-3 text-slate-400">
+                    {(() => {
+                      const daysLeft = daysUntilPurge(item.deletedAt);
+                      return daysLeft <= 0 ? 'today' : `in ${daysLeft}d`;
+                    })()}
+                  </td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
                       <button

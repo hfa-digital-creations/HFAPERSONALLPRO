@@ -129,7 +129,7 @@ export function SupportPage() {
     if (
       await confirmAction({
         title: 'Delete ticket?',
-        message: `"${ticket.subject}" will move to Trash and can be restored later.`,
+        message: `"${ticket.subject}" will move to Trash and can be restored within 30 days, after which it's permanently deleted.`,
       })
     ) {
       deleteTicket.mutate(ticket.id);
@@ -151,7 +151,7 @@ export function SupportPage() {
     if (
       await confirmAction({
         title: `Delete ${ids.length} ticket${ids.length === 1 ? '' : 's'}?`,
-        message: `They'll move to Trash and can be restored later.`,
+        message: `They'll move to Trash and can be restored within 30 days, after which they're permanently deleted.`,
       })
     ) {
       bulkDeleteTickets.mutate(ids);

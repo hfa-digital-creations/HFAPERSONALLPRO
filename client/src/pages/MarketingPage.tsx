@@ -66,7 +66,7 @@ export function MarketingPage() {
     if (
       await confirmAction({
         title: 'Delete content?',
-        message: `"${item.topic}" (${item.platform}) will move to Trash and can be restored later.`,
+        message: `"${item.topic}" (${item.platform}) will move to Trash and can be restored within 30 days, after which it's permanently deleted.`,
       })
     ) {
       deleteContent.mutate(item.id);
@@ -95,7 +95,7 @@ export function MarketingPage() {
     if (
       await confirmAction({
         title: `Delete ${ids.length} item${ids.length === 1 ? '' : 's'}?`,
-        message: `They'll move to Trash and can be restored later.`,
+        message: `They'll move to Trash and can be restored within 30 days, after which they're permanently deleted.`,
       })
     ) {
       bulkDeleteContent.mutate(ids);

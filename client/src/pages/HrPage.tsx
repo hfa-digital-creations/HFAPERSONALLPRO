@@ -139,7 +139,7 @@ function EmployeesTab() {
     if (
       await confirmAction({
         title: 'Delete employee?',
-        message: `"${employee.name}" will move to Trash and can be restored later, along with their attendance, leave, and payslip history.`,
+        message: `"${employee.name}" will move to Trash and can be restored within 30 days, after which it's permanently deleted, along with their attendance, leave, and payslip history.`,
       })
     ) {
       deleteEmployee.mutate(employee.id);
@@ -161,7 +161,7 @@ function EmployeesTab() {
     if (
       await confirmAction({
         title: `Delete ${ids.length} employee${ids.length === 1 ? '' : 's'}?`,
-        message: `They'll move to Trash and can be restored later.`,
+        message: `They'll move to Trash and can be restored within 30 days, after which they're permanently deleted.`,
       })
     ) {
       bulkDeleteEmployees.mutate(ids);
@@ -706,7 +706,7 @@ function LeavesTab() {
     if (
       await confirmAction({
         title: 'Delete leave request?',
-        message: `${leave.employee_name}'s leave request will move to Trash and can be restored later.`,
+        message: `${leave.employee_name}'s leave request will move to Trash and can be restored within 30 days, after which it's permanently deleted.`,
       })
     ) {
       deleteLeave.mutate(leave.id);
@@ -727,7 +727,7 @@ function LeavesTab() {
     if (
       await confirmAction({
         title: `Delete ${ids.length} leave request${ids.length === 1 ? '' : 's'}?`,
-        message: `They'll move to Trash and can be restored later.`,
+        message: `They'll move to Trash and can be restored within 30 days, after which they're permanently deleted.`,
       })
     ) {
       bulkDeleteLeaves.mutate(ids);
@@ -934,7 +934,7 @@ function PayrollTab() {
     if (
       await confirmAction({
         title: 'Delete payroll run?',
-        message: `${MONTH_NAMES[run.period_month - 1]} ${run.period_year}'s payroll run and its ${run.employee_count} payslip${run.employee_count === 1 ? '' : 's'} will move to Trash and can be restored later. The salary expense already logged in Finance stays linked.`,
+        message: `${MONTH_NAMES[run.period_month - 1]} ${run.period_year}'s payroll run and its ${run.employee_count} payslip${run.employee_count === 1 ? '' : 's'} will move to Trash and can be restored within 30 days, after which it's permanently deleted. The salary expense already logged in Finance stays linked.`,
       })
     ) {
       deleteRun.mutate(run.id);
@@ -956,7 +956,7 @@ function PayrollTab() {
     if (
       await confirmAction({
         title: `Delete ${ids.length} payroll run${ids.length === 1 ? '' : 's'}?`,
-        message: `They'll move to Trash and can be restored later.`,
+        message: `They'll move to Trash and can be restored within 30 days, after which they're permanently deleted.`,
       })
     ) {
       bulkDeleteRuns.mutate(ids);

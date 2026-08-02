@@ -1,6 +1,12 @@
 import { query } from '../config/db.js';
 import { deleteObject } from './storage.service.js';
 
+// How long a soft-deleted row sits in Trash before purgeExpiredTrash()
+// (server/src/scheduler/jobs/purgeExpiredTrash.job.js, runs daily) removes
+// it for good. Surfaced in every delete confirmation popup's copy too —
+// keep both in sync if this ever changes.
+export const TRASH_RETENTION_DAYS = 30;
+
 // One registry entry per soft-deletable entity — the single place that
 // knows the table, how to label a row for the Trash list (a plain SQL
 // expression, evaluated server-side so it works regardless of which
@@ -160,6 +166,29 @@ export async function permanentlyDelete(entityType, id) {
   if (entry.beforePermanentDelete) await entry.beforePermanentDelete(row);
   await query(`DELETE FROM ${entry.table} WHERE id = $1`, [id]);
   return true;
+}
+
+// Called daily by the scheduler (server/src/scheduler/jobs/purgeExpiredTrash.job.js).
+// Reuses permanentlyDelete() per row (not a raw bulk DELETE) so every
+// entity's beforePermanentDelete file/derived-record cleanup still runs —
+// an auto-purged invoice's PDF or a project doc's knowledge-base entry
+// must be cleaned up exactly the same way a manual "Delete permanently"
+// click from the Trash page would.
+export async function purgeExpiredTrash() {
+  const counts = {};
+  let total = 0;
+  for (const [entityType, entry] of Object.entries(REGISTRY)) {
+    const { rows } = await query(
+      `SELECT id FROM ${entry.table} WHERE deleted_at IS NOT NULL AND deleted_at < now() - interval '${TRASH_RETENTION_DAYS} days'`
+    );
+    if (rows.length === 0) continue;
+    for (const row of rows) {
+      await permanentlyDelete(entityType, row.id);
+    }
+    counts[entityType] = rows.length;
+    total += rows.length;
+  }
+  return total > 0 ? { purged: total, byType: counts } : null;
 }
 
 // One query per registered entity, merged and sorted in JS rather than a

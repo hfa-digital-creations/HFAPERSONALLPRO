@@ -85,7 +85,7 @@ export function ClientsPage() {
     if (
       await confirmAction({
         title: 'Delete client?',
-        message: `"${client.name}" will move to Trash and can be restored later, along with its activity history. Linked projects, deals, proposals, and invoices stay linked and come back together on restore.`,
+        message: `"${client.name}" will move to Trash and can be restored within 30 days, after which it's permanently deleted, along with its activity history. Linked projects, deals, proposals, and invoices stay linked and come back together on restore.`,
       })
     ) {
       deleteClient.mutate(client.id);
@@ -111,7 +111,7 @@ export function ClientsPage() {
     if (
       await confirmAction({
         title: `Delete ${ids.length} client${ids.length === 1 ? '' : 's'}?`,
-        message: `They'll move to Trash and can be restored later, along with their activity history. Linked projects, deals, proposals, and invoices stay linked.`,
+        message: `They'll move to Trash and can be restored within 30 days, after which they're permanently deleted, along with their activity history. Linked projects, deals, proposals, and invoices stay linked.`,
       })
     ) {
       bulkDeleteClients.mutate(ids);

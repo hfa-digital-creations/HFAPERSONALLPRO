@@ -126,7 +126,7 @@ function ProposalsTab() {
     if (
       !(await confirmAction({
         title: 'Delete proposal?',
-        message: `"${proposal.title}" will move to Trash and can be restored later.`,
+        message: `"${proposal.title}" will move to Trash and can be restored within 30 days, after which it's permanently deleted.`,
       }))
     )
       return;
@@ -151,7 +151,7 @@ function ProposalsTab() {
     if (
       await confirmAction({
         title: `Delete ${ids.length} proposal${ids.length === 1 ? '' : 's'}?`,
-        message: `They'll move to Trash and can be restored later.`,
+        message: `They'll move to Trash and can be restored within 30 days, after which they're permanently deleted.`,
       })
     ) {
       bulkDeleteProposals.mutate(ids);
@@ -388,7 +388,7 @@ function InvoicesTab() {
     if (
       !(await confirmAction({
         title: 'Delete invoice?',
-        message: `"${invoice.invoice_number}" will move to Trash and can be restored later.`,
+        message: `"${invoice.invoice_number}" will move to Trash and can be restored within 30 days, after which it's permanently deleted.`,
       }))
     )
       return;
@@ -413,7 +413,7 @@ function InvoicesTab() {
     if (
       await confirmAction({
         title: `Delete ${ids.length} invoice${ids.length === 1 ? '' : 's'}?`,
-        message: `They'll move to Trash and can be restored later.`,
+        message: `They'll move to Trash and can be restored within 30 days, after which they're permanently deleted.`,
       })
     ) {
       bulkDeleteInvoices.mutate(ids);

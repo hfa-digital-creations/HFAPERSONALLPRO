@@ -239,7 +239,7 @@ export function EmployeeProfileDrawer({ employeeId, onClose }: { employeeId: str
     if (
       await confirmAction({
         title: `Delete ${ids.length} document${ids.length === 1 ? '' : 's'}?`,
-        message: `They'll move to Trash and can be restored later.`,
+        message: `They'll move to Trash and can be restored within 30 days, after which they're permanently deleted.`,
       })
     ) {
       bulkDeleteDocs.mutate(ids);
@@ -353,7 +353,7 @@ export function EmployeeProfileDrawer({ employeeId, onClose }: { employeeId: str
     if (
       await confirmAction({
         title: `Delete ${ids.length} goal${ids.length === 1 ? '' : 's'}?`,
-        message: `They'll move to Trash and can be restored later.`,
+        message: `They'll move to Trash and can be restored within 30 days, after which they're permanently deleted.`,
       })
     ) {
       bulkDeleteGoals.mutate(ids);
@@ -438,7 +438,7 @@ export function EmployeeProfileDrawer({ employeeId, onClose }: { employeeId: str
   }
 
   async function handleDeleteDoc(doc: EmployeeDocument) {
-    if (await confirmAction({ title: 'Delete document?', message: `"${doc.file_name}" will move to Trash and can be restored later.` })) {
+    if (await confirmAction({ title: 'Delete document?', message: `"${doc.file_name}" will move to Trash and can be restored within 30 days, after which it's permanently deleted.` })) {
       deleteDoc.mutate(doc.id);
     }
   }
