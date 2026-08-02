@@ -48,14 +48,14 @@ export const whatsappTools = [
   {
     name: 'save_lead_details',
     description:
-      "Call this the moment the lead tells you their preferred language, their own personal name, a phone number to contact them on, their city, or their company/project/business name — with whichever of those they just gave you (don't wait until you have all of them). Only pass the fields actually provided in their message. IMPORTANT: `name` is ONLY the lead's own personal name (a person's name, e.g. 'Vaahith') — a business, brand, project, or company name (e.g. 'Anatorix') always goes in `company`, never in `name`, even if they answered a question like \"what's the name of your project/company\". No email is collected.",
+      "Call this the moment the lead tells you their preferred language, their own personal name, a phone number to contact them on, their city, or their company/project/business name — with whichever of those they just gave you (don't wait until you have all of them). Only pass the fields actually provided in their message. IMPORTANT: `name` is ONLY the lead's own personal name (a person's name, e.g. 'Vaahith') — a business, brand, project, or company name (e.g. 'Anatorix') always goes in `company`, never in `name`, even if they answered a question like \"what's the name of your project/company\". If a business-sounding answer (matching their WhatsApp display name, or clearly a brand/shop name) comes in reply to a personal-name question, put it in `company` only, leave `name` unset, and ask for their personal name separately — never copy the same value into both `name` and `company`. `phone` must be an actual phone number (digits, optionally with spaces/dashes/+country code) — never pass a phrase like \"call me\" or \"you can reach me\" as the phone value; if the lead says something like that without giving actual digits, don't call this for phone at all, just ask them to type the number. No email is collected.",
     parameters: {
       type: 'object',
       properties: {
         preferredLanguage: { type: 'string', description: 'The language they said they want to chat in (e.g. "English", "Tamil", "Hindi"), if they just told you' },
         name: { type: 'string', description: "The lead's own personal name — a person's name, never a business/company/project name" },
         company: { type: 'string', description: 'The name of their business, company, or project, if they just gave it' },
-        phone: { type: 'string', description: 'A phone number the lead gave you to contact them on, if they just gave one' },
+        phone: { type: 'string', description: 'The actual phone number digits the lead gave you — not a phrase like "call me"' },
         city: { type: 'string', description: "The lead's city, if they just gave it" },
       },
     },
@@ -75,17 +75,39 @@ export const whatsappTools = [
         fields.push(`company = $${++i}`);
         values.push(args.company);
       }
+      // Confirmed live: without this check, a reply like "Callme" (meant
+      // as "you call me", not a number) got saved verbatim as the phone
+      // value and marked phone_confirmed — even in the same turn where
+      // the AI's own reply text correctly said it needed an actual
+      // number. Requiring a real digit count catches exactly that
+      // mismatch between what the model calls the tool with and what it
+      // says in the message.
+      let phoneRejected = null;
       if (args.phone) {
-        fields.push(`phone = $${++i}`, `phone_confirmed = true`);
-        values.push(args.phone);
+        const digitCount = args.phone.replace(/\D/g, '').length;
+        if (digitCount >= 7 && digitCount <= 15) {
+          fields.push(`phone = $${++i}`, `phone_confirmed = true`);
+          values.push(args.phone);
+        } else {
+          phoneRejected = args.phone;
+        }
       }
       if (args.city) {
         fields.push(`city = $${++i}`);
         values.push(args.city);
       }
-      if (fields.length === 0) return { content: 'Nothing to save — no language, name, company, phone, or city was provided.' };
+      if (fields.length === 0) {
+        return {
+          content: phoneRejected
+            ? `Nothing saved — "${phoneRejected}" doesn't look like a real phone number (not enough digits). Ask the lead to actually type their number.`
+            : 'Nothing to save — no language, name, company, phone, or city was provided.',
+        };
+      }
       await query(`UPDATE clients SET ${fields.join(', ')}, updated_at = now() WHERE id = $1`, [ctx.clientId, ...values]);
-      return { content: `Saved: ${Object.keys(args).filter((k) => args[k]).join(', ')}.` };
+      const saved = Object.keys(args).filter((k) => args[k] && !(k === 'phone' && phoneRejected));
+      return {
+        content: `Saved: ${saved.join(', ')}.${phoneRejected ? ` "${phoneRejected}" was NOT saved as phone — it doesn't look like a real number. Ask the lead to type an actual number.` : ''}`,
+      };
     },
   },
   {

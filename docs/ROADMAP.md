@@ -3431,6 +3431,14 @@ The first "it builds and curl returns 200" version of the embedded iframe was no
 
 **Verified live** against a temporary test lead (deleted afterward): asked "what services do you offer?" — got back an accurate summary of the real six areas, not a generic or invented list. Then asked a deliberately out-of-scope question ("wedding photography and event catering") — the AI correctly and honestly declined, explained it only covers digital services, and redirected back to what it does offer, exactly matching the ask that the bot only talk about real services.
 
+## What "Phase 74 built" means concretely — a real data-corruption bug in `save_lead_details`, found by auditing actual CRM records
+
+**Scope**: the user asked that collected WhatsApp lead data always land in the correct Contacts column. Rather than guess, audited every real `clients` row sourced from WhatsApp and found a genuine bug: a lead named "Manikandan.K" had `phone: "Callme"` — the literal text, not a number — with `phone_confirmed: true`. Tracing the real conversation transcript showed exactly how: the AI asked for a phone number, the lead replied "Callme" (meaning "you call me," not giving digits), and the model's own reply text correctly said *"I need a valid phone number... could you please share your actual contact number?"* — but in that same turn it **also called `save_lead_details({phone: "Callme"})`**, which had zero validation and saved it verbatim as a confirmed phone number. What the model said and what it did disagreed, and nothing caught the mismatch.
+
+**Fix**: `save_lead_details`'s phone handling now requires the value to contain 7–15 digits (stripping spaces/dashes/`+`) before it's accepted — anything else (a phrase, a dodge, garbage) is rejected outright, never written to `clients.phone`, and the tool's own response tells the model plainly that it wasn't saved so its next reply stays consistent with what actually happened. Also strengthened the `name` vs `company` guidance: a business-sounding answer to a personal-name question (especially one matching the lead's WhatsApp display name) should go into `company` only, never copied into both fields — a real, though more ambiguous, case also found during the audit ("Panjuintext" had identical `name` and `company` values).
+
+**Verified live**: called the tool handler directly with the exact string that caused the real bug ("Callme") — confirmed it's rejected with a clear message and nothing is written to the database; called it again with a real 10-digit number — confirmed it saves correctly. The one real corrupted record found in the audit (`Manikandan.K`) was corrected directly (`phone` cleared, `phone_confirmed` reset to false) so the AI will properly re-ask and re-validate on their next message.
+
 ## Explicitly not built yet
 
 Payroll (12), Support Tickets (13), and the entire Work OS module
