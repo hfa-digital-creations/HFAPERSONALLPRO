@@ -3423,6 +3423,14 @@ The first "it builds and curl returns 200" version of the embedded iframe was no
 
 **Verified live**: reproduced the exact stuck state (manually observed 19+ minutes with zero connection events), manually recovered it by force-clearing orphaned Chromium processes and cleanly restarting (reached `ready` in 9–15 seconds once actually clean), then deployed the watchdog fix and confirmed a normal fresh start still reaches `ready` correctly and quickly, with `/health` now correctly showing `"sessions": {"<id>": "ready"}` instead of just a count.
 
+## What "Phase 73 built" means concretely — the WhatsApp AI now actually knows the real HFA Digital Creations services
+
+**Scope**: the user asked that the WhatsApp auto-reply only talk about the company's real, actual services — pointing at the live site (hfadigitalcreations.com) as the source of truth. Checking the current system prompt (`whatsappOrchestrator.js`) found the gap immediately: the "COMPANY FACTS" section had exactly one fact — working hours. There was no service list at all; the AI's only instruction was "be specific about the real value HFA Digital Creations provides," with nothing behind it to actually be specific *with*. That's a real, direct explanation for vague or inaccurate answers about what the company does.
+
+**Fix**: fetched the real site — the homepage plus all six individual service pages — and replaced the empty "COMPANY FACTS" section with a real "SERVICES" section listing exactly what HFA Digital Creations offers today: AI & Data, Website Development, App Development, Ecommerce, Digital Marketing, and Social Media & Creative Services, each with a short, accurate description pulled from the actual page content (not summarized from memory or guessed). Added an explicit boundary: never claim to offer, price, or discuss anything outside these six areas, and if a lead asks about something genuinely unrelated, say so plainly rather than stretching a "yes" out of a maybe.
+
+**Verified live** against a temporary test lead (deleted afterward): asked "what services do you offer?" — got back an accurate summary of the real six areas, not a generic or invented list. Then asked a deliberately out-of-scope question ("wedding photography and event catering") — the AI correctly and honestly declined, explained it only covers digital services, and redirected back to what it does offer, exactly matching the ask that the bot only talk about real services.
+
 ## Explicitly not built yet
 
 Payroll (12), Support Tickets (13), and the entire Work OS module
