@@ -8,6 +8,7 @@ import {
 } from '../services/whatsappWeb.service.js';
 import { handleInboundTurn } from '../services/whatsappWebConversation.service.js';
 import { generateLeadInsights } from '../services/aiLeadInsights.service.js';
+import { notifyUser } from '../services/notification.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 
 // Everything here is called by the standalone whatsapp-web-service
@@ -38,7 +39,25 @@ export const reportReady = asyncHandler(async (req, res) => {
 });
 
 export const reportDisconnected = asyncHandler(async (req, res) => {
+  const { reason } = z.object({ reason: z.string().nullish() }).parse(req.body);
   const account = await updateAccountStatus(req.params.id, 'disconnected');
+
+  // reason === 'LOGOUT' only happens from our own deleteAccount ->
+  // /logout flow (a deliberate "Remove" click the user already knows
+  // about) — everything else is WhatsApp ending the session on its own
+  // (unlinked from the phone, session conflict, QR never scanned in
+  // time), which is exactly the "you need to reconnect" case worth
+  // surfacing. account is null if the row was already deleted (same
+  // deliberate-removal path racing this callback) — nothing to notify
+  // about either way.
+  if (account && reason !== 'LOGOUT' && account.created_by) {
+    await notifyUser(account.created_by, {
+      title: 'WhatsApp got logged out',
+      body: `"${account.label}"${account.phone_number ? ` (${account.phone_number})` : ''} disconnected — reconnect it from CRM → WhatsApp to keep auto-reply working.`,
+      link: '/crm?tab=whatsapp-web',
+    });
+  }
+
   res.json({ account });
 });
 

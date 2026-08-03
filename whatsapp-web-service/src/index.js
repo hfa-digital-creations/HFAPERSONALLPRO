@@ -96,11 +96,17 @@ function createSessionClient(accountId, phoneNumber) {
 
   client.on('auth_failure', (msg) => console.error(`[whatsapp-web-service] auth_failure for ${accountId}:`, msg));
 
-  client.on('disconnected', () => {
+  client.on('disconnected', (reason) => {
     clients.delete(accountId);
     sessionState.delete(accountId);
     sessionPhoneNumber.delete(accountId);
-    callMainApi(`/accounts/${accountId}/disconnected`, {}).catch((err) => console.error('[whatsapp-web-service]', err.message));
+    // reason is 'LOGOUT' only when our own /logout route called
+    // client.logout() (the deliberate "Remove" flow) — every other value
+    // (a WAState like 'CONFLICT'/'UNPAIRED', or 'Max qrcode retries
+    // reached') is WhatsApp's own session ending the connection without
+    // anyone here asking it to. The main API uses this to decide whether
+    // the disconnect is worth notifying a human about.
+    callMainApi(`/accounts/${accountId}/disconnected`, { reason }).catch((err) => console.error('[whatsapp-web-service]', err.message));
   });
 
   // The common set only (text/image/video/document/audio) — sticker/gif/
