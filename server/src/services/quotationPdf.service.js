@@ -10,6 +10,7 @@ const FONT_DIR = path.join(__dirname, '../assets/fonts');
 
 const COMPANY_NAME = 'HFA Digital Creations';
 const COMPANY_WEBSITE = 'hfadigitalcreations.com';
+const UDYAM_REG_NO = 'UDYAM-TN-20-0193734';
 
 // Tailwind orange-500-ish, matching this app's own UI accent color.
 const ORANGE = rgb(0.976, 0.451, 0.086);
@@ -25,6 +26,17 @@ const PAGE_H = 841.89;
 const MARGIN = 50;
 const CONTENT_W = PAGE_W - MARGIN * 2;
 const BOTTOM_MARGIN = 70;
+
+// Client-facing label for each budgetFit tier the AI generator can pick
+// (quotationGenerator.service.js) — deliberately no red/green/amber here,
+// the template is orange/white only, so tier is communicated by wording,
+// not color.
+const BUDGET_FIT_LABELS = {
+  within_budget: 'Full Scope — Fits Your Budget',
+  reduced_to_fit: 'Phased Plan — Scoped To Your Budget',
+  minimum_viable: 'Starter Plan — A Realistic First Step',
+  budget_unclear: 'Recommended Plan',
+};
 
 // Poppins' Google-Fonts "latin" subset (regular text) has no Indian
 // Rupee glyph — confirmed directly via fontkit (glyphForCodePoint(0x20B9)
@@ -93,6 +105,10 @@ export async function renderQuotationPdf({
   notes,
   requirementNarrative,
   budget,
+  budgetFit,
+  budgetNote,
+  projectTimeline,
+  deliverables,
   contactPhone,
 }) {
   const pdfDoc = await PDFDocument.create();
@@ -164,10 +180,58 @@ export async function renderQuotationPdf({
     y -= 30;
   }
 
+  // Small orange-outline pill used for the plan-tier label — text-only
+  // signal (no red/green/amber) since the template is orange/white only.
+  function drawBadge(text) {
+    checkPageBreak(26);
+    const size = 9.5;
+    const paddingX = 10;
+    const w = semibold.widthOfTextAtSize(text, size) + paddingX * 2;
+    page.drawRectangle({ x: MARGIN, y: y - 6, width: w, height: 20, color: ORANGE_TINT });
+    page.drawText(text, { x: MARGIN + paddingX, y, size, font: semibold, color: ORANGE_DARK });
+    y -= 32;
+  }
+
+  function drawBulletList(list, { size = 10, lineHeight = 15, indent = 14 } = {}) {
+    for (const raw of list) {
+      const lines = wrapText(raw, regular, size, CONTENT_W - indent);
+      if (lines.length === 0) continue;
+      checkPageBreak(lineHeight);
+      page.drawText('•', { x: MARGIN, y, size, font: bold, color: ORANGE_DARK });
+      page.drawText(lines[0], { x: MARGIN + indent, y, size, font: regular, color: DARK });
+      y -= lineHeight;
+      for (let i = 1; i < lines.length; i += 1) {
+        checkPageBreak(lineHeight);
+        page.drawText(lines[i], { x: MARGIN + indent, y, size, font: regular, color: DARK });
+        y -= lineHeight;
+      }
+    }
+  }
+
+  // Same shape as drawBulletList but numbered — used for the ordered
+  // "Our Process" steps, where sequence is the point.
+  function drawNumberedList(list, { size = 10, lineHeight = 15, indent = 20 } = {}) {
+    list.forEach((raw, idx) => {
+      const marker = `${idx + 1}.`;
+      const lines = wrapText(raw, regular, size, CONTENT_W - indent);
+      if (lines.length === 0) return;
+      checkPageBreak(lineHeight);
+      page.drawText(marker, { x: MARGIN, y, size, font: bold, color: ORANGE_DARK });
+      page.drawText(lines[0], { x: MARGIN + indent, y, size, font: regular, color: DARK });
+      y -= lineHeight;
+      for (let i = 1; i < lines.length; i += 1) {
+        checkPageBreak(lineHeight);
+        page.drawText(lines[i], { x: MARGIN + indent, y, size, font: regular, color: DARK });
+        y -= lineHeight;
+      }
+    });
+  }
+
   // ---- Page 1: Cover ----
   page.drawRectangle({ x: 0, y: PAGE_H - 150, width: PAGE_W, height: 150, color: ORANGE });
   page.drawText(COMPANY_NAME, { x: MARGIN, y: PAGE_H - 65, size: 24, font: bold, color: WHITE });
   page.drawText(COMPANY_WEBSITE, { x: MARGIN, y: PAGE_H - 88, size: 11, font: regular, color: WHITE });
+  page.drawText(`Udyam Reg. No: ${UDYAM_REG_NO}`, { x: MARGIN, y: PAGE_H - 105, size: 9.5, font: regular, color: WHITE });
   const badge = 'PROJECT PROPOSAL & QUOTATION';
   page.drawText(badge, { x: MARGIN, y: PAGE_H - 128, size: 12, font: semibold, color: WHITE });
   y = PAGE_H - 150 - 50;
@@ -197,13 +261,21 @@ export async function renderQuotationPdf({
 
   // ---- Understanding Your Requirement ----
   if (requirementNarrative) {
-    newPage();
     drawSectionHeading('Understanding Your Requirement');
     drawParagraph(requirementNarrative, { size: 10.5, lineHeight: 16 });
   }
 
+  // ---- Your Recommended Plan (budget fit) — the AI generator
+  // (quotationGenerator.service.js) fits or explicitly scopes down the
+  // plan against the lead's stated budget; this section is where that
+  // reasoning is shown to the client, not buried in the pricing table.
+  if (budgetNote) {
+    drawSectionHeading('Your Recommended Plan');
+    drawBadge(BUDGET_FIT_LABELS[budgetFit] || BUDGET_FIT_LABELS.budget_unclear);
+    drawParagraph(budgetNote, { size: 10.5, lineHeight: 16 });
+  }
+
   // ---- Recommended Services & Scope of Work ----
-  newPage();
   drawSectionHeading('Recommended Services & Scope of Work');
   for (const item of items) {
     checkPageBreak(40);
@@ -221,8 +293,33 @@ export async function renderQuotationPdf({
     y -= 8;
   }
 
+  // ---- What's Included ----
+  if (Array.isArray(deliverables) && deliverables.length > 0) {
+    drawSectionHeading("What's Included");
+    drawBulletList(deliverables, { size: 10, lineHeight: 15 });
+    y -= 6;
+  }
+
+  // ---- Estimated Timeline ----
+  if (projectTimeline) {
+    drawSectionHeading('Estimated Timeline');
+    drawParagraph(projectTimeline, { size: 10.5, lineHeight: 16 });
+  }
+
+  // ---- Our Process ----
+  drawSectionHeading('Our Process');
+  drawNumberedList(
+    [
+      'Discovery & Requirement Sign-off — We confirm the final scope with you and collect any content, assets, or access needed to begin.',
+      'Design — Wireframes or mockups are shared for your review before development starts.',
+      'Development — We build against the approved design and scope.',
+      'Review & Revisions — You review the work; up to 2 rounds of revisions per deliverable are included.',
+      'Launch & Handover — Final testing, go-live, and complete handover of files and access.',
+    ],
+    { size: 10, lineHeight: 15 }
+  );
+
   // ---- Investment Summary (pricing table) ----
-  newPage();
   drawSectionHeading('Investment Summary');
 
   // Column widths sized from actual measured glyph widths (see the
@@ -261,12 +358,19 @@ export async function renderQuotationPdf({
   checkPageBreak(90);
   y -= 10;
   const totalsLabelX = cols.price;
-  page.drawText('Subtotal', { x: totalsLabelX, y, size: 10, font: regular, color: GRAY });
-  drawMoney(formatAmount(subtotal), cols.total, y, { size: 10 });
-  y -= 18;
-  page.drawText(`Tax (${taxRate}%)`, { x: totalsLabelX, y, size: 10, font: regular, color: GRAY });
-  drawMoney(formatAmount(taxAmount), cols.total, y, { size: 10 });
-  y -= 22;
+  // GST is workspace-toggleable (Settings > GST) — when it's off,
+  // taxRate/taxAmount are both 0 and subtotal === total, so showing a
+  // "Subtotal" and a "Tax (0%)" row identical to the Total below would
+  // just be noise; skip straight to Total in that case.
+  const gstApplied = Number(taxRate) > 0;
+  if (gstApplied) {
+    page.drawText('Subtotal', { x: totalsLabelX, y, size: 10, font: regular, color: GRAY });
+    drawMoney(formatAmount(subtotal), cols.total, y, { size: 10 });
+    y -= 18;
+    page.drawText(`Tax (${taxRate}%)`, { x: totalsLabelX, y, size: 10, font: regular, color: GRAY });
+    drawMoney(formatAmount(taxAmount), cols.total, y, { size: 10 });
+    y -= 22;
+  }
   page.drawRectangle({ x: totalsLabelX - 10, y: y - 6, width: PAGE_W - MARGIN - (totalsLabelX - 10), height: 26, color: ORANGE_TINT });
   // "Total" not "Total Investment" — measured at size 12 bold, the
   // longer label ran 105pt into a 90pt-wide gap before the amount
@@ -274,36 +378,113 @@ export async function renderQuotationPdf({
   // own short-label convention) fits with room to spare.
   page.drawText('Total', { x: totalsLabelX, y, size: 12, font: bold, color: DARK });
   drawMoney(formatAmount(total), cols.total, y, { size: 12, bold: true });
-  y -= 40;
+  y -= 28;
+
+  // ---- Payment Schedule — real figures derived from the same trusted
+  // item prices as the table above (never re-derived from anything the
+  // AI emitted). One-time items get a 50/50 advance/balance split;
+  // monthly retainer items are billed separately per month, so they're
+  // excluded from that split and shown as their own per-month rows —
+  // otherwise a plan mixing a one-time build with a 3-month retainer
+  // would double-count the retainer into one lump "advance".
+  {
+    const monthlyItems = items.filter((item) => /monthly/i.test(item.description));
+    const oneTimeItems = items.filter((item) => !/monthly/i.test(item.description));
+    const oneTimeSubtotal = oneTimeItems.reduce((s, item) => s + Number(item.quantity) * Number(item.unitPrice), 0);
+    const oneTimeTotal = Math.round(oneTimeSubtotal * (1 + Number(taxRate) / 100) * 100) / 100;
+
+    drawSectionHeading('Payment Schedule');
+    if (oneTimeTotal > 0) {
+      const advance = Math.round((oneTimeTotal / 2) * 100) / 100;
+      const balance = Math.round((oneTimeTotal - advance) * 100) / 100;
+      checkPageBreak(24);
+      page.drawText('Advance — due to begin work', { x: MARGIN, y, size: 10, font: regular, color: DARK });
+      drawMoney(formatAmount(advance), cols.total, y, { size: 10, bold: true });
+      y -= 20;
+      page.drawText('Balance — due before final delivery/handover', { x: MARGIN, y, size: 10, font: regular, color: DARK });
+      drawMoney(formatAmount(balance), cols.total, y, { size: 10, bold: true });
+      y -= 20;
+    }
+    if (monthlyItems.length > 0) {
+      checkPageBreak(18);
+      page.drawText('Monthly/retainer services — billed separately, in advance, each month:', {
+        x: MARGIN,
+        y,
+        size: 9.5,
+        font: regular,
+        color: GRAY,
+      });
+      y -= 17;
+      for (const item of monthlyItems) {
+        const perMonth = Math.round(Number(item.unitPrice) * (1 + Number(taxRate) / 100) * 100) / 100;
+        const label = String(item.description).replace(/\s*\(Monthly x\d+\)/i, '');
+        checkPageBreak(15);
+        const [firstLine] = wrapText(label, regular, 9.5, cols.total - MARGIN - 90);
+        page.drawText(firstLine, { x: MARGIN, y, size: 9.5, font: regular, color: DARK });
+        drawMoney(`${formatAmount(perMonth)}/mo`, cols.total, y, { size: 9.5 });
+        y -= 15;
+      }
+    }
+    y -= 8;
+  }
 
   if (notes) {
     drawSectionHeading('Additional Notes');
     drawParagraph(notes, { size: 10, lineHeight: 15 });
   }
 
-  // ---- Terms & Next Steps ----
-  newPage();
-  drawSectionHeading('Terms & Next Steps');
-  drawParagraph(
-    'This quotation is valid for 30 days from the date of issue. Pricing covers the scope described above; work ' +
-      'outside this scope will be quoted separately before starting. A project timeline and payment schedule will be ' +
-      'confirmed once you approve this quotation.',
-    { size: 10, lineHeight: 16 }
+  // ---- Terms & Conditions ----
+  drawSectionHeading('Terms & Conditions');
+  drawBulletList(
+    [
+      'Payment Terms: 50% advance to begin work, remaining 50% due before final delivery/handover. Monthly retainer services are billed in advance for each month.',
+      'Timeline: The timeline quoted above begins after advance payment and final requirement sign-off. Delays in sharing content, feedback, or approvals may extend delivery accordingly.',
+      'Revisions: Includes up to 2 rounds of revisions per deliverable. Additional revisions beyond this are quoted separately.',
+      'Ownership & Handover: Full ownership of final deliverables (source files, designs, code) transfers to you upon receipt of full payment.',
+      'Support: Includes 15 days of free post-launch support for bug fixes. Ongoing support/maintenance beyond this is available under a separate plan.',
+      'Scope: This quotation covers only the services listed above. Any additional work outside this scope will be discussed and quoted separately before starting.',
+      'Validity: This quotation is valid for 30 days from the date of issue.',
+    ],
+    { size: 10, lineHeight: 15 }
   );
   y -= 10;
+
+  drawSectionHeading('Next Steps');
   drawParagraph(
     contactPhone
       ? `To proceed or ask questions, simply reply on this WhatsApp conversation (${contactPhone}) — we're happy to walk through any part of this quotation with you.`
       : `To proceed or ask questions, reply on WhatsApp or reach us at ${COMPANY_WEBSITE} — we're happy to walk through any part of this quotation with you.`,
     { size: 10, lineHeight: 16 }
   );
+  // Lighter inline sub-heading, not a full drawSectionHeading — this
+  // closing blurb is minor enough that giving it the same full-weight
+  // heading (accent bar + 50pt reservation) as real proposal sections
+  // was what pushed it onto its own near-empty trailing page.
+  y -= 16;
+  checkPageBreak(20);
+  page.drawText(`About ${COMPANY_NAME}`, { x: MARGIN, y, size: 11, font: semibold, color: ORANGE_DARK });
   y -= 20;
-  drawSectionHeading(`About ${COMPANY_NAME}`);
   drawParagraph(
     `${COMPANY_NAME} builds AI & Data solutions, websites, apps, ecommerce platforms, and runs digital marketing and ` +
       `creative services for growing businesses. Learn more at ${COMPANY_WEBSITE}.`,
+    { size: 9.5, color: GRAY, lineHeight: 14 }
+  );
+
+  // ---- Authorization to Proceed — standard closing block for a formal
+  // proposal document; also gives the client a WhatsApp-native way to
+  // approve without needing to print/sign anything.
+  y -= 26;
+  drawSectionHeading('Authorization to Proceed');
+  drawParagraph(
+    `Replying "Approved" on this WhatsApp conversation, or signing and returning this document, authorizes ` +
+      `${COMPANY_NAME} to begin work as per the scope, timeline, and terms outlined above.`,
     { size: 10, lineHeight: 16 }
   );
+  y -= 24;
+  checkPageBreak(70);
+  page.drawText('Client Name & Signature: ______________________________', { x: MARGIN, y, size: 10.5, font: regular, color: DARK });
+  y -= 34;
+  page.drawText('Date: ______________________________', { x: MARGIN, y, size: 10.5, font: regular, color: DARK });
 
   return Buffer.from(await pdfDoc.save());
 }

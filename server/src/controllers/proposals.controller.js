@@ -52,6 +52,10 @@ export async function createProposalRecord({
   whatsappWebChatId = null,
   requirementNarrative = null,
   budget = null,
+  budgetFit = null,
+  budgetNote = null,
+  projectTimeline = null,
+  deliverables = [],
 }) {
   const { subtotal, taxAmount, total } = computeTotals(items, taxRate);
 
@@ -66,8 +70,8 @@ export async function createProposalRecord({
   }
 
   const { rows } = await query(
-    `INSERT INTO proposals (client_id, project_id, deal_id, title, items, subtotal, tax_rate, tax_amount, total_amount, notes, created_by, source, whatsapp_web_chat_id, requirement_narrative, client_budget)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+    `INSERT INTO proposals (client_id, project_id, deal_id, title, items, subtotal, tax_rate, tax_amount, total_amount, notes, created_by, source, whatsapp_web_chat_id, requirement_narrative, client_budget, budget_fit, budget_note, project_timeline, deliverables)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
      RETURNING *`,
     [
       clientId || null,
@@ -85,6 +89,10 @@ export async function createProposalRecord({
       whatsappWebChatId,
       requirementNarrative,
       budget,
+      budgetFit,
+      budgetNote,
+      projectTimeline,
+      JSON.stringify(deliverables || []),
     ]
   );
   let proposal = rows[0];

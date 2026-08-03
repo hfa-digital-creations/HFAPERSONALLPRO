@@ -24,12 +24,22 @@ export function SettingsPage() {
   const { data: waSettings } = useQuery<{
     whatsappAutonomyMode: 'draft_and_approve' | 'fully_autonomous';
     quotationSendMode: 'manual_send' | 'auto_send';
+    gstEnabled: boolean;
+    gstPercentage: number;
     executiveReport: { phone: string | null; time: string; lastSentDate: string | null };
   }>({
     queryKey: ['workspace-settings'],
     queryFn: async () => (await api.get('/whatsapp-web/settings')).data,
     enabled: isAdmin,
   });
+
+  const [gstPercentageInput, setGstPercentageInput] = useState('18');
+
+  useEffect(() => {
+    if (waSettings?.gstPercentage !== undefined) {
+      setGstPercentageInput(String(waSettings.gstPercentage));
+    }
+  }, [waSettings?.gstPercentage]);
 
   useEffect(() => {
     if (waSettings?.executiveReport) {
@@ -47,6 +57,17 @@ export function SettingsPage() {
   const updateQuotationSendMode = useMutation({
     mutationFn: async (mode: 'manual_send' | 'auto_send') =>
       (await api.patch('/whatsapp-web/settings', { quotationSendMode: mode })).data,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['workspace-settings'] }),
+  });
+
+  const updateGstEnabled = useMutation({
+    mutationFn: async (enabled: boolean) => (await api.patch('/whatsapp-web/settings', { gstEnabled: enabled })).data,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['workspace-settings'] }),
+  });
+
+  const updateGstPercentage = useMutation({
+    mutationFn: async (percentage: number) =>
+      (await api.patch('/whatsapp-web/settings', { gstPercentage: percentage })).data,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['workspace-settings'] }),
   });
 
@@ -172,6 +193,50 @@ export function SettingsPage() {
                 lead over WhatsApp immediately once it's generated, with no review.
               </span>
             </label>
+          </div>
+        </Card>
+      )}
+
+      {isAdmin && (
+        <Card>
+          <h2 className="mb-3 text-sm font-semibold text-slate-200">GST</h2>
+          <p className="mb-3 text-xs text-slate-500">
+            Controls whether the AI-generated WhatsApp quotation PDF adds GST on top of the service prices below. When
+            off, the quotation shows only the service total with no tax line.
+          </p>
+          <label className="mb-3 flex items-center gap-2 text-sm text-slate-300">
+            <input
+              type="checkbox"
+              checked={waSettings?.gstEnabled ?? true}
+              onChange={(e) => updateGstEnabled.mutate(e.target.checked)}
+              className="rounded"
+            />
+            Add GST to generated quotations
+          </label>
+          <div className="flex items-end gap-2">
+            <div>
+              <label className="mb-1 block text-xs text-slate-400">GST percentage</label>
+              <Input
+                type="number"
+                min={0}
+                max={100}
+                step="0.01"
+                value={gstPercentageInput}
+                onChange={(e) => setGstPercentageInput(e.target.value)}
+                disabled={!(waSettings?.gstEnabled ?? true)}
+                className="w-28"
+              />
+            </div>
+            <Button
+              onClick={() => updateGstPercentage.mutate(Number(gstPercentageInput))}
+              disabled={
+                !(waSettings?.gstEnabled ?? true) ||
+                updateGstPercentage.isPending ||
+                Number(gstPercentageInput) === waSettings?.gstPercentage
+              }
+            >
+              {updateGstPercentage.isPending ? 'Saving…' : 'Save'}
+            </Button>
           </div>
         </Card>
       )}

@@ -83,8 +83,16 @@ function toGeminiContents(messages) {
   return contents;
 }
 
+// Joins ALL system-role messages (not just the first) — whatsappOrchestrator.js
+// pushes both a static system prompt and a separate per-turn CRM-context
+// message; using .find() here would have silently dropped the second one
+// entirely (Gemini has no 'system' role in contents, so a lost system
+// message has no error, no trace — just a model missing context nobody
+// would notice).
 function extractSystemInstruction(messages) {
-  return messages.find((m) => m.role === 'system')?.content;
+  const systemMessages = messages.filter((m) => m.role === 'system' && m.content);
+  if (systemMessages.length === 0) return undefined;
+  return systemMessages.map((m) => m.content).join('\n\n');
 }
 
 // Gemini's FunctionCall.args already arrives as a parsed object (not a JSON

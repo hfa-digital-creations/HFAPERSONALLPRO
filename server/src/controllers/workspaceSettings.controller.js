@@ -4,23 +4,34 @@ import {
   setWhatsappAutonomyMode,
   getQuotationSendMode,
   setQuotationSendMode,
+  getGstSettings,
+  setGstSettings,
   getExecutiveReportSettings,
   setExecutiveReportSettings,
 } from '../services/workspaceSettings.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 
 export const getSettings = asyncHandler(async (req, res) => {
-  const [whatsappAutonomyMode, quotationSendMode, executiveReport] = await Promise.all([
+  const [whatsappAutonomyMode, quotationSendMode, gst, executiveReport] = await Promise.all([
     getWhatsappAutonomyMode(),
     getQuotationSendMode(),
+    getGstSettings(),
     getExecutiveReportSettings(),
   ]);
-  res.json({ whatsappAutonomyMode, quotationSendMode, executiveReport });
+  res.json({
+    whatsappAutonomyMode,
+    quotationSendMode,
+    gstEnabled: gst.enabled,
+    gstPercentage: Number(gst.percentage),
+    executiveReport,
+  });
 });
 
 const updateSchema = z.object({
   whatsappAutonomyMode: z.enum(['draft_and_approve', 'fully_autonomous']).optional(),
   quotationSendMode: z.enum(['manual_send', 'auto_send']).optional(),
+  gstEnabled: z.boolean().optional(),
+  gstPercentage: z.number().min(0).max(100).optional(),
   executiveReportPhone: z.string().min(8).optional(),
   executiveReportTime: z
     .string()
@@ -40,6 +51,13 @@ export const updateSettings = asyncHandler(async (req, res) => {
 
   if (body.whatsappAutonomyMode) await setWhatsappAutonomyMode(body.whatsappAutonomyMode);
   if (body.quotationSendMode) await setQuotationSendMode(body.quotationSendMode);
+  if (body.gstEnabled !== undefined || body.gstPercentage !== undefined) {
+    const current = await getGstSettings();
+    await setGstSettings({
+      enabled: body.gstEnabled ?? current.enabled,
+      percentage: body.gstPercentage ?? current.percentage,
+    });
+  }
   if (body.executiveReportPhone || body.executiveReportTime) {
     const current = await getExecutiveReportSettings();
     await setExecutiveReportSettings({
@@ -48,10 +66,17 @@ export const updateSettings = asyncHandler(async (req, res) => {
     });
   }
 
-  const [whatsappAutonomyMode, quotationSendMode, executiveReport] = await Promise.all([
+  const [whatsappAutonomyMode, quotationSendMode, gst, executiveReport] = await Promise.all([
     getWhatsappAutonomyMode(),
     getQuotationSendMode(),
+    getGstSettings(),
     getExecutiveReportSettings(),
   ]);
-  res.json({ whatsappAutonomyMode, quotationSendMode, executiveReport });
+  res.json({
+    whatsappAutonomyMode,
+    quotationSendMode,
+    gstEnabled: gst.enabled,
+    gstPercentage: Number(gst.percentage),
+    executiveReport,
+  });
 });

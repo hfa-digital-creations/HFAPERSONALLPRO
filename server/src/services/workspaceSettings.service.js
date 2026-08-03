@@ -36,6 +36,23 @@ export async function setQuotationSendMode(mode) {
   return rows[0];
 }
 
+// Controls whether the AI-generated WhatsApp quotation PDF
+// (quotationGenerator.service.js) adds GST at all, and at what rate —
+// separate from a manually-created proposal's own taxRate field, which
+// stays a free input on that form.
+export async function getGstSettings() {
+  const { rows } = await query(`SELECT gst_enabled AS enabled, gst_percentage AS percentage FROM workspace_settings LIMIT 1`);
+  return rows[0] || { enabled: true, percentage: 18 };
+}
+
+export async function setGstSettings({ enabled, percentage }) {
+  const { rows } = await query(
+    `UPDATE workspace_settings SET gst_enabled = $1, gst_percentage = $2, updated_at = now() RETURNING *`,
+    [enabled, percentage]
+  );
+  return rows[0];
+}
+
 export async function getExecutiveReportSettings() {
   const { rows } = await query(
     `SELECT executive_report_phone AS phone, executive_report_time AS time, executive_report_last_sent_date AS "lastSentDate" FROM workspace_settings LIMIT 1`

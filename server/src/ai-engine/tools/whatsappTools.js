@@ -16,35 +16,38 @@ import { advanceDealForBuyingIntent } from '../../services/dealFunnelSync.servic
 // this app's orchestrator.js confirmation gate exists for, and there is
 // no such gate in this loop (see whatsappOrchestrator.js's own comment)
 // — both are intentionally narrow, one-directional, bounded writes.
+// Pulled out of the tool list (was `get_client_context`) — this was a
+// pure, deterministic DB read with no judgment involved, but exposing it
+// as an LLM-callable tool meant the system prompt had to mandate "call
+// this first, every turn" to guarantee the AI actually had it, which
+// cost a full extra Gemini round-trip on every single reply (confirmed
+// live: reply latency climbing to 8-11s once a turn also needed
+// save_lead_details, i.e. 3 sequential model calls for one reply).
+// whatsappOrchestrator.js now calls this directly and injects the result
+// as context before the first model call, so every turn gets it for
+// free instead of paying a round-trip for it.
+export async function getClientContextText(clientId) {
+  const { rows } = await query(
+    `SELECT c.name, c.whatsapp_name, c.company, c.phone, c.phone_confirmed, c.city, c.preferred_language, c.status, c.source, c.notes,
+            c.ai_services_interested, c.ai_summary, c.budget, c.requirement_details,
+            (SELECT string_agg(content, ' | ' ORDER BY created_at DESC) FROM (
+               SELECT content, created_at FROM client_activities WHERE client_id = c.id ORDER BY created_at DESC LIMIT 3
+             ) recent) AS recent_activity
+     FROM clients c WHERE c.id = $1`,
+    [clientId]
+  );
+  const client = rows[0];
+  if (!client) return 'No CRM record found for this contact.';
+  // "New WhatsApp Lead" is a placeholder the CRM fills in automatically
+  // on lead creation, not a real name the lead actually gave — treated
+  // as "still missing" here, same as a null name, so the AI doesn't
+  // mistake it for an already-known real name.
+  const realName = client.name && client.name !== 'New WhatsApp Lead' ? client.name : null;
+  const hasRequirement = client.ai_summary && client.ai_summary !== 'No specific requirement mentioned yet';
+  return `Preferred language: ${client.preferred_language || 'not asked yet'}. Name: ${realName || `not given yet${client.whatsapp_name ? ` (their WhatsApp display name is "${client.whatsapp_name}", but that is not necessarily their real name — still ask)` : ''}`}. Phone: ${client.phone_confirmed ? client.phone : 'not confirmed by the lead yet'}. City: ${client.city || 'not provided yet'}. Requirement: ${hasRequirement ? client.ai_summary : 'not established yet — still need to find out what they actually want'}.${client.ai_services_interested ? ` Services discussed: ${client.ai_services_interested}.` : ''} Detailed requirement: ${client.requirement_details || 'not gathered yet — still need which specific sub-service (e.g. business website vs ecommerce vs multi-page) and their specific must-haves'}. Budget: ${client.budget || 'not asked yet'}. Company: ${client.company || 'unknown'}. Status: ${client.status}. Source: ${client.source || 'unknown'}.${client.recent_activity ? ` Recent activity: ${client.recent_activity}.` : ''}`;
+}
+
 export const whatsappTools = [
-  {
-    name: 'get_client_context',
-    description:
-      "Look up this lead's CRM record — name, city, phone (and whether it's confirmed as a real number the lead gave you, vs. just an auto-detected WhatsApp id), requirement, detailed project requirement, budget, status, source campaign, company, and recent activity notes — to answer questions with real context and know which of the six required details (name, phone, city, requirement, detailed requirement, budget) are still missing before asking for them.",
-    parameters: { type: 'object', properties: {} },
-    handler: async (_args, ctx) => {
-      const { rows } = await query(
-        `SELECT c.name, c.whatsapp_name, c.company, c.phone, c.phone_confirmed, c.city, c.preferred_language, c.status, c.source, c.notes,
-                c.ai_services_interested, c.ai_summary, c.budget, c.requirement_details,
-                (SELECT string_agg(content, ' | ' ORDER BY created_at DESC) FROM (
-                   SELECT content, created_at FROM client_activities WHERE client_id = c.id ORDER BY created_at DESC LIMIT 3
-                 ) recent) AS recent_activity
-         FROM clients c WHERE c.id = $1`,
-        [ctx.clientId]
-      );
-      const client = rows[0];
-      if (!client) return { content: 'No CRM record found for this contact.' };
-      // "New WhatsApp Lead" is a placeholder the CRM fills in automatically
-      // on lead creation, not a real name the lead actually gave — treated
-      // as "still missing" here, same as a null name, so the AI doesn't
-      // mistake it for an already-known real name.
-      const realName = client.name && client.name !== 'New WhatsApp Lead' ? client.name : null;
-      const hasRequirement = client.ai_summary && client.ai_summary !== 'No specific requirement mentioned yet';
-      return {
-        content: `Preferred language: ${client.preferred_language || 'not asked yet'}. Name: ${realName || `not given yet${client.whatsapp_name ? ` (their WhatsApp display name is "${client.whatsapp_name}", but that is not necessarily their real name — still ask)` : ''}`}. Phone: ${client.phone_confirmed ? client.phone : 'not confirmed by the lead yet'}. City: ${client.city || 'not provided yet'}. Requirement: ${hasRequirement ? client.ai_summary : 'not established yet — still need to find out what they actually want'}.${client.ai_services_interested ? ` Services discussed: ${client.ai_services_interested}.` : ''} Detailed requirement: ${client.requirement_details || 'not gathered yet — still need which specific sub-service (e.g. business website vs ecommerce vs multi-page) and their specific must-haves'}. Budget: ${client.budget || 'not asked yet'}. Company: ${client.company || 'unknown'}. Status: ${client.status}. Source: ${client.source || 'unknown'}.${client.recent_activity ? ` Recent activity: ${client.recent_activity}.` : ''}`,
-      };
-    },
-  },
   {
     name: 'save_lead_details',
     description:
