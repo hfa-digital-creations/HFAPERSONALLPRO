@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Smartphone, Plus, LogOut, Trash2, Send, Tag, Zap, Users, Star, Check, Ban, FileText } from 'lucide-react';
+import { Smartphone, Plus, LogOut, Trash2, Send, Tag, Zap, Users, Star, Check, Ban, FileText, Bot } from 'lucide-react';
 import { api } from '@/lib/api';
 import { getSocket } from '@/lib/socket';
 import { confirmAction } from '@/store/confirm.store';
@@ -206,6 +206,15 @@ export function WhatsAppWebTab() {
   const declineDraft = useMutation({
     mutationFn: async (id: string) => api.post(`/whatsapp-web/drafts/${id}/decline`),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['whatsapp-web-drafts'] }),
+  });
+
+  // A chat handed off to a human (a keyword match, or the AI's own
+  // judgment call) had no way back before this — it just stayed silently
+  // dead, the AI never speaking in it again, confirmed live. This is the
+  // explicit "give it back to the AI" action.
+  const resumeAi = useMutation({
+    mutationFn: async (chatId: string) => api.post(`/whatsapp-web/chats/${chatId}/resume`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['whatsapp-web-chats'] }),
   });
 
   async function handleDeleteAccount(account: WhatsAppWebAccount) {
@@ -428,11 +437,27 @@ export function WhatsAppWebTab() {
               </div>
             ) : (
               <>
-                <div className="border-b border-surface-border px-4 py-2.5">
-                  <p className="text-sm font-medium text-slate-200">
-                    {activeChat.name || activeChat.contact_name || activeChat.contact_phone}
-                  </p>
-                  <p className="text-xs text-slate-500">{activeChat.account_label}</p>
+                <div className="flex items-center justify-between border-b border-surface-border px-4 py-2.5">
+                  <div>
+                    <p className="text-sm font-medium text-slate-200">
+                      {activeChat.name || activeChat.contact_name || activeChat.contact_phone}
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      {activeChat.status !== 'bot_active' && (
+                        <span className="mr-1.5 text-amber-400">{CHAT_STATUS_LABEL[activeChat.status]} — </span>
+                      )}
+                      {activeChat.account_label}
+                    </p>
+                  </div>
+                  {activeChat.status !== 'bot_active' && (
+                    <Button
+                      variant="outline"
+                      onClick={() => resumeAi.mutate(activeChat.id)}
+                      disabled={resumeAi.isPending}
+                    >
+                      <Bot size={14} /> Resume AI
+                    </Button>
+                  )}
                 </div>
                 <div className="flex-1 space-y-2 overflow-y-auto p-4">
                   {(threadData?.messages.length ?? 0) === 0 ? (

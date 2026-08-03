@@ -10,6 +10,7 @@ import {
   listMessages,
   markChatRead,
   sendMessage,
+  resumeChat,
   listLabels,
   createLabel,
   listQuickReplies,
@@ -35,6 +36,7 @@ whatsappWebRouter.get('/chats', listChats);
 whatsappWebRouter.get('/chats/:id/messages', listMessages);
 whatsappWebRouter.post('/chats/:id/read', markChatRead);
 whatsappWebRouter.post('/chats/:id/send', sendMessage);
+whatsappWebRouter.post('/chats/:id/resume', resumeChat);
 
 whatsappWebRouter.get('/labels', listLabels);
 whatsappWebRouter.post('/labels', createLabel);

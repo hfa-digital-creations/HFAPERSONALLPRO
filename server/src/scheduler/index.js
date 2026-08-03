@@ -53,6 +53,9 @@ export async function startScheduler() {
   const { register: registerPurgeExpiredTrash } = await import('./jobs/purgeExpiredTrash.job.js');
   registerPurgeExpiredTrash();
 
+  const { register: registerWhatsappSessionWatchdog } = await import('./jobs/whatsappSessionWatchdog.job.js');
+  registerWhatsappSessionWatchdog();
+
   for (const { name, cronExpression, task } of registeredJobs) {
     task.start();
     console.log(`[scheduler] started "${name}" (${cronExpression})`);

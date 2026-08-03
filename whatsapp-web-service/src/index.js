@@ -1,5 +1,7 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import express from 'express';
 import qrcode from 'qrcode';
 import pkg from 'whatsapp-web.js';
@@ -59,7 +61,32 @@ async function callMainApi(path, body) {
   }
 }
 
+// Confirmed live: after this container gets recreated (a rebuild/deploy,
+// or Docker killing it on a host reboot), Chromium refuses to launch —
+// "Failed to launch the browser process... The profile appears to be in
+// use by another Chromium process" — because whatsapp-web.js's LocalAuth
+// profile dir (persisted in a named volume, so it survives the
+// container being recreated) still has the previous container's now-dead
+// Chromium's SingletonLock/SingletonCookie/SingletonSocket files in it.
+// Real Chromium checks these to stop two instances sharing one profile
+// at once, but the process they point to died with the old container —
+// this one is always the only writer to this volume, so any Singleton*
+// file found here is necessarily stale and safe to clear before
+// launching. Without this, "always live" silently breaks on every
+// restart until someone notices and deletes these by hand.
+function clearStaleSingletonLocks(accountId) {
+  const sessionDir = path.join(SESSION_DATA_PATH, `session-${accountId}`);
+  for (const name of ['SingletonLock', 'SingletonCookie', 'SingletonSocket']) {
+    try {
+      fs.rmSync(path.join(sessionDir, name), { force: true });
+    } catch (err) {
+      console.error(`[whatsapp-web-service] failed to clear stale ${name} for ${accountId}:`, err.message);
+    }
+  }
+}
+
 function createSessionClient(accountId, phoneNumber) {
+  clearStaleSingletonLocks(accountId);
   const client = new Client({
     authStrategy: new LocalAuth({ clientId: accountId, dataPath: SESSION_DATA_PATH }),
     puppeteer: {
@@ -289,7 +316,21 @@ app.post('/accounts/:id/logout', async (req, res) => {
 // all — doing destroy+recreate+initialize as one in-process sequence
 // avoids that race entirely.
 function isRecoverableSessionError(err) {
-  return /detached Frame|detached frame|Session closed|Target closed|Protocol error/i.test(err?.message || '');
+  // "Cannot read properties of undefined (reading 'getChat')" confirmed
+  // live as a real send failure (client_activities: "AI auto-reply
+  // failed to send" with this exact message, ~5 minutes after a fresh
+  // reconnect) — the same class of WhatsApp-Web-internal Store
+  // corruption already documented on the inbound side (msg.getChat()/
+  // msg.getContact() breaking against the live app version, see the
+  // 'message' handler above), just hitting sendMessage() this time
+  // instead. It didn't match any pattern here, so the restart-and-retry
+  // below never ran and the lead's message just silently never got a
+  // reply. "getChat" is matched specifically (not a blanket "Cannot read
+  // properties of undefined", which is too generic a JS error shape to
+  // safely assume is always this same recoverable condition).
+  return /detached Frame|detached frame|Session closed|Target closed|Protocol error|reading 'getChat'|reading "getChat"/i.test(
+    err?.message || ''
+  );
 }
 
 // Confirmed live: a session can sit as a live Client object indefinitely

@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { query } from '../config/db.js';
 import { env } from '../config/env.js';
 import { sendMessage as sendMessageService, sendMediaMessage, setAutomationDefaultAccount } from '../services/whatsappWeb.service.js';
+import { resumeAiForChat } from '../services/humanHandoff.service.js';
+import { getIo } from '../sockets/index.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 
@@ -117,6 +119,17 @@ export const markChatRead = asyncHandler(async (req, res) => {
   );
   if (!rows[0]) throw new ApiError(404, 'Chat not found');
   res.json({ chat: rows[0] });
+});
+
+// The explicit human action that hands a pending_human/human_active chat
+// back to the AI — see resumeAiForChat's own comment for why this exists
+// at all (nothing ever did this before, so a handoff was a one-way, dead
+// end for the lead).
+export const resumeChat = asyncHandler(async (req, res) => {
+  const chat = await resumeAiForChat(req.params.id);
+  if (!chat) throw new ApiError(404, 'Chat not found');
+  getIo()?.emit('crm:whatsapp-web-resumed', { chatId: chat.id });
+  res.json({ chat });
 });
 
 const sendSchema = z.object({ body: z.string().min(1) });

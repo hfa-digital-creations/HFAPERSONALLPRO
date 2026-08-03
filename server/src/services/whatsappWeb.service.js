@@ -402,3 +402,58 @@ export async function getOrCreateChatForClient(clientId) {
   const chat = await getOrCreateChat(account.id, waId, { contactId: contact.id });
   return { chat, account };
 }
+
+// Self-healing for "auto-reply should always be live" — the microservice
+// only knows about a session once something explicitly calls its
+// /accounts/:id/start (whatsappWeb.controller.js#createAccount, for a
+// brand-new pairing). Nothing has ever called it again for an EXISTING
+// account after the microservice's own process restarts (a rebuild/
+// deploy, a crash, the container recreating on a host reboot) — its
+// in-memory `clients` Map just comes back empty, silently leaving every
+// account's auto-reply dead until a human notices and manually
+// reconnects (which, worse, meant re-pairing from scratch, since
+// whatsappWeb.controller.js#createAccount always mints a brand-new
+// account id rather than resuming the existing one whatsapp-web.js's
+// LocalAuth already has valid, persisted session data for on disk).
+// Run on server boot and on a recurring timer (see whatsappSessionWatchdog
+// .job.js) so a microservice restart at any time gets picked up and
+// self-repaired without anyone noticing it happened.
+export async function reconcileWhatsappWebSessions() {
+  if (!env.whatsappWeb.serviceApiKey) return { checked: 0, restarted: 0 };
+
+  const { rows: shouldBeConnected } = await query(
+    `SELECT id, phone_number FROM whatsapp_web_accounts WHERE status = 'connected'`
+  );
+  if (shouldBeConnected.length === 0) return { checked: 0, restarted: 0 };
+
+  let activeSessionIds;
+  try {
+    const res = await fetch(`${env.whatsappWeb.serviceUrl}/health`, {
+      headers: { 'x-api-key': env.whatsappWeb.serviceApiKey },
+    });
+    if (!res.ok) throw new Error(`whatsapp-web-service /health responded ${res.status}`);
+    const health = await res.json();
+    activeSessionIds = new Set(Object.keys(health.sessions || {}));
+  } catch (err) {
+    console.error('[whatsapp-web] session reconciliation could not reach whatsapp-web-service:', err.message);
+    return { checked: shouldBeConnected.length, restarted: 0 };
+  }
+
+  let restarted = 0;
+  for (const account of shouldBeConnected) {
+    if (activeSessionIds.has(account.id)) continue;
+    console.warn(`[whatsapp-web] account ${account.id} is marked connected but has no active session — restarting it.`);
+    try {
+      const res = await fetch(`${env.whatsappWeb.serviceUrl}/accounts/${account.id}/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': env.whatsappWeb.serviceApiKey },
+        body: JSON.stringify(account.phone_number ? { phoneNumber: account.phone_number } : {}),
+      });
+      if (!res.ok) throw new Error(`start responded ${res.status}`);
+      restarted += 1;
+    } catch (err) {
+      console.error(`[whatsapp-web] failed to auto-restart session ${account.id}:`, err.message);
+    }
+  }
+  return { checked: shouldBeConnected.length, restarted };
+}

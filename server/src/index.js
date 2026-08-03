@@ -11,6 +11,7 @@ import { connectRedis } from './config/redis.js';
 import { pool } from './config/db.js';
 import { ensureBucket } from './services/storage.service.js';
 import { startScheduler } from './scheduler/index.js';
+import { reconcileWhatsappWebSessions } from './services/whatsappWeb.service.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CERT_DIR = path.resolve(__dirname, '../certs');
@@ -75,6 +76,16 @@ async function main() {
   wireWebSocketUpgrades(httpServer, n8nProxyMiddleware);
   initSockets(httpServer);
   await startScheduler();
+
+  // Not awaited — the whatsapp-web-service network round-trip shouldn't
+  // delay the API coming up, and the recurring job (whatsappSessionWatchdog
+  // .job.js) is the real safety net regardless. This just closes the gap
+  // between "the API restarted" and "the next scheduled tick" so a
+  // restart of THIS process doesn't leave auto-reply dead for up to 2
+  // extra minutes on top of whatever the microservice itself needed.
+  reconcileWhatsappWebSessions().catch((err) =>
+    console.error('[whatsapp-web] startup session reconciliation failed:', err.message)
+  );
 
   httpServer.listen(env.port, () => {
     console.log(`[server] HFA OS API listening on http://localhost:${env.port}`);

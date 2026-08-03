@@ -46,3 +46,20 @@ export async function requestHumanHandoff(chat, clientId, reason) {
   getIo()?.emit('crm:whatsapp-web-handoff', { clientId, chatId: chat.id, reason });
   return true;
 }
+
+// The missing other half of requestHumanHandoff — confirmed live that no
+// code path anywhere ever moved a chat back OUT of pending_human/
+// human_active, so once a chat was escalated (a keyword match, or the AI
+// deciding on its own — even against explicit prompt instructions not to,
+// which it did do at least once) it stayed silently dead forever, with no
+// UI action and no automatic recovery. This is the explicit human action
+// that hands it back to the AI. No WHERE-status guard needed the way
+// requestHumanHandoff has one — resuming is idempotent and always safe
+// regardless of current status (including already bot_active).
+export async function resumeAiForChat(chatId) {
+  const { rows } = await query(
+    `UPDATE whatsapp_web_chats SET status = 'bot_active', handed_off_at = NULL WHERE id = $1 RETURNING *`,
+    [chatId]
+  );
+  return rows[0] || null;
+}
