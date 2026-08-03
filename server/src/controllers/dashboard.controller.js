@@ -22,6 +22,16 @@ export const getDashboardSummary = asyncHandler(async (req, res) => {
     metaSpendToday,
     whatsappPendingDrafts,
     whatsappFailedRecent,
+    whatsappAccount,
+    overdueInvoices,
+    overdueProjects,
+    overdueTasks,
+    pendingQuotations,
+    staleLeads,
+    openSupportTickets,
+    servicePricingPriced,
+    servicePricingTotal,
+    openJobOpenings,
   ] = await Promise.all([
     query(`SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE status = 'paid'`),
     query(`SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS count FROM payments WHERE status = 'pending'`),
@@ -53,6 +63,49 @@ export const getDashboardSummary = asyncHandler(async (req, res) => {
     query(
       `SELECT COUNT(*)::int AS count FROM whatsapp_web_messages WHERE status = 'failed' AND created_at > now() - interval '24 hours'`
     ),
+    // Whichever connected account is marked the automation default is
+    // the one everything (auto-reply, welcome messages, quotations)
+    // actually depends on — if there's no automation-default account,
+    // fall back to the most recently connected one so this never comes
+    // back empty just because that flag hasn't been set yet.
+    query(
+      `SELECT label, status, phone_number FROM whatsapp_web_accounts
+       ORDER BY is_automation_default DESC, connected_at DESC NULLS LAST LIMIT 1`
+    ),
+    // Same "unpaid or overdue, not soft-deleted" definition ceoMode
+    // .service.js's AI-digest query uses, just also excluding trashed
+    // rows (a real gap in that older query — trashed invoices shouldn't
+    // count toward an outstanding-money total).
+    query(
+      `SELECT COUNT(*)::int AS count, COALESCE(SUM(total_amount), 0) AS total FROM invoices
+       WHERE status IN ('unpaid', 'overdue') AND deleted_at IS NULL`
+    ),
+    query(
+      `SELECT COUNT(*)::int AS count FROM projects
+       WHERE due_date < CURRENT_DATE AND status NOT IN ('completed', 'cancelled') AND deleted_at IS NULL`
+    ),
+    query(
+      `SELECT COUNT(*)::int AS count FROM tasks
+       WHERE due_date < CURRENT_DATE AND status != 'done' AND deleted_at IS NULL`
+    ),
+    query(`SELECT COUNT(*)::int AS count FROM proposals WHERE status IN ('draft', 'sent') AND deleted_at IS NULL`),
+    query(
+      `SELECT COUNT(*)::int AS count FROM clients
+       WHERE status = 'lead' AND created_at < now() - interval '3 days' AND deleted_at IS NULL`
+    ),
+    query(
+      `SELECT COUNT(*)::int AS count, COUNT(*) FILTER (WHERE priority = 'urgent')::int AS urgent
+       FROM support_tickets WHERE status IN ('open', 'in_progress') AND deleted_at IS NULL`
+    ),
+    // How many of the AI quotation engine's rate-card entries actually
+    // have a real price set — see 061_seed_service_rate_cards.sql, every
+    // row starts at price=NULL on purpose. Surfaced because it's a real
+    // operational blocker: the WhatsApp AI cannot generate a usable
+    // quotation for a service with no price here, no matter how well
+    // everything else in that pipeline works.
+    query(`SELECT COUNT(*)::int AS priced, COUNT(*) FILTER (WHERE is_active)::int AS active FROM service_rate_cards WHERE price IS NOT NULL`),
+    query(`SELECT COUNT(*)::int AS total FROM service_rate_cards`),
+    query(`SELECT COUNT(*)::int AS count FROM job_openings WHERE status = 'open'`),
   ]);
 
   res.json({
@@ -80,7 +133,27 @@ export const getDashboardSummary = asyncHandler(async (req, res) => {
     whatsapp: {
       pendingDrafts: whatsappPendingDrafts.rows[0].count,
       failedLast24h: whatsappFailedRecent.rows[0].count,
+      connected: whatsappAccount.rows[0]?.status === 'connected',
+      accountLabel: whatsappAccount.rows[0]?.label || null,
+      accountStatus: whatsappAccount.rows[0]?.status || 'none',
     },
+    overdueInvoices: {
+      count: overdueInvoices.rows[0].count,
+      total: Number(overdueInvoices.rows[0].total),
+    },
+    overdueProjects: overdueProjects.rows[0].count,
+    overdueTasks: overdueTasks.rows[0].count,
+    pendingQuotations: pendingQuotations.rows[0].count,
+    staleLeads: staleLeads.rows[0].count,
+    openSupportTickets: {
+      count: openSupportTickets.rows[0].count,
+      urgent: openSupportTickets.rows[0].urgent,
+    },
+    servicePricing: {
+      priced: servicePricingPriced.rows[0].priced,
+      total: servicePricingTotal.rows[0].total,
+    },
+    openJobOpenings: openJobOpenings.rows[0].count,
   });
 });
 

@@ -15,7 +15,7 @@ export function CrmPage() {
 
   useEffect(() => {
     const requested = searchParams.get('tab');
-    if (requested === 'meta' || requested === 'whatsapp-web' || requested === 'conversion-engine') {
+    if (requested === 'deals' || requested === 'meta' || requested === 'whatsapp-web' || requested === 'conversion-engine') {
       setTab(requested);
     }
   }, [searchParams]);

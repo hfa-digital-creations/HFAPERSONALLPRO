@@ -1,4 +1,5 @@
-import { Fragment, type FormEvent, type MouseEvent, useRef, useState } from 'react';
+import { Fragment, type FormEvent, type MouseEvent, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, FileText, LogIn, LogOut, Users, Calendar, CalendarDays, Wallet, Download, Trash2, Network, UserPlus, Package, LifeBuoy, LayoutDashboard } from 'lucide-react';
 import { api } from '@/lib/api';
@@ -1352,10 +1353,20 @@ function ReimbursementsCard() {
   );
 }
 
+type HrTab = 'dashboard' | 'employees' | 'orgchart' | 'attendance' | 'leaves' | 'leavecalendar' | 'payroll' | 'recruitment' | 'assets' | 'helpdesk';
+const HR_TAB_KEYS: HrTab[] = [
+  'dashboard', 'employees', 'orgchart', 'attendance', 'leaves', 'leavecalendar', 'payroll', 'recruitment', 'assets', 'helpdesk',
+];
+
 export function HrPage() {
-  const [tab, setTab] = useState<
-    'dashboard' | 'employees' | 'orgchart' | 'attendance' | 'leaves' | 'leavecalendar' | 'payroll' | 'recruitment' | 'assets' | 'helpdesk'
-  >('dashboard');
+  const [searchParams] = useSearchParams();
+  const [tab, setTab] = useState<HrTab>('dashboard');
+
+  useEffect(() => {
+    const requested = searchParams.get('tab');
+    if (requested && (HR_TAB_KEYS as string[]).includes(requested)) setTab(requested as HrTab);
+  }, [searchParams]);
+
   const TABS = [
     { key: 'dashboard' as const, label: 'Dashboard', icon: LayoutDashboard },
     { key: 'employees' as const, label: 'Employees', icon: Users },
