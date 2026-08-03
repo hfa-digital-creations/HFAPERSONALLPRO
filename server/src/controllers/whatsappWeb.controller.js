@@ -27,10 +27,23 @@ export const listAccounts = asyncHandler(async (req, res) => {
   res.json({ accounts: rows });
 });
 
-const createAccountSchema = z.object({ label: z.string().min(1).max(150) });
+// phoneNumber, if given, switches the session to whatsapp-web.js's
+// "Link with phone number" pairing-code flow instead of a QR code — the
+// library requires it "international, symbol-free" (e.g. 917708786087),
+// same normalization this app already applies to lead phone numbers in
+// save_lead_details (whatsappTools.js), so the same 7-15-digit rule
+// applies here rather than inventing a separate one.
+const createAccountSchema = z.object({
+  label: z.string().min(1).max(150),
+  phoneNumber: z
+    .string()
+    .transform((v) => v.replace(/[\s\-()+]/g, ''))
+    .refine((v) => /^\d{7,15}$/.test(v), 'Phone number must be 7-15 digits, with country code, no symbols')
+    .optional(),
+});
 
 export const createAccount = asyncHandler(async (req, res) => {
-  const { label } = createAccountSchema.parse(req.body);
+  const { label, phoneNumber } = createAccountSchema.parse(req.body);
   const { rows } = await query(
     `INSERT INTO whatsapp_web_accounts (label, status, created_by) VALUES ($1, 'initializing', $2) RETURNING *`,
     [label, req.user.id]
@@ -38,12 +51,13 @@ export const createAccount = asyncHandler(async (req, res) => {
   const account = rows[0];
 
   // Not awaited-to-block-the-response — starting a Chromium session and
-  // generating a QR code takes a few seconds; the frontend watches
-  // crm:whatsapp-web-account socket events for status/QR updates rather
-  // than this request hanging open.
-  callService(`/accounts/${account.id}/start`, { method: 'POST' }).catch((err) =>
-    console.error('[whatsapp-web] failed to start session:', err.message)
-  );
+  // generating a QR code (or pairing code) takes a few seconds; the
+  // frontend watches crm:whatsapp-web-account socket events for
+  // status/QR/code updates rather than this request hanging open.
+  callService(`/accounts/${account.id}/start`, {
+    method: 'POST',
+    body: JSON.stringify(phoneNumber ? { phoneNumber } : {}),
+  }).catch((err) => console.error('[whatsapp-web] failed to start session:', err.message));
 
   res.status(201).json({ account });
 });

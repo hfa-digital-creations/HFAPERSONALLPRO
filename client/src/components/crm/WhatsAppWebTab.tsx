@@ -20,6 +20,7 @@ interface WhatsAppWebAccount {
   phone_number: string | null;
   status: 'initializing' | 'qr_pending' | 'connected' | 'disconnected';
   qr_code: string | null;
+  pairing_code: string | null;
   connected_at: string | null;
   is_automation_default: boolean;
 }
@@ -88,6 +89,8 @@ const STATUS_LABEL: Record<WhatsAppWebAccount['status'], string> = {
 export function WhatsAppWebTab() {
   const queryClient = useQueryClient();
   const [newLabel, setNewLabel] = useState('');
+  const [linkMethod, setLinkMethod] = useState<'qr' | 'phone'>('qr');
+  const [newPhoneNumber, setNewPhoneNumber] = useState('');
   const [showAddAccount, setShowAddAccount] = useState(false);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
@@ -144,10 +147,18 @@ export function WhatsAppWebTab() {
   }, [threadData]);
 
   const createAccount = useMutation({
-    mutationFn: async () => (await api.post('/whatsapp-web/accounts', { label: newLabel })).data,
+    mutationFn: async () =>
+      (
+        await api.post('/whatsapp-web/accounts', {
+          label: newLabel,
+          phoneNumber: linkMethod === 'phone' ? newPhoneNumber : undefined,
+        })
+      ).data,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['whatsapp-web-accounts'] });
       setNewLabel('');
+      setNewPhoneNumber('');
+      setLinkMethod('qr');
       setShowAddAccount(false);
     },
   });
@@ -242,7 +253,7 @@ export function WhatsAppWebTab() {
               e.preventDefault();
               createAccount.mutate();
             }}
-            className="mt-3 flex gap-2"
+            className="mt-3 space-y-2"
           >
             <Input
               value={newLabel}
@@ -250,7 +261,44 @@ export function WhatsAppWebTab() {
               placeholder="e.g. Ashek's Ops Phone"
               required
             />
-            <Button type="submit" disabled={createAccount.isPending || !newLabel.trim()}>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setLinkMethod('qr')}
+                className={`rounded-lg border px-3 py-1.5 text-xs ${
+                  linkMethod === 'qr' ? 'border-accent bg-accent/10 text-accent-hover' : 'border-surface-border text-slate-400'
+                }`}
+              >
+                Scan QR code
+              </button>
+              <button
+                type="button"
+                onClick={() => setLinkMethod('phone')}
+                className={`rounded-lg border px-3 py-1.5 text-xs ${
+                  linkMethod === 'phone' ? 'border-accent bg-accent/10 text-accent-hover' : 'border-surface-border text-slate-400'
+                }`}
+              >
+                Link with phone number
+              </button>
+            </div>
+            {linkMethod === 'phone' && (
+              <div>
+                <Input
+                  value={newPhoneNumber}
+                  onChange={(e) => setNewPhoneNumber(e.target.value)}
+                  placeholder="e.g. 917708786087 (country code + number, no symbols)"
+                  required
+                />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  You'll get a code to type into WhatsApp on your phone — Settings → Linked Devices → Link with
+                  phone number.
+                </p>
+              </div>
+            )}
+            <Button
+              type="submit"
+              disabled={createAccount.isPending || !newLabel.trim() || (linkMethod === 'phone' && !newPhoneNumber.trim())}
+            >
               {createAccount.isPending ? 'Starting…' : 'Start'}
             </Button>
           </form>
@@ -258,7 +306,7 @@ export function WhatsAppWebTab() {
 
         {accounts.length === 0 ? (
           <p className="mt-4 text-sm text-slate-500">
-            No numbers connected yet. Connect one to scan a QR code with WhatsApp on your phone.
+            No numbers connected yet. Connect one by scanning a QR code or linking with your phone number.
           </p>
         ) : (
           <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -290,8 +338,15 @@ export function WhatsAppWebTab() {
                     <img src={account.qr_code} alt="Scan with WhatsApp" className="h-40 w-40" />
                   </div>
                 )}
+                {account.status === 'qr_pending' && account.pairing_code && (
+                  <div className="mt-3 rounded-md border border-surface-border bg-surface px-3 py-3 text-center">
+                    <p className="text-[11px] text-slate-500">Enter this code on your phone</p>
+                    <p className="mt-1 font-mono text-xl tracking-[0.2em] text-accent-hover">{account.pairing_code}</p>
+                    <p className="mt-1 text-[11px] text-slate-500">WhatsApp → Linked Devices → Link with phone number</p>
+                  </div>
+                )}
                 {account.status === 'initializing' && (
-                  <p className="mt-3 text-xs text-slate-500">Starting a session — a QR code will appear shortly…</p>
+                  <p className="mt-3 text-xs text-slate-500">Starting a session — a code will appear shortly…</p>
                 )}
 
                 <div className="mt-3 flex flex-wrap gap-3">

@@ -40,6 +40,11 @@ const clients = new Map(); // accountId -> whatsapp-web.js Client
 // 'initializing' (no qr/ready yet) | 'qr_pending' (waiting on a scan,
 // not stuck) | 'ready'.
 const sessionState = new Map(); // accountId -> 'initializing' | 'qr_pending' | 'ready'
+// Remembers which linking method (QR vs. phone-number pairing code) a
+// session was started with, so the startup watchdog's auto-recovery
+// restart (restartSession, no caller-supplied phoneNumber of its own)
+// retries with the same method instead of silently falling back to QR.
+const sessionPhoneNumber = new Map(); // accountId -> phoneNumber | undefined
 const STARTUP_TIMEOUT_MS = 90_000;
 
 async function callMainApi(path, body) {
@@ -54,7 +59,7 @@ async function callMainApi(path, body) {
   }
 }
 
-function createSessionClient(accountId) {
+function createSessionClient(accountId, phoneNumber) {
   const client = new Client({
     authStrategy: new LocalAuth({ clientId: accountId, dataPath: SESSION_DATA_PATH }),
     puppeteer: {
@@ -65,12 +70,22 @@ function createSessionClient(accountId) {
       // required to run Chromium as root inside a container at all.
       args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
     },
+    // Set only when the caller asked for "Link with phone number" —
+    // whatsapp-web.js reads this constructor option internally at
+    // initialize() time to decide whether to emit 'qr' or 'code'/request
+    // a pairing code instead; there's no separate method to call.
+    ...(phoneNumber ? { pairWithPhoneNumber: { phoneNumber, showNotification: true } } : {}),
   });
 
   client.on('qr', async (qr) => {
     sessionState.set(accountId, 'qr_pending');
     const qrCode = await qrcode.toDataURL(qr);
     callMainApi(`/accounts/${accountId}/qr`, { qrCode }).catch((err) => console.error('[whatsapp-web-service]', err.message));
+  });
+
+  client.on('code', (code) => {
+    sessionState.set(accountId, 'qr_pending');
+    callMainApi(`/accounts/${accountId}/code`, { pairingCode: code }).catch((err) => console.error('[whatsapp-web-service]', err.message));
   });
 
   client.on('ready', () => {
@@ -84,6 +99,7 @@ function createSessionClient(accountId) {
   client.on('disconnected', () => {
     clients.delete(accountId);
     sessionState.delete(accountId);
+    sessionPhoneNumber.delete(accountId);
     callMainApi(`/accounts/${accountId}/disconnected`, {}).catch((err) => console.error('[whatsapp-web-service]', err.message));
   });
 
@@ -218,7 +234,10 @@ app.get('/health', (req, res) =>
 app.post('/accounts/:id/start', (req, res) => {
   const { id } = req.params;
   if (clients.has(id)) return res.json({ started: true, alreadyRunning: true });
-  const client = createSessionClient(id);
+  const { phoneNumber } = req.body || {};
+  if (phoneNumber) sessionPhoneNumber.set(id, phoneNumber);
+  else sessionPhoneNumber.delete(id);
+  const client = createSessionClient(id, phoneNumber);
   clients.set(id, client);
   sessionState.set(id, 'initializing');
   client.initialize().catch((err) => {
@@ -236,6 +255,7 @@ app.post('/accounts/:id/stop', async (req, res) => {
     await client.destroy().catch((err) => console.error('[whatsapp-web-service] destroy failed:', err.message));
     clients.delete(req.params.id);
     sessionState.delete(req.params.id);
+    sessionPhoneNumber.delete(req.params.id);
   }
   res.json({ stopped: true });
 });
@@ -247,6 +267,7 @@ app.post('/accounts/:id/logout', async (req, res) => {
     await client.destroy().catch(() => {});
     clients.delete(req.params.id);
     sessionState.delete(req.params.id);
+    sessionPhoneNumber.delete(req.params.id);
   }
   res.json({ loggedOut: true });
 });
@@ -290,7 +311,7 @@ async function restartSession(id) {
   clients.delete(id);
   sessionState.delete(id);
   if (old) await old.destroy().catch((err) => console.error(`[whatsapp-web-service] destroy during recovery failed for ${id}:`, err.message));
-  const fresh = createSessionClient(id);
+  const fresh = createSessionClient(id, sessionPhoneNumber.get(id));
   clients.set(id, fresh);
   sessionState.set(id, 'initializing');
   scheduleStartupWatchdog(id);

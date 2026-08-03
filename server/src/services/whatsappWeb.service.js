@@ -60,15 +60,20 @@ async function createLeadFromContact(whatsappName, phone, phoneIsReliable) {
   return rows[0].id;
 }
 
-export async function updateAccountStatus(accountId, status, { phoneNumber, qrCode } = {}) {
+// qrCode and pairingCode are mutually exclusive per call — whichever one
+// is passed becomes the account's current linking method and clears the
+// other, so a stale QR image can never linger next to a fresh pairing
+// code (or vice versa) after switching methods on a reconnect.
+export async function updateAccountStatus(accountId, status, { phoneNumber, qrCode, pairingCode } = {}) {
   const { rows } = await query(
     `UPDATE whatsapp_web_accounts
      SET status = $2::varchar,
          phone_number = COALESCE($3, phone_number),
-         qr_code = CASE WHEN $2::varchar = 'connected' THEN NULL ELSE COALESCE($4, qr_code) END,
+         qr_code = CASE WHEN $2::varchar = 'connected' THEN NULL WHEN $4::text IS NOT NULL THEN $4 WHEN $5::text IS NOT NULL THEN NULL ELSE qr_code END,
+         pairing_code = CASE WHEN $2::varchar = 'connected' THEN NULL WHEN $5::text IS NOT NULL THEN $5 WHEN $4::text IS NOT NULL THEN NULL ELSE pairing_code END,
          connected_at = CASE WHEN $2::varchar = 'connected' AND connected_at IS NULL THEN now() ELSE connected_at END
      WHERE id = $1 RETURNING *`,
-    [accountId, status, phoneNumber || null, qrCode || null]
+    [accountId, status, phoneNumber || null, qrCode || null, pairingCode || null]
   );
   const account = rows[0];
   if (account) getIo()?.emit('crm:whatsapp-web-account', { account });

@@ -25,6 +25,12 @@ export const reportQrCode = asyncHandler(async (req, res) => {
   res.json({ account });
 });
 
+export const reportPairingCode = asyncHandler(async (req, res) => {
+  const { pairingCode } = z.object({ pairingCode: z.string().min(1) }).parse(req.body);
+  const account = await updateAccountStatus(req.params.id, 'qr_pending', { pairingCode });
+  res.json({ account });
+});
+
 export const reportReady = asyncHandler(async (req, res) => {
   const { phoneNumber } = z.object({ phoneNumber: z.string().min(1) }).parse(req.body);
   const account = await updateAccountStatus(req.params.id, 'connected', { phoneNumber });
