@@ -1,5 +1,5 @@
 import { query } from '../config/db.js';
-import { uploadBuffer } from './storage.service.js';
+import { uploadBuffer, getObjectBuffer } from './storage.service.js';
 import { getIo } from '../sockets/index.js';
 import { env } from '../config/env.js';
 
@@ -256,6 +256,44 @@ export async function sendMessage({ accountId, chatId, body, senderType = 'user'
   // every cadence delay from — updated on every actual outbound send
   // (welcome, AI reply, or a follow-up itself), same role
   // whatsapp_conversations.last_outbound_at played on the official channel.
+  await query(`UPDATE whatsapp_web_chats SET last_message_at = now(), last_outbound_at = now() WHERE id = $1`, [chatId]);
+  getIo()?.emit('crm:whatsapp-web-message', { message, chatId });
+  return message;
+}
+
+// The outbound counterpart to inbound media handling (recordInboundMessage
+// already uploads inbound media to MinIO) — sends a file that already
+// exists in MinIO (a proposal PDF, in practice) as a WhatsApp document.
+// Mirrors sendMessage's shape exactly (resolve chat -> call the
+// Puppeteer service -> record the outbound row -> bump last_message_at
+// -> emit), just reading the file from storage first and sending
+// message_type 'document' with media_path instead of a plain body.
+export async function sendMediaMessage({ accountId, chatId, objectKey, filename, mimeType, caption, senderType = 'ai' }) {
+  const { rows: chatRows } = await query(
+    `SELECT c.*, a.id AS account_id FROM whatsapp_web_chats c
+     JOIN whatsapp_web_accounts a ON a.id = c.whatsapp_web_account_id
+     WHERE c.id = $1 AND c.whatsapp_web_account_id = $2`,
+    [chatId, accountId]
+  );
+  const chat = chatRows[0];
+  if (!chat) throw new Error('Chat not found for this account');
+
+  const buffer = await getObjectBuffer(objectKey);
+  const data = await sendViaWhatsAppWebService(accountId, '/send-media', {
+    waChatId: chat.wa_chat_id,
+    mediaBase64: buffer.toString('base64'),
+    mimeType,
+    filename,
+    caption,
+  });
+
+  const { rows } = await query(
+    `INSERT INTO whatsapp_web_messages (chat_id, wa_message_id, direction, sender_type, message_type, body, media_path, status)
+     VALUES ($1, $2, 'outbound', $3, 'document', $4, $5, 'sent') RETURNING *`,
+    [chatId, data.waMessageId || null, senderType, caption || null, objectKey]
+  );
+  const message = rows[0];
+
   await query(`UPDATE whatsapp_web_chats SET last_message_at = now(), last_outbound_at = now() WHERE id = $1`, [chatId]);
   getIo()?.emit('crm:whatsapp-web-message', { message, chatId });
   return message;

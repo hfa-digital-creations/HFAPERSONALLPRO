@@ -20,6 +20,7 @@ import {
   Trash2,
   Sparkles,
   ClipboardList,
+  Wallet,
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { confirmAction } from '@/store/confirm.store';
@@ -37,6 +38,8 @@ interface Client {
   phone: string | null;
   phone_confirmed: boolean;
   city: string | null;
+  budget: string | null;
+  requirement_details: string | null;
   status: 'lead' | 'active' | 'paused' | 'churned';
   notes: string | null;
   address: string | null;
@@ -189,6 +192,7 @@ export function ClientDetailPage() {
       source: data.client.source ?? '',
       next_follow_up_date: data.client.next_follow_up_date?.slice(0, 10) ?? '',
       notes: data.client.notes ?? '',
+      budget: data.client.budget ?? '',
     });
     setEditing(true);
   }
@@ -207,6 +211,7 @@ export function ClientDetailPage() {
       // @ts-expect-error -- server accepts nextFollowUpDate (camelCase) via the same PATCH body
       nextFollowUpDate: form.next_follow_up_date || null,
       notes: form.notes || undefined,
+      budget: form.budget || undefined,
     });
   }
 
@@ -282,6 +287,7 @@ export function ClientDetailPage() {
                 <Input placeholder="Address" value={form.address || ''} onChange={(e) => setForm({ ...form, address: e.target.value })} />
                 <Input placeholder="Website" value={form.website || ''} onChange={(e) => setForm({ ...form, website: e.target.value })} />
                 <Input placeholder="Source (referral, ads...)" value={form.source || ''} onChange={(e) => setForm({ ...form, source: e.target.value })} />
+                <Input placeholder="Budget (e.g. ₹50,000 - ₹1,00,000)" value={form.budget || ''} onChange={(e) => setForm({ ...form, budget: e.target.value })} />
                 <div>
                   <label className="mb-1 block text-xs text-slate-500">Next follow-up</label>
                   <Input
@@ -318,6 +324,11 @@ export function ClientDetailPage() {
                     <MapPin size={14} className="text-slate-500" /> {client.city}
                   </p>
                 )}
+                {client.budget && (
+                  <p className="flex items-center gap-2">
+                    <Wallet size={14} className="text-slate-500" /> {client.budget}
+                  </p>
+                )}
                 {client.website && (
                   <p className="flex items-center gap-2">
                     <Globe size={14} className="text-slate-500" /> {client.website}
@@ -340,14 +351,14 @@ export function ClientDetailPage() {
                   </p>
                 )}
                 {client.notes && <p className="border-t border-surface-border pt-2 text-slate-400">{client.notes}</p>}
-                {!client.email && !client.phone && !client.city && !client.website && !client.address && (
+                {!client.email && !client.phone && !client.city && !client.website && !client.address && !client.budget && (
                   <p className="text-slate-500">No contact details yet — click Edit to add some.</p>
                 )}
               </div>
             )}
           </Card>
 
-          {(client.ai_services_interested || client.ai_summary) && (
+          {(client.ai_services_interested || client.ai_summary || client.requirement_details || client.budget) && (
             <Card>
               <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-200">
                 <ClipboardList size={14} /> What They Need
@@ -366,6 +377,18 @@ export function ClientDetailPage() {
                   ? client.ai_summary
                   : 'Not established yet — nothing specific from them so far.'}
               </p>
+              {client.requirement_details && (
+                <div className="mt-3 border-t border-surface-border pt-3">
+                  <p className="mb-1 text-xs font-semibold uppercase text-slate-500">Detailed Requirement</p>
+                  <p className="text-sm text-slate-300">{client.requirement_details}</p>
+                </div>
+              )}
+              {client.budget && (
+                <div className="mt-3 flex items-center gap-2 border-t border-surface-border pt-3">
+                  <Wallet size={14} className="text-slate-500" />
+                  <span className="text-sm text-slate-300">Budget: {client.budget}</span>
+                </div>
+              )}
             </Card>
           )}
 

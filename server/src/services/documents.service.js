@@ -1,6 +1,7 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { Document, Packer, Paragraph, Table, TableRow, TableCell, TextRun, HeadingLevel, WidthType } from 'docx';
 import { uploadBuffer } from './storage.service.js';
+import { renderQuotationPdf } from './quotationPdf.service.js';
 
 const COMPANY_NAME = 'HFA Digital Creations';
 
@@ -140,7 +141,7 @@ function computeTotals(items, taxRate = 0) {
   return { subtotal, taxAmount, total };
 }
 
-export async function generateProposalFiles(proposal, clientName) {
+export async function generateProposalFiles(proposal, clientName, clientCompany, clientPhone) {
   const params = {
     docTitle: proposal.title,
     docNumber: null,
@@ -153,7 +154,23 @@ export async function generateProposalFiles(proposal, clientName) {
     notes: proposal.notes,
   };
 
-  const [pdfBuffer, docxBuffer] = await Promise.all([renderPdf(params), renderDocx(params)]);
+  // The PDF uses the new multi-page orange/white Poppins template (real
+  // ₹ glyphs, "Understanding Your Requirement"/"Scope of Work" sections
+  // when a WhatsApp-AI-gathered narrative exists — gracefully omitted
+  // for a manually-created proposal that has none). DOCX keeps the
+  // original simple single-page renderer; only the PDF was asked to be
+  // redesigned.
+  const [pdfBuffer, docxBuffer] = await Promise.all([
+    renderQuotationPdf({
+      ...params,
+      docNumber: `QUO-${new Date(proposal.created_at).getFullYear()}-${proposal.id.slice(0, 6).toUpperCase()}`,
+      companyName: clientCompany,
+      requirementNarrative: proposal.requirement_narrative,
+      budget: proposal.client_budget,
+      contactPhone: clientPhone,
+    }),
+    renderDocx(params),
+  ]);
 
   const pdfPath = `proposals/${proposal.id}.pdf`;
   const docxPath = `proposals/${proposal.id}.docx`;

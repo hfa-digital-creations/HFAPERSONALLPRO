@@ -1,7 +1,7 @@
 import { query } from '../config/db.js';
-import { sendMessage } from './whatsappWeb.service.js';
+import { sendMessage, sendMediaMessage } from './whatsappWeb.service.js';
 import { runWhatsAppOrchestratorTurn } from '../ai-engine/whatsappOrchestrator.js';
-import { getWhatsappAutonomyMode } from './workspaceSettings.service.js';
+import { getWhatsappAutonomyMode, getQuotationSendMode } from './workspaceSettings.service.js';
 import { requestHumanHandoff } from './humanHandoff.service.js';
 import { getIo } from '../sockets/index.js';
 
@@ -37,6 +37,42 @@ export async function deliverReply(chat, body) {
       [chat.id, body]
     );
     getIo()?.emit('crm:whatsapp-web-draft', { draft: rows[0], chatId: chat.id });
+  }
+}
+
+// Same "one shared chokepoint" role as deliverReply, for the quotation-
+// PDF feature — called by quotationGenerator.service.js once a proposal
+// has been generated and needs to actually reach the lead. Uses its own
+// quotation_send_mode setting (not the general chat autonomy mode): a
+// real priced document going out automatically is a materially bigger
+// real-world consequence than an autonomous chat reply, so it's
+// controlled separately and defaults conservative (manual_send).
+export async function deliverQuotation(chatId, proposal) {
+  const { rows } = await query(`SELECT * FROM whatsapp_web_chats WHERE id = $1`, [chatId]);
+  const chat = rows[0];
+  if (!chat) throw new Error('Chat not found for quotation delivery');
+
+  const filename = `${proposal.title.replace(/[^a-z0-9]+/gi, '-').slice(0, 60)}.pdf`;
+  const caption = `Here's your detailed quotation, ${proposal.title.replace(/^Quotation for /, '')}! Take a look and let us know if you have any questions. 😊`;
+  const mode = await getQuotationSendMode();
+
+  if (mode === 'auto_send') {
+    await sendMediaMessage({
+      accountId: chat.whatsapp_web_account_id,
+      chatId: chat.id,
+      objectKey: proposal.pdf_path,
+      filename,
+      mimeType: 'application/pdf',
+      caption,
+      senderType: 'ai',
+    });
+  } else {
+    const { rows: draftRows } = await query(
+      `INSERT INTO whatsapp_web_pending_actions (chat_id, drafted_body, media_path, media_filename, proposal_id)
+       VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+      [chat.id, caption, proposal.pdf_path, filename, proposal.id]
+    );
+    getIo()?.emit('crm:whatsapp-web-draft', { draft: draftRows[0], chatId: chat.id });
   }
 }
 

@@ -5,6 +5,7 @@ import { api } from '@/lib/api';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
+import { ServiceRateCardsSection } from '@/components/settings/ServiceRateCardsSection';
 
 export function SettingsPage() {
   const { user, setUser } = useAuthStore();
@@ -22,6 +23,7 @@ export function SettingsPage() {
 
   const { data: waSettings } = useQuery<{
     whatsappAutonomyMode: 'draft_and_approve' | 'fully_autonomous';
+    quotationSendMode: 'manual_send' | 'auto_send';
     executiveReport: { phone: string | null; time: string; lastSentDate: string | null };
   }>({
     queryKey: ['workspace-settings'],
@@ -39,6 +41,12 @@ export function SettingsPage() {
   const updateAutonomy = useMutation({
     mutationFn: async (mode: 'draft_and_approve' | 'fully_autonomous') =>
       (await api.patch('/whatsapp-web/settings', { whatsappAutonomyMode: mode })).data,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['workspace-settings'] }),
+  });
+
+  const updateQuotationSendMode = useMutation({
+    mutationFn: async (mode: 'manual_send' | 'auto_send') =>
+      (await api.patch('/whatsapp-web/settings', { quotationSendMode: mode })).data,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['workspace-settings'] }),
   });
 
@@ -127,6 +135,48 @@ export function SettingsPage() {
           </div>
         </Card>
       )}
+
+      {isAdmin && (
+        <Card>
+          <h2 className="mb-3 text-sm font-semibold text-slate-200">Quotation Sending</h2>
+          <p className="mb-3 text-xs text-slate-500">
+            Once a WhatsApp lead's requirement and budget are fully gathered, the AI automatically drafts a priced
+            quotation PDF from Service Pricing below. This controls whether it sends straight to the lead or waits
+            for your approval (CRM &rarr; WhatsApp &rarr; AI Drafts).
+          </p>
+          <div className="space-y-2">
+            <label className="flex items-start gap-2 text-sm text-slate-300">
+              <input
+                type="radio"
+                name="quotation-send-mode"
+                checked={(waSettings?.quotationSendMode ?? 'manual_send') === 'manual_send'}
+                onChange={() => updateQuotationSendMode.mutate('manual_send')}
+                className="mt-1"
+              />
+              <span>
+                <span className="font-medium text-slate-200">Manual send</span> — every generated quotation queues
+                for your review and approval before it goes to the lead. Recommended until your Service Pricing is
+                fully filled in.
+              </span>
+            </label>
+            <label className="flex items-start gap-2 text-sm text-slate-300">
+              <input
+                type="radio"
+                name="quotation-send-mode"
+                checked={waSettings?.quotationSendMode === 'auto_send'}
+                onChange={() => updateQuotationSendMode.mutate('auto_send')}
+                className="mt-1"
+              />
+              <span>
+                <span className="font-medium text-slate-200">Auto-send</span> — the quotation PDF is sent to the
+                lead over WhatsApp immediately once it's generated, with no review.
+              </span>
+            </label>
+          </div>
+        </Card>
+      )}
+
+      {isAdmin && <ServiceRateCardsSection />}
 
       {isAdmin && (
         <Card>

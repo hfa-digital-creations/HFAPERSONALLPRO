@@ -20,12 +20,12 @@ export const whatsappTools = [
   {
     name: 'get_client_context',
     description:
-      "Look up this lead's CRM record — name, city, phone (and whether it's confirmed as a real number the lead gave you, vs. just an auto-detected WhatsApp id), requirement, status, source campaign, company, and recent activity notes — to answer questions with real context and know which of the four required details (name, phone, city, requirement) are still missing before asking for them.",
+      "Look up this lead's CRM record — name, city, phone (and whether it's confirmed as a real number the lead gave you, vs. just an auto-detected WhatsApp id), requirement, detailed project requirement, budget, status, source campaign, company, and recent activity notes — to answer questions with real context and know which of the six required details (name, phone, city, requirement, detailed requirement, budget) are still missing before asking for them.",
     parameters: { type: 'object', properties: {} },
     handler: async (_args, ctx) => {
       const { rows } = await query(
         `SELECT c.name, c.whatsapp_name, c.company, c.phone, c.phone_confirmed, c.city, c.preferred_language, c.status, c.source, c.notes,
-                c.ai_services_interested, c.ai_summary,
+                c.ai_services_interested, c.ai_summary, c.budget, c.requirement_details,
                 (SELECT string_agg(content, ' | ' ORDER BY created_at DESC) FROM (
                    SELECT content, created_at FROM client_activities WHERE client_id = c.id ORDER BY created_at DESC LIMIT 3
                  ) recent) AS recent_activity
@@ -41,14 +41,14 @@ export const whatsappTools = [
       const realName = client.name && client.name !== 'New WhatsApp Lead' ? client.name : null;
       const hasRequirement = client.ai_summary && client.ai_summary !== 'No specific requirement mentioned yet';
       return {
-        content: `Preferred language: ${client.preferred_language || 'not asked yet'}. Name: ${realName || `not given yet${client.whatsapp_name ? ` (their WhatsApp display name is "${client.whatsapp_name}", but that is not necessarily their real name — still ask)` : ''}`}. Phone: ${client.phone_confirmed ? client.phone : 'not confirmed by the lead yet'}. City: ${client.city || 'not provided yet'}. Requirement: ${hasRequirement ? client.ai_summary : 'not established yet — still need to find out what they actually want'}.${client.ai_services_interested ? ` Services discussed: ${client.ai_services_interested}.` : ''} Company: ${client.company || 'unknown'}. Status: ${client.status}. Source: ${client.source || 'unknown'}.${client.recent_activity ? ` Recent activity: ${client.recent_activity}.` : ''}`,
+        content: `Preferred language: ${client.preferred_language || 'not asked yet'}. Name: ${realName || `not given yet${client.whatsapp_name ? ` (their WhatsApp display name is "${client.whatsapp_name}", but that is not necessarily their real name — still ask)` : ''}`}. Phone: ${client.phone_confirmed ? client.phone : 'not confirmed by the lead yet'}. City: ${client.city || 'not provided yet'}. Requirement: ${hasRequirement ? client.ai_summary : 'not established yet — still need to find out what they actually want'}.${client.ai_services_interested ? ` Services discussed: ${client.ai_services_interested}.` : ''} Detailed requirement: ${client.requirement_details || 'not gathered yet — still need which specific sub-service (e.g. business website vs ecommerce vs multi-page) and their specific must-haves'}. Budget: ${client.budget || 'not asked yet'}. Company: ${client.company || 'unknown'}. Status: ${client.status}. Source: ${client.source || 'unknown'}.${client.recent_activity ? ` Recent activity: ${client.recent_activity}.` : ''}`,
       };
     },
   },
   {
     name: 'save_lead_details',
     description:
-      "Call this the moment the lead tells you their preferred language, their own personal name, a phone number to contact them on, their city, or their company/project/business name — with whichever of those they just gave you (don't wait until you have all of them). Only pass the fields actually provided in their message. IMPORTANT: `name` is ONLY the lead's own personal name (a person's name, e.g. 'Vaahith') — a business, brand, project, or company name (e.g. 'Anatorix') always goes in `company`, never in `name`, even if they answered a question like \"what's the name of your project/company\". If a business-sounding answer (matching their WhatsApp display name, or clearly a brand/shop name) comes in reply to a personal-name question, put it in `company` only, leave `name` unset, and ask for their personal name separately — never copy the same value into both `name` and `company`. `phone` must be an actual phone number (digits, optionally with spaces/dashes/+country code) — never pass a phrase like \"call me\" or \"you can reach me\" as the phone value; if the lead says something like that without giving actual digits, don't call this for phone at all, just ask them to type the number. No email is collected.",
+      "Call this the moment the lead tells you their preferred language, their own personal name, a phone number to contact them on, their city, their company/project/business name, their budget, or new/updated detail about what they actually need — with whichever of those they just gave you (don't wait until you have all of them). Only pass the fields actually provided in their message. IMPORTANT: `name` is ONLY the lead's own personal name (a person's name, e.g. 'Vaahith') — a business, brand, project, or company name (e.g. 'Anatorix') always goes in `company`, never in `name`, even if they answered a question like \"what's the name of your project/company\". If a business-sounding answer (matching their WhatsApp display name, or clearly a brand/shop name) comes in reply to a personal-name question, put it in `company` only, leave `name` unset, and ask for their personal name separately — never copy the same value into both `name` and `company`. `phone` must be an actual phone number (digits, optionally with spaces/dashes/+country code) — never pass a phrase like \"call me\" or \"you can reach me\" as the phone value; if the lead says something like that without giving actual digits, don't call this for phone at all, just ask them to type the number. `budget` is whatever the lead says about what they're willing to spend, in their own words (a range, a number, \"not sure yet\", etc.) — save it as-is, don't convert or invent precision they didn't give. `requirementDetails` is a short, complete narrative of what they need SO FAR — which of the six services, which specific sub-type (e.g. for Website Development: business website vs ecommerce vs a multi-page custom site vs a landing page), and any specifics they've mentioned (must-have features, number of pages/products, etc.). Each call should pass the FULL updated picture, not just the newest fragment — overwrite, don't append. No email is collected.",
     parameters: {
       type: 'object',
       properties: {
@@ -57,6 +57,11 @@ export const whatsappTools = [
         company: { type: 'string', description: 'The name of their business, company, or project, if they just gave it' },
         phone: { type: 'string', description: 'The actual phone number digits the lead gave you — not a phrase like "call me"' },
         city: { type: 'string', description: "The lead's city, if they just gave it" },
+        budget: { type: 'string', description: 'What the lead said about their budget, in their own words' },
+        requirementDetails: {
+          type: 'string',
+          description: 'The full, updated narrative of what they need — service, specific sub-type, and specifics gathered so far. Pass the complete picture each time, not just what changed.',
+        },
       },
     },
     handler: async (args, ctx) => {
@@ -96,17 +101,60 @@ export const whatsappTools = [
         fields.push(`city = $${++i}`);
         values.push(args.city);
       }
+      if (args.budget) {
+        fields.push(`budget = $${++i}`);
+        values.push(args.budget);
+      }
+      if (args.requirementDetails) {
+        fields.push(`requirement_details = $${++i}`);
+        values.push(args.requirementDetails);
+      }
       if (fields.length === 0) {
         return {
           content: phoneRejected
             ? `Nothing saved — "${phoneRejected}" doesn't look like a real phone number (not enough digits). Ask the lead to actually type their number.`
-            : 'Nothing to save — no language, name, company, phone, or city was provided.',
+            : 'Nothing to save — no language, name, company, phone, city, budget, or requirement detail was provided.',
         };
       }
-      await query(`UPDATE clients SET ${fields.join(', ')}, updated_at = now() WHERE id = $1`, [ctx.clientId, ...values]);
+      const { rows } = await query(
+        `UPDATE clients SET ${fields.join(', ')}, updated_at = now() WHERE id = $1
+         RETURNING name, phone_confirmed, city, budget, requirement_details`,
+        [ctx.clientId, ...values]
+      );
       const saved = Object.keys(args).filter((k) => args[k] && !(k === 'phone' && phoneRejected));
+
+      // Once every required detail is in (this save may have been the
+      // one that completed it — re-checking the fresh row, not just this
+      // call's args, catches "completed by the field this exact call
+      // filled in" regardless of which field that was), kick off
+      // automatic quotation generation. Fire-and-forget: this tool call
+      // must return immediately so the conversation keeps flowing;
+      // generateQuotationForClient is itself idempotent (skips if a
+      // WhatsApp-AI-sourced quotation already exists for this client).
+      const client = rows[0];
+      const isComplete =
+        client &&
+        client.name &&
+        client.name !== 'New WhatsApp Lead' &&
+        client.phone_confirmed &&
+        client.city &&
+        client.budget &&
+        client.requirement_details;
+      if (isComplete) {
+        // Dynamic import, not a static one — quotationGenerator.service.js
+        // imports deliverQuotation from whatsappWebConversation.service.js,
+        // which imports runWhatsAppOrchestratorTurn from
+        // whatsappOrchestrator.js, which imports this file — a static
+        // import here would close that cycle. Same "never let a job/tool
+        // file's own import chain circle back through the module that
+        // loads it" discipline scheduler/index.js already established.
+        import('../../services/quotationGenerator.service.js').then(({ generateQuotationForClient }) =>
+          generateQuotationForClient(ctx.clientId, ctx.conversationId)
+        ).catch((err) => console.error('[whatsapp-ai] auto quotation generation failed:', err.message));
+      }
+
       return {
-        content: `Saved: ${saved.join(', ')}.${phoneRejected ? ` "${phoneRejected}" was NOT saved as phone — it doesn't look like a real number. Ask the lead to type an actual number.` : ''}`,
+        content: `Saved: ${saved.join(', ')}.${phoneRejected ? ` "${phoneRejected}" was NOT saved as phone — it doesn't look like a real number. Ask the lead to type an actual number.` : ''}${isComplete ? ' All required details are now complete — let the lead know a detailed quotation is being prepared and will be shared shortly.' : ''}`,
       };
     },
   },

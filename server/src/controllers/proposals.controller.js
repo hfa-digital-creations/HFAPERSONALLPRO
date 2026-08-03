@@ -39,18 +39,35 @@ export const listProposals = asyncHandler(async (req, res) => {
  * generation — both need the same PDF/DOCX/knowledge-indexing steps, just
  * sourced from different inputs (a form body vs. an existing deal's fields).
  */
-export async function createProposalRecord({ clientId, projectId, dealId, title, items, taxRate, notes, createdBy }) {
+export async function createProposalRecord({
+  clientId,
+  projectId,
+  dealId,
+  title,
+  items,
+  taxRate,
+  notes,
+  createdBy,
+  source = 'manual',
+  whatsappWebChatId = null,
+  requirementNarrative = null,
+  budget = null,
+}) {
   const { subtotal, taxAmount, total } = computeTotals(items, taxRate);
 
   let clientName = null;
+  let clientCompany = null;
+  let clientPhone = null;
   if (clientId) {
-    const { rows } = await query('SELECT name FROM clients WHERE id = $1', [clientId]);
+    const { rows } = await query('SELECT name, company, phone FROM clients WHERE id = $1', [clientId]);
     clientName = rows[0]?.name ?? null;
+    clientCompany = rows[0]?.company ?? null;
+    clientPhone = rows[0]?.phone ?? null;
   }
 
   const { rows } = await query(
-    `INSERT INTO proposals (client_id, project_id, deal_id, title, items, subtotal, tax_rate, tax_amount, total_amount, notes, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+    `INSERT INTO proposals (client_id, project_id, deal_id, title, items, subtotal, tax_rate, tax_amount, total_amount, notes, created_by, source, whatsapp_web_chat_id, requirement_narrative, client_budget)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
      RETURNING *`,
     [
       clientId || null,
@@ -64,11 +81,15 @@ export async function createProposalRecord({ clientId, projectId, dealId, title,
       total,
       notes || null,
       createdBy,
+      source,
+      whatsappWebChatId,
+      requirementNarrative,
+      budget,
     ]
   );
   let proposal = rows[0];
 
-  const { pdfPath, docxPath } = await generateProposalFiles(proposal, clientName);
+  const { pdfPath, docxPath } = await generateProposalFiles(proposal, clientName, clientCompany, clientPhone);
 
   const updated = await query(
     `UPDATE proposals SET pdf_path = $2, docx_path = $3, updated_at = now() WHERE id = $1 RETURNING *`,

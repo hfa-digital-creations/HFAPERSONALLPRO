@@ -4,7 +4,7 @@ import express from 'express';
 import qrcode from 'qrcode';
 import pkg from 'whatsapp-web.js';
 
-const { Client, LocalAuth } = pkg;
+const { Client, LocalAuth, MessageMedia } = pkg;
 
 const PORT = Number(process.env.PORT || 3100);
 const SERVICE_API_KEY = process.env.WHATSAPP_WEB_SERVICE_API_KEY;
@@ -349,6 +349,36 @@ app.post('/accounts/:id/send', async (req, res) => {
       res.json({ waMessageId: message?.id?._serialized || null });
     } catch (err2) {
       res.status(502).json({ error: `Session restarted but send still failed: ${err2.message}` });
+    }
+  }
+});
+
+// Outbound media (the quotation-PDF feature) — this app's only outbound
+// path used to be text-only (send/send-to-number above); inbound media
+// was already handled (recordInboundMessage uploads to MinIO), but
+// nothing existed to send a file back. Same recoverable-error retry
+// shape as /send, just building a MessageMedia from a base64 buffer
+// (the file itself lives in MinIO on the main API's side, not here —
+// this service stays a thin Puppeteer session/transport layer, same
+// division of responsibility as every other endpoint in this file).
+app.post('/accounts/:id/send-media', async (req, res) => {
+  const { id } = req.params;
+  let client = clients.get(id);
+  if (!client) return res.status(409).json({ error: 'This account has no active session — connect it first.' });
+  const { waChatId, mediaBase64, mimeType, filename, caption } = req.body;
+  const media = new MessageMedia(mimeType, mediaBase64, filename);
+  try {
+    const message = await client.sendMessage(waChatId, media, { caption: caption || undefined });
+    res.json({ waMessageId: message?.id?._serialized || null });
+  } catch (err) {
+    if (!isRecoverableSessionError(err)) return res.status(502).json({ error: err.message });
+    console.error(`[whatsapp-web-service] media send failed with a recoverable session error for ${id}, restarting session:`, err.message);
+    try {
+      client = await restartSession(id);
+      const message = await client.sendMessage(waChatId, media, { caption: caption || undefined });
+      res.json({ waMessageId: message?.id?._serialized || null });
+    } catch (err2) {
+      res.status(502).json({ error: `Session restarted but media send still failed: ${err2.message}` });
     }
   }
 });

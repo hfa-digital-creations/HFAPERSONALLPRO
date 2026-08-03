@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Smartphone, Plus, LogOut, Trash2, Send, Tag, Zap, Users, Star, Check, Ban } from 'lucide-react';
+import { Smartphone, Plus, LogOut, Trash2, Send, Tag, Zap, Users, Star, Check, Ban, FileText } from 'lucide-react';
 import { api } from '@/lib/api';
 import { getSocket } from '@/lib/socket';
 import { confirmAction } from '@/store/confirm.store';
@@ -56,6 +56,9 @@ interface WhatsAppWebDraft {
   id: string;
   chat_id: string;
   drafted_body: string;
+  media_path: string | null;
+  media_filename: string | null;
+  proposal_id: string | null;
   client_name: string | null;
   contact_phone: string | null;
   created_at: string;
@@ -442,7 +445,13 @@ export function WhatsAppWebTab() {
                           m.direction === 'inbound' ? 'bg-surface text-slate-300' : 'ml-auto bg-accent/15 text-slate-200'
                         }`}
                       >
-                        <p>{m.body || `(${m.message_type})`}</p>
+                        {m.message_type === 'document' ? (
+                          <p className="flex items-center gap-1.5">
+                            <FileText size={13} /> {m.body || 'Document'}
+                          </p>
+                        ) : (
+                          <p>{m.body || `(${m.message_type})`}</p>
+                        )}
                         <p className="mt-1 text-[10px] text-slate-500">
                           {m.direction === 'outbound' && m.sender_type === 'ai' ? 'AI · ' : ''}
                           {timeAgo(m.created_at)}
@@ -481,6 +490,11 @@ export function WhatsAppWebTab() {
                 <p className="text-xs text-slate-500">
                   To <span className="text-slate-300">{d.client_name || d.contact_phone}</span> — {timeAgo(d.created_at)}
                 </p>
+                {d.media_path && (
+                  <p className="mt-1 flex items-center gap-1.5 text-xs text-accent-hover">
+                    <FileText size={12} /> Quotation PDF — {d.media_filename || 'quotation.pdf'}
+                  </p>
+                )}
                 <p className="mt-1 text-sm text-slate-200">{d.drafted_body}</p>
                 <div className="mt-2 flex gap-2">
                   <Button onClick={() => approveDraft.mutate(d.id)} disabled={approveDraft.isPending}>

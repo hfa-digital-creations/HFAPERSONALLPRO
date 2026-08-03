@@ -18,6 +18,7 @@ const clientSchema = z.object({
   website: z.string().max(255).optional(),
   source: z.string().max(50).optional(),
   nextFollowUpDate: z.string().optional().nullable(),
+  budget: z.string().max(100).optional(),
 });
 
 const CLIENT_COLUMN_MAP = {
@@ -32,6 +33,7 @@ const CLIENT_COLUMN_MAP = {
   website: 'website',
   source: 'source',
   nextFollowUpDate: 'next_follow_up_date',
+  budget: 'budget',
 };
 
 export const listClients = asyncHandler(async (req, res) => {
@@ -89,8 +91,8 @@ export const getClient = asyncHandler(async (req, res) => {
 export const createClient = asyncHandler(async (req, res) => {
   const body = clientSchema.parse(req.body);
   const { rows } = await query(
-    `INSERT INTO clients (name, company, email, phone, status, notes, address, city, website, source, next_follow_up_date, owner_id)
-     VALUES ($1, $2, $3, $4, COALESCE($5, 'lead'), $6, $7, $8, $9, $10, $11, $12)
+    `INSERT INTO clients (name, company, email, phone, status, notes, address, city, website, source, next_follow_up_date, owner_id, budget)
+     VALUES ($1, $2, $3, $4, COALESCE($5, 'lead'), $6, $7, $8, $9, $10, $11, $12, $13)
      RETURNING *`,
     [
       body.name,
@@ -105,6 +107,7 @@ export const createClient = asyncHandler(async (req, res) => {
       body.source || null,
       body.nextFollowUpDate || null,
       req.user.id,
+      body.budget || null,
     ]
   );
 

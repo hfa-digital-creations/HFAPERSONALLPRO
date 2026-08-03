@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { query } from '../config/db.js';
 import { env } from '../config/env.js';
-import { sendMessage as sendMessageService, setAutomationDefaultAccount } from '../services/whatsappWeb.service.js';
+import { sendMessage as sendMessageService, sendMediaMessage, setAutomationDefaultAccount } from '../services/whatsappWeb.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 
@@ -205,12 +205,26 @@ export const approveDraft = asyncHandler(async (req, res) => {
   if (!chat) throw new ApiError(404, 'Chat not found.');
 
   try {
-    const message = await sendMessageService({
-      accountId: chat.whatsapp_web_account_id,
-      chatId: chat.id,
-      body: draft.drafted_body,
-      senderType: 'ai',
-    });
+    // A quotation draft (media_path set — see whatsappWebConversation
+    // .service.js#deliverQuotation) sends the PDF as a document with
+    // drafted_body as its caption; every other draft is the existing
+    // plain-text AI-reply path.
+    const message = draft.media_path
+      ? await sendMediaMessage({
+          accountId: chat.whatsapp_web_account_id,
+          chatId: chat.id,
+          objectKey: draft.media_path,
+          filename: draft.media_filename || 'quotation.pdf',
+          mimeType: 'application/pdf',
+          caption: draft.drafted_body,
+          senderType: 'ai',
+        })
+      : await sendMessageService({
+          accountId: chat.whatsapp_web_account_id,
+          chatId: chat.id,
+          body: draft.drafted_body,
+          senderType: 'ai',
+        });
     res.json({ draft, message });
   } catch (err) {
     // The draft was already marked 'approved' above (the concurrency

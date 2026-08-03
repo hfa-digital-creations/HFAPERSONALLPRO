@@ -19,6 +19,23 @@ export async function setWhatsappAutonomyMode(mode) {
   return rows[0];
 }
 
+// A deliberately separate toggle from whatsapp_autonomy_mode — sending
+// a real priced quotation automatically is a bigger real-world
+// consequence than an autonomous chat reply, so it's controlled on its
+// own (059_ai_quotations.sql), defaulting to manual_send.
+export async function getQuotationSendMode() {
+  const { rows } = await query(`SELECT quotation_send_mode FROM workspace_settings LIMIT 1`);
+  return rows[0]?.quotation_send_mode || 'manual_send';
+}
+
+export async function setQuotationSendMode(mode) {
+  const { rows } = await query(
+    `UPDATE workspace_settings SET quotation_send_mode = $1, updated_at = now() RETURNING *`,
+    [mode]
+  );
+  return rows[0];
+}
+
 export async function getExecutiveReportSettings() {
   const { rows } = await query(
     `SELECT executive_report_phone AS phone, executive_report_time AS time, executive_report_last_sent_date AS "lastSentDate" FROM workspace_settings LIMIT 1`

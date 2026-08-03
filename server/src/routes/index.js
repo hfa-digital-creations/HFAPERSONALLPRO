@@ -22,6 +22,7 @@ import { automationActionsRouter } from './automationActions.routes.js';
 import { whatsappWebRouter } from './whatsappWeb.routes.js';
 import { whatsappWebInternalRouter } from './whatsappWebInternal.routes.js';
 import { trashRouter } from './trash.routes.js';
+import { serviceRateCardsRouter } from './serviceRateCard.routes.js';
 
 export const apiRouter = Router();
 
@@ -43,6 +44,7 @@ apiRouter.use('/hr', hrRouter);
 apiRouter.use('/system', systemRouter);
 apiRouter.use('/support', supportRouter);
 apiRouter.use('/trash', trashRouter);
+apiRouter.use('/service-rate-cards', serviceRateCardsRouter);
 apiRouter.use('/crm/meta', crmMetaRouter);
 apiRouter.use('/webhooks/meta', metaWebhookRouter);
 apiRouter.use('/notifications', notificationsRouter);

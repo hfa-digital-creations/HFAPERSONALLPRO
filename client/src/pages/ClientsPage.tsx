@@ -18,6 +18,7 @@ interface Client {
   city: string | null;
   ai_summary: string | null;
   ai_services_interested: string | null;
+  budget: string | null;
   status: 'lead' | 'active' | 'paused' | 'churned';
   source: string | null;
   next_follow_up_date: string | null;
@@ -251,6 +252,7 @@ export function ClientsPage() {
                 <th className="px-4 py-3">City</th>
                 <th className="px-4 py-3">Services</th>
                 <th className="px-4 py-3">Requirement</th>
+                <th className="px-4 py-3">Budget</th>
                 <th className="px-4 py-3">Follow-up</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3"></th>
@@ -259,14 +261,14 @@ export function ClientsPage() {
             <tbody>
               {isLoading && (
                 <tr>
-                  <td className="px-4 py-4 text-slate-500" colSpan={11}>
+                  <td className="px-4 py-4 text-slate-500" colSpan={12}>
                     Loading…
                   </td>
                 </tr>
               )}
               {!isLoading && filtered.length === 0 && (
                 <tr>
-                  <td className="px-4 py-4 text-slate-500" colSpan={11}>
+                  <td className="px-4 py-4 text-slate-500" colSpan={12}>
                     No clients match. {data?.clients.length === 0 && 'Add your first one above.'}
                   </td>
                 </tr>
@@ -302,6 +304,7 @@ export function ClientsPage() {
                   <td className="max-w-[240px] truncate px-4 py-3 text-slate-400" title={c.ai_summary || undefined}>
                     {c.ai_summary || '—'}
                   </td>
+                  <td className="px-4 py-3 text-slate-400">{c.budget || '—'}</td>
                   <td className="px-4 py-3">
                     {c.next_follow_up_date ? (
                       <span
