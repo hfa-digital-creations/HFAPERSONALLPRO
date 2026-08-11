@@ -57,4 +57,4 @@ whatsappWebRouter.get('/conversion-engine', getOverview);
 // which were adapted in place. Only their mount point moves here from
 // the deleted whatsapp.routes.js.
 whatsappWebRouter.get('/settings', getSettings);
-whatsappWebRouter.patch('/settings', requireRole('owner', 'admin'), updateSettings);
+whatsappWebRouter.patch('/settings', requireRole('super_admin', 'owner', 'admin'), updateSettings);

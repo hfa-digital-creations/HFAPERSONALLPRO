@@ -4,9 +4,13 @@ import { generateInvoiceFiles, computeTotals } from '../services/documents.servi
 import { indexDocument } from '../services/knowledge.service.js';
 import { streamObjectToResponse } from '../services/storage.service.js';
 import { fireAutomationEvent } from '../services/automationEvents.service.js';
+import { createProjectFromPaidInvoice } from '../services/projectAutoCreate.service.js';
+import { getOrCreateChatForClient, sendMessage } from '../services/whatsappWeb.service.js';
+import { notifyUser } from '../services/notification.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 import { softDelete } from '../services/trash.service.js';
+import { assertResourceOrgAccess, orgScopeSql, resolveOrgIdFromClient } from '../services/permissions.service.js';
 
 const itemSchema = z.object({
   description: z.string().min(1),
@@ -24,12 +28,14 @@ const invoiceSchema = z.object({
 });
 
 export const listInvoices = asyncHandler(async (req, res) => {
+  const scope = orgScopeSql(req.user, 1, 'i.organization_id');
   const { rows } = await query(
     `SELECT i.*, c.name AS client_name
      FROM invoices i
      LEFT JOIN clients c ON c.id = i.client_id
-     WHERE i.deleted_at IS NULL
-     ORDER BY i.created_at DESC`
+     WHERE i.deleted_at IS NULL ${scope.clause}
+     ORDER BY i.created_at DESC`,
+    scope.params
   );
   res.json({ invoices: rows });
 });
@@ -58,12 +64,16 @@ export async function createInvoiceRecord({ clientId, projectId, proposalId, ite
     const { rows } = await query('SELECT name FROM clients WHERE id = $1', [clientId]);
     clientName = rows[0]?.name ?? null;
   }
+  // Derived from the client, not a request — this is called from
+  // several non-HTTP entry points (WhatsApp AI quotations, proposal
+  // conversion, Razorpay webhooks) with no req.user to derive it from.
+  const organizationId = await resolveOrgIdFromClient(clientId);
 
   let invoice = await withTransaction(async (client) => {
     const invoiceNumber = await nextInvoiceNumber(client);
     const { rows } = await client.query(
-      `INSERT INTO invoices (client_id, project_id, proposal_id, invoice_number, items, subtotal, tax_rate, tax_amount, total_amount, due_date, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+      `INSERT INTO invoices (client_id, project_id, proposal_id, invoice_number, items, subtotal, tax_rate, tax_amount, total_amount, due_date, created_by, organization_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
        RETURNING *`,
       [
         clientId || null,
@@ -77,6 +87,7 @@ export async function createInvoiceRecord({ clientId, projectId, proposalId, ite
         total,
         dueDate || null,
         createdBy,
+        organizationId,
       ]
     );
     return rows[0];
@@ -119,17 +130,34 @@ export async function createInvoiceRecord({ clientId, projectId, proposalId, ite
 
 export const createInvoice = asyncHandler(async (req, res) => {
   const body = invoiceSchema.parse(req.body);
+  if (body.clientId) {
+    const clientOrgId = await resolveOrgIdFromClient(body.clientId);
+    assertResourceOrgAccess(req.user, clientOrgId);
+  }
   const invoice = await createInvoiceRecord({ ...body, createdBy: req.user.id });
   res.status(201).json({ invoice });
 });
 
-export const updateInvoiceStatus = asyncHandler(async (req, res) => {
-  const { status } = z.object({ status: z.enum(['unpaid', 'paid', 'overdue', 'cancelled']) }).parse(req.body);
-
+/**
+ * Shared by the manual status-change endpoint below and
+ * razorpayWebhook.controller.js — both need the exact same
+ * invoice+payments update and payment.received event, just triggered by
+ * a human clicking a button vs. a real gateway webhook confirming money
+ * actually moved. gateway/gatewayPaymentId are only set for the webhook
+ * path (a manual "mark paid" has no gateway payment behind it).
+ *
+ * Project auto-creation lives here (not just in the webhook controller)
+ * so a manually-marked payment — the direct UPI QR path, which has no
+ * webhook by design (see quotationPayment.service.js) — still gets the
+ * same "auto-create the project + starter sprint" behavior. Previously
+ * this only fired on the webhook path, a real gap for any payment that
+ * doesn't go through Razorpay's gateway.
+ */
+export async function markInvoicePaidRecord(invoiceId, { gateway, gatewayPaymentId } = {}) {
   const invoice = await withTransaction(async (client) => {
     const { rows } = await client.query(
-      `UPDATE invoices SET status = $2, updated_at = now() WHERE id = $1 RETURNING *`,
-      [req.params.id, status]
+      `UPDATE invoices SET status = 'paid', updated_at = now() WHERE id = $1 RETURNING *`,
+      [invoiceId]
     );
     if (!rows[0]) throw new ApiError(404, 'Invoice not found');
 
@@ -142,22 +170,102 @@ export const updateInvoiceStatus = asyncHandler(async (req, res) => {
     // automation event, since this endpoint had apparently never
     // actually been exercised this way before.
     await client.query(
-      `UPDATE payments SET status = $2::varchar, paid_at = CASE WHEN $2::varchar = 'paid' THEN now() ELSE paid_at END
+      `UPDATE payments SET status = 'paid'::varchar, paid_at = now(), gateway = COALESCE($2, gateway), gateway_payment_id = COALESCE($3, gateway_payment_id)
        WHERE invoice_id = $1`,
-      [req.params.id, status === 'unpaid' ? 'pending' : status]
+      [invoiceId, gateway || null, gatewayPaymentId || null]
     );
 
     return rows[0];
   });
 
+  fireAutomationEvent('payment.received', {
+    invoiceId: invoice.id,
+    invoiceNumber: invoice.invoice_number,
+    clientId: invoice.client_id,
+    amount: invoice.total_amount,
+  }).catch((err) => console.error('[automation-events] payment.received failed:', err.message));
+
+  // A dedicated, unambiguous "payment received" notification — the
+  // project-auto-creation one below is worded around the project, not
+  // the payment, and skips entirely once a client already has a project
+  // (a repeat invoice for an existing client would otherwise notify
+  // nobody that money actually came in).
+  const { rows: clientRows } = await query('SELECT name FROM clients WHERE id = $1', [invoice.client_id]);
+  const clientName = clientRows[0]?.name || null;
+  const { rows: adminRows } = await query(`SELECT id FROM users WHERE role IN ('super_admin', 'owner', 'admin') AND is_active = true`);
+  await Promise.all(
+    adminRows.map((u) =>
+      notifyUser(u.id, {
+        title: 'Payment received',
+        body: `${clientName || 'A client'} paid invoice ${invoice.invoice_number} (₹${Number(invoice.total_amount).toLocaleString('en-IN')}).`,
+        link: `/documents?tab=invoices`,
+      })
+    )
+  ).catch((err) => console.error('[invoices] payment-received notification failed:', err.message));
+
+  // Confirms to the CLIENT that their payment actually arrived — nothing
+  // did this before; the lead would otherwise never hear back after
+  // paying (no different for a Razorpay-webhook-confirmed payment or a
+  // manually-marked one, like the direct UPI QR path). Best-effort: a
+  // client with no WhatsApp-linkable phone, or the send itself failing,
+  // never blocks the payment from actually being recorded as paid.
+  if (invoice.client_id) {
+    try {
+      const { chat, account } = await getOrCreateChatForClient(invoice.client_id);
+      await sendMessage({
+        accountId: account.id,
+        chatId: chat.id,
+        body: `Payment received — thank you! 🎉 Invoice ${invoice.invoice_number} (₹${Number(invoice.total_amount).toLocaleString('en-IN')}) is marked paid, and we're getting started on your project right away.`,
+        senderType: 'ai',
+      });
+    } catch (err) {
+      console.error('[invoices] failed to send payment confirmation over WhatsApp:', err.message);
+    }
+  }
+
+  const project = await createProjectFromPaidInvoice(invoice).catch((err) => {
+    console.error('[invoices] auto-project-creation failed:', err.message);
+    return null;
+  });
+  if (project) invoice.project_id = project.id;
+
+  return invoice;
+}
+
+async function assertInvoiceOrgAccess(req) {
+  const { rows } = await query('SELECT organization_id FROM invoices WHERE id = $1 AND deleted_at IS NULL', [req.params.id]);
+  if (!rows[0]) throw new ApiError(404, 'Invoice not found');
+  assertResourceOrgAccess(req.user, rows[0].organization_id);
+}
+
+export const updateInvoiceStatus = asyncHandler(async (req, res) => {
+  await assertInvoiceOrgAccess(req);
+  const { status } = z.object({ status: z.enum(['unpaid', 'paid', 'overdue', 'cancelled']) }).parse(req.body);
+
   if (status === 'paid') {
-    fireAutomationEvent('payment.received', {
-      invoiceId: invoice.id,
-      invoiceNumber: invoice.invoice_number,
-      clientId: invoice.client_id,
-      amount: invoice.total_amount,
-    }).catch((err) => console.error('[automation-events] payment.received failed:', err.message));
-  } else if (status === 'cancelled') {
+    const invoice = await markInvoicePaidRecord(req.params.id);
+    return res.json({ invoice });
+  }
+
+  const invoice = await withTransaction(async (client) => {
+    const { rows } = await client.query(
+      `UPDATE invoices SET status = $2, updated_at = now() WHERE id = $1 RETURNING *`,
+      [req.params.id, status]
+    );
+    if (!rows[0]) throw new ApiError(404, 'Invoice not found');
+
+    // 'paid' never reaches here — handled by markInvoicePaidRecord above
+    // — so this only ever sets 'pending'/'overdue'/'cancelled', never
+    // needs to touch paid_at.
+    await client.query(`UPDATE payments SET status = $2::varchar WHERE invoice_id = $1`, [
+      req.params.id,
+      status === 'unpaid' ? 'pending' : status,
+    ]);
+
+    return rows[0];
+  });
+
+  if (status === 'cancelled') {
     fireAutomationEvent('invoice.cancelled', {
       invoiceId: invoice.id,
       invoiceNumber: invoice.invoice_number,
@@ -172,6 +280,7 @@ export const downloadInvoice = asyncHandler(async (req, res) => {
   const { rows } = await query('SELECT * FROM invoices WHERE id = $1', [req.params.id]);
   const invoice = rows[0];
   if (!invoice) throw new ApiError(404, 'Invoice not found');
+  assertResourceOrgAccess(req.user, invoice.organization_id);
   if (!invoice.pdf_path) throw new ApiError(404, 'No PDF generated for this invoice');
 
   await streamObjectToResponse(invoice.pdf_path, res, {
@@ -184,6 +293,7 @@ export const deleteInvoice = asyncHandler(async (req, res) => {
   const { rows } = await query('SELECT * FROM invoices WHERE id = $1', [req.params.id]);
   const invoice = rows[0];
   if (!invoice) throw new ApiError(404, 'Invoice not found');
+  assertResourceOrgAccess(req.user, invoice.organization_id);
 
   // documents.invoice_id cascades the knowledge-base entry automatically
   // (Phase 2); payments.invoice_id and time_entries.invoice_id both

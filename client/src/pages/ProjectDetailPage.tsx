@@ -1,7 +1,7 @@
 import { type FormEvent, useEffect, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Plus, CalendarClock, Wallet, KanbanSquare, List, Calendar as CalendarIcon, Zap, BookOpen, Clock, Layers, GanttChartSquare, MessageSquare, PenTool, Trash2 } from 'lucide-react';
+import { ArrowLeft, Plus, CalendarClock, Wallet, KanbanSquare, List, Calendar as CalendarIcon, Zap, BookOpen, Clock, Layers, GanttChartSquare, MessageSquare, PenTool, Trash2, Users } from 'lucide-react';
 import { api } from '@/lib/api';
 import { confirmAction } from '@/store/confirm.store';
 import { useAiContextStore } from '@/store/aiContext.store';
@@ -19,6 +19,7 @@ import { SprintsView } from '@/components/projects/SprintsView';
 import { TimelineView } from '@/components/projects/TimelineView';
 import { ChatView } from '@/components/projects/ChatView';
 import { WhiteboardView } from '@/components/projects/WhiteboardView';
+import { TeamView } from '@/components/projects/TeamView';
 import type { Task } from '@/components/projects/taskTypes';
 
 interface Project {
@@ -44,6 +45,7 @@ const VIEWS = [
   { key: 'timeline' as const, label: 'Timeline', icon: GanttChartSquare },
   { key: 'chat' as const, label: 'Chat', icon: MessageSquare },
   { key: 'whiteboard' as const, label: 'Whiteboard', icon: PenTool },
+  { key: 'team' as const, label: 'Team', icon: Users },
 ];
 
 function money(value: string | null) {
@@ -69,6 +71,7 @@ export function ProjectDetailPage() {
     | 'timeline'
     | 'chat'
     | 'whiteboard'
+    | 'team'
   >('board');
 
   const { data: project } = useQuery<{ project: Project }>({
@@ -292,6 +295,7 @@ export function ProjectDetailPage() {
       {view === 'timeline' && id && <TimelineView projectId={id} />}
       {view === 'chat' && id && <ChatView projectId={id} />}
       {view === 'whiteboard' && id && <WhiteboardView projectId={id} />}
+      {view === 'team' && id && <TeamView projectId={id} />}
 
       {selectedTaskId && <TaskDrawer taskId={selectedTaskId} onClose={() => setSelectedTaskId(null)} />}
     </div>

@@ -5,6 +5,7 @@ import { ApiError } from '../utils/apiError.js';
 import { generateLeadInsights } from '../services/aiLeadInsights.service.js';
 import { fireAutomationEvent } from '../services/automationEvents.service.js';
 import { softDelete } from '../services/trash.service.js';
+import { isSuperAdmin, assertResourceOrgAccess, orgScopeSql } from '../services/permissions.service.js';
 
 const clientSchema = z.object({
   name: z.string().min(1).max(150),
@@ -37,17 +38,23 @@ const CLIENT_COLUMN_MAP = {
 };
 
 export const listClients = asyncHandler(async (req, res) => {
+  const scope = orgScopeSql(req.user, 1, 'c.organization_id');
   const { rows } = await query(
     `SELECT c.*, u.name AS owner_name
      FROM clients c
      LEFT JOIN users u ON u.id = c.owner_id
-     WHERE c.deleted_at IS NULL
-     ORDER BY c.created_at DESC`
+     WHERE c.deleted_at IS NULL ${scope.clause}
+     ORDER BY c.created_at DESC`,
+    scope.params
   );
   res.json({ clients: rows });
 });
 
 export const getClient = asyncHandler(async (req, res) => {
+  const { rows: orgCheckRows } = await query('SELECT organization_id FROM clients WHERE id = $1 AND deleted_at IS NULL', [req.params.id]);
+  if (!orgCheckRows[0]) throw new ApiError(404, 'Client not found');
+  assertResourceOrgAccess(req.user, orgCheckRows[0].organization_id);
+
   const [client, activities, projects, proposals, invoices, meetings] = await Promise.all([
     query(
       `SELECT c.*, u.name AS owner_name FROM clients c LEFT JOIN users u ON u.id = c.owner_id WHERE c.id = $1 AND c.deleted_at IS NULL`,
@@ -88,11 +95,28 @@ export const getClient = asyncHandler(async (req, res) => {
   });
 });
 
+// Never trust an organizationId from the request body for a non-super-admin
+// — always derive it from the authenticated user's own organization. A
+// super admin has no organization of their own, so they must specify one
+// explicitly (e.g. when creating a client on an org's behalf).
+function resolveCreateOrgId(req) {
+  if (isSuperAdmin(req.user.role)) {
+    const orgId = req.body.organizationId;
+    if (!orgId) throw new ApiError(400, 'organizationId is required (super admin has no default organization)');
+    return orgId;
+  }
+  if (!req.user.organizationId) {
+    throw new ApiError(403, 'Your account is not assigned to an organization yet — ask a super admin to assign one.');
+  }
+  return req.user.organizationId;
+}
+
 export const createClient = asyncHandler(async (req, res) => {
   const body = clientSchema.parse(req.body);
+  const organizationId = resolveCreateOrgId(req);
   const { rows } = await query(
-    `INSERT INTO clients (name, company, email, phone, status, notes, address, city, website, source, next_follow_up_date, owner_id, budget)
-     VALUES ($1, $2, $3, $4, COALESCE($5, 'lead'), $6, $7, $8, $9, $10, $11, $12, $13)
+    `INSERT INTO clients (name, company, email, phone, status, notes, address, city, website, source, next_follow_up_date, owner_id, budget, organization_id)
+     VALUES ($1, $2, $3, $4, COALESCE($5, 'lead'), $6, $7, $8, $9, $10, $11, $12, $13, $14)
      RETURNING *`,
     [
       body.name,
@@ -108,6 +132,7 @@ export const createClient = asyncHandler(async (req, res) => {
       body.nextFollowUpDate || null,
       req.user.id,
       body.budget || null,
+      organizationId,
     ]
   );
 
@@ -124,7 +149,14 @@ export const createClient = asyncHandler(async (req, res) => {
   res.status(201).json({ client: rows[0] });
 });
 
+async function assertClientOrgAccess(req) {
+  const { rows } = await query('SELECT organization_id FROM clients WHERE id = $1 AND deleted_at IS NULL', [req.params.id]);
+  if (!rows[0]) throw new ApiError(404, 'Client not found');
+  assertResourceOrgAccess(req.user, rows[0].organization_id);
+}
+
 export const updateClient = asyncHandler(async (req, res) => {
+  await assertClientOrgAccess(req);
   const body = clientSchema.partial().parse(req.body);
   const fields = Object.keys(body);
   if (fields.length === 0) throw new ApiError(400, 'No fields to update');
@@ -159,6 +191,7 @@ export const updateClient = asyncHandler(async (req, res) => {
 });
 
 export const deleteClient = asyncHandler(async (req, res) => {
+  await assertClientOrgAccess(req);
   // payments.client_id is ON DELETE SET NULL (same reasoning as
   // invoices.controller.js#deleteInvoice — paid history should survive
   // a deleted client), but a still-pending/overdue payment orphaned
@@ -181,6 +214,7 @@ const activitySchema = z.object({
 });
 
 export const createActivity = asyncHandler(async (req, res) => {
+  await assertClientOrgAccess(req);
   const body = activitySchema.parse(req.body);
   const { rows } = await query(
     `INSERT INTO client_activities (client_id, type, content, created_by) VALUES ($1, $2, $3, $4) RETURNING *`,
@@ -195,6 +229,7 @@ export const createActivity = asyncHandler(async (req, res) => {
 // rethrown as-is rather than mislabeled as an AI failure.
 export const generateInsights = asyncHandler(async (req, res, next) => {
   try {
+    await assertClientOrgAccess(req);
     const client = await generateLeadInsights(req.params.id, req.user.id);
     res.json({ client });
   } catch (err) {

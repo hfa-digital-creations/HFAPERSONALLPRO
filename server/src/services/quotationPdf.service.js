@@ -109,6 +109,7 @@ export async function renderQuotationPdf({
   budgetNote,
   projectTimeline,
   deliverables,
+  discountPercent,
   contactPhone,
 }) {
   const pdfDoc = await PDFDocument.create();
@@ -361,12 +362,23 @@ export async function renderQuotationPdf({
   // GST is workspace-toggleable (Settings > GST) — when it's off,
   // taxRate/taxAmount are both 0 and subtotal === total, so showing a
   // "Subtotal" and a "Tax (0%)" row identical to the Total below would
-  // just be noise; skip straight to Total in that case.
+  // just be noise; skip straight to Total in that case (unless a
+  // discount also applies, which still needs Subtotal shown to make
+  // sense of it).
   const gstApplied = Number(taxRate) > 0;
-  if (gstApplied) {
+  const discountApplied = Number(discountPercent) > 0;
+  const discountAmount = discountApplied ? Math.round(Number(subtotal) * (Number(discountPercent) / 100) * 100) / 100 : 0;
+  if (gstApplied || discountApplied) {
     page.drawText('Subtotal', { x: totalsLabelX, y, size: 10, font: regular, color: GRAY });
     drawMoney(formatAmount(subtotal), cols.total, y, { size: 10 });
     y -= 18;
+  }
+  if (discountApplied) {
+    page.drawText(`Discount (${discountPercent}%)`, { x: totalsLabelX, y, size: 10, font: regular, color: GRAY });
+    drawMoney(`-${formatAmount(discountAmount)}`, cols.total, y, { size: 10 });
+    y -= 18;
+  }
+  if (gstApplied) {
     page.drawText(`Tax (${taxRate}%)`, { x: totalsLabelX, y, size: 10, font: regular, color: GRAY });
     drawMoney(formatAmount(taxAmount), cols.total, y, { size: 10 });
     y -= 22;
@@ -388,9 +400,15 @@ export async function renderQuotationPdf({
   // otherwise a plan mixing a one-time build with a 3-month retainer
   // would double-count the retainer into one lump "advance".
   {
+    // Same discount % the Investment Summary above already applied to the
+    // grand total gets applied here too, uniformly across one-time and
+    // monthly figures — otherwise a negotiated-down quotation's advance/
+    // balance/per-month numbers wouldn't actually add back up to the
+    // discounted Total shown just above them.
+    const discountFactor = discountApplied ? 1 - Number(discountPercent) / 100 : 1;
     const monthlyItems = items.filter((item) => /monthly/i.test(item.description));
     const oneTimeItems = items.filter((item) => !/monthly/i.test(item.description));
-    const oneTimeSubtotal = oneTimeItems.reduce((s, item) => s + Number(item.quantity) * Number(item.unitPrice), 0);
+    const oneTimeSubtotal = oneTimeItems.reduce((s, item) => s + Number(item.quantity) * Number(item.unitPrice), 0) * discountFactor;
     const oneTimeTotal = Math.round(oneTimeSubtotal * (1 + Number(taxRate) / 100) * 100) / 100;
 
     drawSectionHeading('Payment Schedule');
@@ -416,7 +434,7 @@ export async function renderQuotationPdf({
       });
       y -= 17;
       for (const item of monthlyItems) {
-        const perMonth = Math.round(Number(item.unitPrice) * (1 + Number(taxRate) / 100) * 100) / 100;
+        const perMonth = Math.round(Number(item.unitPrice) * discountFactor * (1 + Number(taxRate) / 100) * 100) / 100;
         const label = String(item.description).replace(/\s*\(Monthly x\d+\)/i, '');
         checkPageBreak(15);
         const [firstLine] = wrapText(label, regular, 9.5, cols.total - MARGIN - 90);

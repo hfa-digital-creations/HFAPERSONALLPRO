@@ -1,4 +1,5 @@
 import { verifyAccessToken } from '../services/token.service.js';
+import { isFeatureEnabledForUser } from '../services/featureAccess.service.js';
 import { ApiError } from '../utils/apiError.js';
 
 export function requireAuth(req, res, next) {
@@ -10,7 +11,7 @@ export function requireAuth(req, res, next) {
   const token = header.slice('Bearer '.length);
   try {
     const payload = verifyAccessToken(token);
-    req.user = { id: payload.sub, role: payload.role, email: payload.email };
+    req.user = { id: payload.sub, role: payload.role, email: payload.email, organizationId: payload.organizationId ?? null };
     next();
   } catch {
     next(new ApiError(401, 'Access token is invalid or expired'));
@@ -23,5 +24,24 @@ export function requireRole(...roles) {
       return next(new ApiError(403, 'You do not have permission to perform this action'));
     }
     next();
+  };
+}
+
+// Gates an entire module (e.g. the whole /api/crm router) behind a super
+// admin's per-user feature toggle. Must run after requireAuth. A DB read
+// per request, same cost class as any other per-request authorization
+// check in this app — the table is tiny (only rows for explicitly
+// disabled features exist).
+export function requireFeature(featureKey) {
+  return async (req, res, next) => {
+    try {
+      const enabled = await isFeatureEnabledForUser(req.user.id, req.user.role, featureKey);
+      if (!enabled) {
+        return next(new ApiError(403, 'This feature has been disabled for your account'));
+      }
+      next();
+    } catch (err) {
+      next(err);
+    }
   };
 }

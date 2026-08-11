@@ -11,7 +11,11 @@ import { getIo } from '../sockets/index.js';
 // deliver), now driving whatsapp_web_chats/whatsapp_web_messages instead
 // of whatsapp_conversations/whatsapp_messages, and calling
 // whatsappWeb.service.js#sendMessage instead of the Graph API.
-const HANDOFF_KEYWORDS = /\b(contract|legal|lawsuit|sue|refund|chargeback|discount|lowest price|negotiate|custom quote|cancel my)\b/i;
+// "discount"/"lowest price"/"negotiate" deliberately removed — those are
+// now handled automatically by the negotiate_quotation_price tool (a
+// capped, one-time 2% discount) rather than forcing an immediate human
+// handoff before the AI even gets a turn to use that tool.
+const HANDOFF_KEYWORDS = /\b(contract|legal|lawsuit|sue|refund|chargeback|custom quote|cancel my)\b/i;
 
 async function getRecentMessages(chatId, limit = 20) {
   const { rows } = await query(
@@ -53,7 +57,10 @@ export async function deliverQuotation(chatId, proposal) {
   if (!chat) throw new Error('Chat not found for quotation delivery');
 
   const filename = `${proposal.title.replace(/[^a-z0-9]+/gi, '-').slice(0, 60)}.pdf`;
-  const caption = `Here's your detailed quotation, ${proposal.title.replace(/^Quotation for /, '')}! Take a look and let us know if you have any questions. 😊`;
+  const caption =
+    Number(proposal.discount_percent) > 0
+      ? `Here's your updated quotation with a ${proposal.discount_percent}% discount applied, ${proposal.title.replace(/^Quotation for /, '')}! Take a look and let us know if you have any questions. 😊`
+      : `Here's your detailed quotation, ${proposal.title.replace(/^Quotation for /, '')}! Take a look and let us know if you have any questions. 😊`;
   const mode = await getQuotationSendMode();
 
   if (mode === 'auto_send') {

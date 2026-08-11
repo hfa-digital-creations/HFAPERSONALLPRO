@@ -63,23 +63,29 @@ import {
   getSprintBurndown,
 } from '../controllers/sprints.controller.js';
 import { requireAuth } from '../middleware/auth.js';
+import { requirePermission } from '../services/permissions.service.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
 
 export const projectsRouter = Router();
 
 projectsRouter.use(requireAuth);
-projectsRouter.get('/', listProjects);
-projectsRouter.post('/', createProject);
-projectsRouter.get('/:id', getProject);
-projectsRouter.patch('/:id', updateProject);
-projectsRouter.delete('/:id', deleteProject);
+// Only the primary projects/tasks CRUD is gated by the granular
+// resource.action permission catalog (see config/permissions.js) — the
+// many project sub-resources below (docs, chat, whiteboard, timesheets,
+// epics, sprints, checklists) stay governed by the coarser 'projects'
+// feature toggle only, consistent with this phase's "core modules" scope.
+projectsRouter.get('/', requirePermission('projects', 'view'), listProjects);
+projectsRouter.post('/', requirePermission('projects', 'create'), createProject);
+projectsRouter.get('/:id', requirePermission('projects', 'view'), getProject);
+projectsRouter.patch('/:id', requirePermission('projects', 'edit'), updateProject);
+projectsRouter.delete('/:id', requirePermission('projects', 'delete'), deleteProject);
 
-projectsRouter.get('/:projectId/tasks', listTasks);
-projectsRouter.post('/:projectId/tasks', createTask);
-projectsRouter.patch('/tasks/:id', updateTask);
-projectsRouter.get('/tasks/:id', getTaskDetail);
-projectsRouter.delete('/tasks/:id', deleteTask);
+projectsRouter.get('/:projectId/tasks', requirePermission('tasks', 'view'), listTasks);
+projectsRouter.post('/:projectId/tasks', requirePermission('tasks', 'create'), createTask);
+projectsRouter.patch('/tasks/:id', requirePermission('tasks', 'edit'), updateTask);
+projectsRouter.get('/tasks/:id', requirePermission('tasks', 'view'), getTaskDetail);
+projectsRouter.delete('/tasks/:id', requirePermission('tasks', 'delete'), deleteTask);
 projectsRouter.post('/tasks/:id/checklists', createChecklist);
 projectsRouter.post('/tasks/checklists/:checklistId/items', addChecklistItem);
 projectsRouter.patch('/tasks/checklist-items/:itemId', toggleChecklistItem);

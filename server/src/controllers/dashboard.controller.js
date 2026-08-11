@@ -1,5 +1,7 @@
 import { query } from '../config/db.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
+import { ApiError } from '../utils/apiError.js';
+import { isSuperAdmin } from '../services/permissions.service.js';
 
 // Every added field below is a real, directly computable query against
 // tables this app already has, following the same "one aggregation
@@ -313,5 +315,103 @@ export const getHrDashboard = asyncHandler(async (req, res) => {
       totalMonthlySalary: salary.total,
       avgSalary: Number(salary.avg),
     },
+  });
+});
+
+// The ADMIN dashboard (spec section 11) — deliberately built only from
+// the resources this phase actually organization-scoped (users, clients,
+// projects, tasks) rather than reusing getDashboardSummary's much wider
+// revenue/marketing/HR aggregation, which isn't org-scoped and would
+// either leak cross-org data or need those modules retrofitted too (out
+// of this phase's "core modules" scope — see 070_organizations_rbac.sql).
+export const getOrgDashboard = asyncHandler(async (req, res) => {
+  // A super admin may "switch into" any organization's dashboard; an
+  // admin can only ever see their own, regardless of what's in the
+  // query string — never trust a client-supplied organizationId for a
+  // non-super-admin.
+  const organizationId = isSuperAdmin(req.user.role) ? req.query.organizationId : req.user.organizationId;
+  if (!organizationId) throw new ApiError(400, 'organizationId is required');
+
+  const { rows: orgRows } = await query('SELECT id, name, status FROM organizations WHERE id = $1', [organizationId]);
+  if (!orgRows[0]) throw new ApiError(404, 'Organization not found');
+
+  const [employeeCounts, projectCounts, taskCounts, recentActivity] = await Promise.all([
+    query(
+      `SELECT
+         COUNT(*) FILTER (WHERE role = 'employee') AS total,
+         COUNT(*) FILTER (WHERE role = 'employee' AND is_active) AS active,
+         COUNT(*) FILTER (WHERE role = 'employee' AND NOT is_active) AS inactive
+       FROM users WHERE organization_id = $1`,
+      [organizationId]
+    ),
+    query(
+      `SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE status = 'active') AS active
+       FROM projects WHERE organization_id = $1 AND deleted_at IS NULL`,
+      [organizationId]
+    ),
+    query(
+      `SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE status = 'done') AS done
+       FROM tasks WHERE organization_id = $1 AND deleted_at IS NULL`,
+      [organizationId]
+    ),
+    query(
+      `SELECT a.id, a.type, a.content, a.created_at, c.name AS client_name
+       FROM client_activities a
+       JOIN clients c ON c.id = a.client_id
+       WHERE c.organization_id = $1
+       ORDER BY a.created_at DESC LIMIT 10`,
+      [organizationId]
+    ),
+  ]);
+
+  res.json({
+    organization: orgRows[0],
+    employees: {
+      total: Number(employeeCounts.rows[0].total),
+      active: Number(employeeCounts.rows[0].active),
+      inactive: Number(employeeCounts.rows[0].inactive),
+    },
+    projects: { total: Number(projectCounts.rows[0].total), active: Number(projectCounts.rows[0].active) },
+    tasks: { total: Number(taskCounts.rows[0].total), done: Number(taskCounts.rows[0].done) },
+    recentActivity: recentActivity.rows,
+  });
+});
+
+// The EMPLOYEE dashboard (spec section 11) — "My Tasks / My Projects",
+// scoped to the caller by assignee_id / project_members, not by
+// organization_id (an employee only ever sees their own work regardless
+// of role, so no super-admin "view as" branch is needed here).
+export const getMyDashboard = asyncHandler(async (req, res) => {
+  const [myTasks, myProjects, recentActivity] = await Promise.all([
+    query(
+      `SELECT t.id, t.title, t.status, t.priority, t.due_date, p.name AS project_name
+       FROM tasks t
+       JOIN projects p ON p.id = t.project_id
+       WHERE t.assignee_id = $1 AND t.deleted_at IS NULL AND t.status <> 'done'
+       ORDER BY t.due_date ASC NULLS LAST LIMIT 15`,
+      [req.user.id]
+    ),
+    query(
+      `SELECT p.id, p.name, p.status
+       FROM project_members pm
+       JOIN projects p ON p.id = pm.project_id
+       WHERE pm.user_id = $1 AND p.deleted_at IS NULL
+       ORDER BY p.created_at DESC`,
+      [req.user.id]
+    ),
+    query(
+      `SELECT t.id, t.title, t.status, t.updated_at, p.name AS project_name
+       FROM tasks t
+       JOIN projects p ON p.id = t.project_id
+       WHERE t.assignee_id = $1 AND t.deleted_at IS NULL
+       ORDER BY t.updated_at DESC LIMIT 10`,
+      [req.user.id]
+    ),
+  ]);
+
+  res.json({
+    myTasks: myTasks.rows,
+    myProjects: myProjects.rows,
+    recentActivity: recentActivity.rows,
   });
 });

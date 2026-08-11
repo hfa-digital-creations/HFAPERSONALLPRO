@@ -19,7 +19,7 @@ export function SettingsPage() {
     onSuccess: (data) => setUser(data.user),
   });
 
-  const isAdmin = user?.role === 'owner' || user?.role === 'admin';
+  const isAdmin = user?.role === 'super_admin' || user?.role === 'owner' || user?.role === 'admin';
 
   const { data: waSettings } = useQuery<{
     whatsappAutonomyMode: 'draft_and_approve' | 'fully_autonomous';

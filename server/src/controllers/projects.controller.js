@@ -10,6 +10,35 @@ import { fireAutomationEvent } from '../services/automationEvents.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 import { softDelete } from '../services/trash.service.js';
+import { isSuperAdmin, assertResourceOrgAccess, orgScopeSql } from '../services/permissions.service.js';
+
+// Never trust an organizationId from the request body for a non-super-admin
+// — always derive it from the authenticated user's own organization.
+function resolveCreateOrgId(req) {
+  if (isSuperAdmin(req.user.role)) {
+    const orgId = req.body.organizationId;
+    if (!orgId) throw new ApiError(400, 'organizationId is required (super admin has no default organization)');
+    return orgId;
+  }
+  if (!req.user.organizationId) {
+    throw new ApiError(403, 'Your account is not assigned to an organization yet — ask a super admin to assign one.');
+  }
+  return req.user.organizationId;
+}
+
+async function assertProjectOrgAccess(req, idParam = 'id') {
+  const { rows } = await query('SELECT organization_id FROM projects WHERE id = $1 AND deleted_at IS NULL', [req.params[idParam]]);
+  if (!rows[0]) throw new ApiError(404, 'Project not found');
+  assertResourceOrgAccess(req.user, rows[0].organization_id);
+  return rows[0].organization_id;
+}
+
+async function assertTaskOrgAccess(req, idParam = 'id') {
+  const { rows } = await query('SELECT organization_id, project_id FROM tasks WHERE id = $1 AND deleted_at IS NULL', [req.params[idParam]]);
+  if (!rows[0]) throw new ApiError(404, 'Task not found');
+  assertResourceOrgAccess(req.user, rows[0].organization_id);
+  return rows[0];
+}
 
 const projectSchema = z.object({
   clientId: z.string().uuid().optional().nullable(),
@@ -23,19 +52,22 @@ const projectSchema = z.object({
 });
 
 export const listProjects = asyncHandler(async (req, res) => {
+  const scope = orgScopeSql(req.user, 1, 'p.organization_id');
   const { rows } = await query(
     `SELECT p.*, c.name AS client_name,
        (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id AND t.deleted_at IS NULL) AS task_count,
        (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id AND t.status = 'done' AND t.deleted_at IS NULL) AS done_task_count
      FROM projects p
      LEFT JOIN clients c ON c.id = p.client_id
-     WHERE p.deleted_at IS NULL
-     ORDER BY p.created_at DESC`
+     WHERE p.deleted_at IS NULL ${scope.clause}
+     ORDER BY p.created_at DESC`,
+    scope.params
   );
   res.json({ projects: rows });
 });
 
 export const getProject = asyncHandler(async (req, res) => {
+  await assertProjectOrgAccess(req);
   const { rows } = await query(
     `SELECT p.*, c.name AS client_name FROM projects p
      LEFT JOIN clients c ON c.id = p.client_id
@@ -48,9 +80,10 @@ export const getProject = asyncHandler(async (req, res) => {
 
 export const createProject = asyncHandler(async (req, res) => {
   const body = projectSchema.parse(req.body);
+  const organizationId = resolveCreateOrgId(req);
   const { rows } = await query(
-    `INSERT INTO projects (client_id, name, description, status, budget, start_date, due_date, hourly_rate)
-     VALUES ($1, $2, $3, COALESCE($4, 'planning'), $5, $6, $7, $8)
+    `INSERT INTO projects (client_id, name, description, status, budget, start_date, due_date, hourly_rate, organization_id)
+     VALUES ($1, $2, $3, COALESCE($4, 'planning'), $5, $6, $7, $8, $9)
      RETURNING *`,
     [
       body.clientId || null,
@@ -61,12 +94,14 @@ export const createProject = asyncHandler(async (req, res) => {
       body.startDate || null,
       body.dueDate || null,
       body.hourlyRate || null,
+      organizationId,
     ]
   );
   res.status(201).json({ project: rows[0] });
 });
 
 export const updateProject = asyncHandler(async (req, res) => {
+  await assertProjectOrgAccess(req);
   const body = projectSchema.partial().parse(req.body);
   const columnMap = {
     clientId: 'client_id',
@@ -112,6 +147,7 @@ export const updateProject = asyncHandler(async (req, res) => {
 });
 
 export const deleteProject = asyncHandler(async (req, res) => {
+  await assertProjectOrgAccess(req);
   const deleted = await softDelete('project', req.params.id);
   if (!deleted) throw new ApiError(404, 'Project not found');
   res.status(204).send();
@@ -133,6 +169,7 @@ const taskSchema = z.object({
 });
 
 export const listTasks = asyncHandler(async (req, res) => {
+  await assertProjectOrgAccess(req, 'projectId');
   const { rows } = await query(
     `SELECT t.*, u.name AS assignee_name,
        (SELECT COUNT(*)::int FROM tasks st WHERE st.parent_task_id = t.id AND st.deleted_at IS NULL) AS subtask_count,
@@ -147,10 +184,11 @@ export const listTasks = asyncHandler(async (req, res) => {
 });
 
 export const createTask = asyncHandler(async (req, res) => {
+  const organizationId = await assertProjectOrgAccess(req, 'projectId');
   const body = taskSchema.parse(req.body);
   const { rows } = await query(
-    `INSERT INTO tasks (project_id, title, description, status, priority, assignee_id, parent_task_id, start_date, due_date, time_estimate_minutes, epic_id, sprint_id, story_points)
-     VALUES ($1, $2, $3, COALESCE($4, 'todo'), COALESCE($5, 'medium'), $6, $7, $8, $9, $10, $11, $12, $13)
+    `INSERT INTO tasks (project_id, title, description, status, priority, assignee_id, parent_task_id, start_date, due_date, time_estimate_minutes, epic_id, sprint_id, story_points, organization_id)
+     VALUES ($1, $2, $3, COALESCE($4, 'todo'), COALESCE($5, 'medium'), $6, $7, $8, $9, $10, $11, $12, $13, $14)
      RETURNING *`,
     [
       req.params.projectId,
@@ -166,6 +204,7 @@ export const createTask = asyncHandler(async (req, res) => {
       body.epicId || null,
       body.sprintId || null,
       body.storyPoints ?? null,
+      organizationId,
     ]
   );
   const task = rows[0];
@@ -187,6 +226,7 @@ export const createTask = asyncHandler(async (req, res) => {
 });
 
 export const updateTask = asyncHandler(async (req, res) => {
+  await assertTaskOrgAccess(req);
   const body = taskSchema.partial().parse(req.body);
   const columnMap = {
     title: 'title',
@@ -242,6 +282,7 @@ export const updateTask = asyncHandler(async (req, res) => {
 });
 
 export const getTaskDetail = asyncHandler(async (req, res) => {
+  await assertTaskOrgAccess(req);
   const { rows: taskRows } = await query(
     `SELECT t.*, u.name AS assignee_name, p.name AS project_name
      FROM tasks t
@@ -318,6 +359,7 @@ export async function deleteTaskRecord(taskId) {
 }
 
 export const deleteTask = asyncHandler(async (req, res) => {
+  await assertTaskOrgAccess(req);
   await deleteTaskRecord(req.params.id);
   res.status(204).send();
 });
@@ -407,6 +449,7 @@ export const removeTaskDependency = asyncHandler(async (req, res) => {
 });
 
 export const listAutomationRules = asyncHandler(async (req, res) => {
+  await assertProjectOrgAccess(req, 'projectId');
   const { rows } = await query(
     `SELECT * FROM automation_rules WHERE (project_id = $1 OR project_id IS NULL) AND deleted_at IS NULL ORDER BY created_at DESC`,
     [req.params.projectId]
@@ -423,6 +466,7 @@ const automationRuleSchema = z.object({
 });
 
 export const createAutomationRule = asyncHandler(async (req, res) => {
+  await assertProjectOrgAccess(req, 'projectId');
   const body = automationRuleSchema.parse(req.body);
   const { rows } = await query(
     `INSERT INTO automation_rules (project_id, name, trigger_type, trigger_value, action_type, action_value, created_by)
@@ -457,6 +501,7 @@ export const deleteAutomationRule = asyncHandler(async (req, res) => {
 });
 
 export const listAutomationRuns = asyncHandler(async (req, res) => {
+  await assertProjectOrgAccess(req, 'projectId');
   // Scoped by the triggering task's actual project, not the rule's
   // project_id — a global (project_id IS NULL) rule that fired for a task
   // in a different project shouldn't show up in this project's run log.
@@ -473,6 +518,7 @@ export const listAutomationRuns = asyncHandler(async (req, res) => {
 });
 
 export const getProjectTimeline = asyncHandler(async (req, res) => {
+  await assertProjectOrgAccess(req, 'projectId');
   const [tasks, dependencies] = await Promise.all([
     query(
       `SELECT t.id, t.title, t.status, t.priority, t.start_date, t.due_date, u.name AS assignee_name

@@ -7,12 +7,13 @@ import {
   deleteInvoice,
 } from '../controllers/invoices.controller.js';
 import { requireAuth } from '../middleware/auth.js';
+import { requirePermission } from '../services/permissions.service.js';
 
 export const invoicesRouter = Router();
 
 invoicesRouter.use(requireAuth);
-invoicesRouter.get('/', listInvoices);
-invoicesRouter.post('/', createInvoice);
-invoicesRouter.patch('/:id/status', updateInvoiceStatus);
-invoicesRouter.get('/:id/download', downloadInvoice);
-invoicesRouter.delete('/:id', deleteInvoice);
+invoicesRouter.get('/', requirePermission('invoices', 'view'), listInvoices);
+invoicesRouter.post('/', requirePermission('invoices', 'create'), createInvoice);
+invoicesRouter.patch('/:id/status', requirePermission('invoices', 'edit'), updateInvoiceStatus);
+invoicesRouter.get('/:id/download', requirePermission('invoices', 'view'), downloadInvoice);
+invoicesRouter.delete('/:id', requirePermission('invoices', 'delete'), deleteInvoice);

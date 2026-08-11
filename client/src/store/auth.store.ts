@@ -1,13 +1,20 @@
 import { create } from 'zustand';
 
+export type PermissionResource = 'organizations' | 'users' | 'clients' | 'projects' | 'tasks' | 'invoices' | 'proposals' | 'deals';
+export type PermissionAction = 'view' | 'create' | 'edit' | 'delete';
+export type PermissionGrid = Record<PermissionResource, Record<PermissionAction, boolean>>;
+
 export interface AuthUser {
   id: string;
   name: string;
   email: string;
-  role: 'owner' | 'admin' | 'employee';
+  role: 'super_admin' | 'owner' | 'admin' | 'employee';
+  organization_id: string | null;
   avatar_url: string | null;
   wake_word: string;
   email_notifications_enabled: boolean;
+  disabledFeatures?: string[];
+  permissions?: PermissionGrid;
 }
 
 interface AuthState {

@@ -75,7 +75,7 @@ export const addClientActivity = asyncHandler(async (req, res) => {
 const notifySchema = z
   .object({
     userId: z.string().uuid().optional(),
-    role: z.enum(['owner', 'admin', 'employee']).optional(),
+    role: z.enum(['super_admin', 'owner', 'admin', 'employee']).optional(),
     title: z.string().min(1),
     body: z.string().optional(),
     link: z.string().optional(),

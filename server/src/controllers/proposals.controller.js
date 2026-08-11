@@ -7,6 +7,7 @@ import { createInvoiceRecord } from './invoices.controller.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 import { softDelete } from '../services/trash.service.js';
+import { assertResourceOrgAccess, orgScopeSql, resolveOrgIdFromClient } from '../services/permissions.service.js';
 
 const itemSchema = z.object({
   description: z.string().min(1),
@@ -24,12 +25,14 @@ const proposalSchema = z.object({
 });
 
 export const listProposals = asyncHandler(async (req, res) => {
+  const scope = orgScopeSql(req.user, 1, 'p.organization_id');
   const { rows } = await query(
     `SELECT p.*, c.name AS client_name
      FROM proposals p
      LEFT JOIN clients c ON c.id = p.client_id
-     WHERE p.deleted_at IS NULL
-     ORDER BY p.created_at DESC`
+     WHERE p.deleted_at IS NULL ${scope.clause}
+     ORDER BY p.created_at DESC`,
+    scope.params
   );
   res.json({ proposals: rows });
 });
@@ -69,9 +72,14 @@ export async function createProposalRecord({
     clientPhone = rows[0]?.phone ?? null;
   }
 
+  // Derived from the client, not a request — createProposalRecord is
+  // called from the WhatsApp AI quotation flow and deal conversion with
+  // no req.user to derive it from, same reasoning as invoices.
+  const organizationId = await resolveOrgIdFromClient(clientId);
+
   const { rows } = await query(
-    `INSERT INTO proposals (client_id, project_id, deal_id, title, items, subtotal, tax_rate, tax_amount, total_amount, notes, created_by, source, whatsapp_web_chat_id, requirement_narrative, client_budget, budget_fit, budget_note, project_timeline, deliverables)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+    `INSERT INTO proposals (client_id, project_id, deal_id, title, items, subtotal, tax_rate, tax_amount, total_amount, notes, created_by, source, whatsapp_web_chat_id, requirement_narrative, client_budget, budget_fit, budget_note, project_timeline, deliverables, organization_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
      RETURNING *`,
     [
       clientId || null,
@@ -93,6 +101,7 @@ export async function createProposalRecord({
       budgetNote,
       projectTimeline,
       JSON.stringify(deliverables || []),
+      organizationId,
     ]
   );
   let proposal = rows[0];
@@ -123,11 +132,22 @@ export async function createProposalRecord({
 
 export const createProposal = asyncHandler(async (req, res) => {
   const body = proposalSchema.parse(req.body);
+  if (body.clientId) {
+    const clientOrgId = await resolveOrgIdFromClient(body.clientId);
+    assertResourceOrgAccess(req.user, clientOrgId);
+  }
   const proposal = await createProposalRecord({ ...body, createdBy: req.user.id });
   res.status(201).json({ proposal });
 });
 
+async function assertProposalOrgAccess(req) {
+  const { rows } = await query('SELECT organization_id FROM proposals WHERE id = $1 AND deleted_at IS NULL', [req.params.id]);
+  if (!rows[0]) throw new ApiError(404, 'Proposal not found');
+  assertResourceOrgAccess(req.user, rows[0].organization_id);
+}
+
 export const updateProposalStatus = asyncHandler(async (req, res) => {
+  await assertProposalOrgAccess(req);
   const { status } = z.object({ status: z.enum(['draft', 'sent', 'accepted', 'rejected']) }).parse(req.body);
   const { rows } = await query(
     `UPDATE proposals SET status = $2, updated_at = now() WHERE id = $1 RETURNING *`,
@@ -168,6 +188,7 @@ export async function convertProposalToInvoiceRecord(proposalId, userId) {
 }
 
 export const convertProposalToInvoice = asyncHandler(async (req, res) => {
+  await assertProposalOrgAccess(req);
   const { invoice } = await convertProposalToInvoiceRecord(req.params.id, req.user.id);
   res.status(201).json({ invoice });
 });
@@ -182,6 +203,7 @@ export const downloadProposal = asyncHandler(async (req, res) => {
   const { rows } = await query('SELECT * FROM proposals WHERE id = $1', [req.params.id]);
   const proposal = rows[0];
   if (!proposal) throw new ApiError(404, 'Proposal not found');
+  assertResourceOrgAccess(req.user, proposal.organization_id);
 
   const objectKey = format === 'pdf' ? proposal.pdf_path : proposal.docx_path;
   if (!objectKey) throw new ApiError(404, `No ${format} generated for this proposal`);
@@ -196,6 +218,7 @@ export const deleteProposal = asyncHandler(async (req, res) => {
   const { rows } = await query('SELECT * FROM proposals WHERE id = $1', [req.params.id]);
   const proposal = rows[0];
   if (!proposal) throw new ApiError(404, 'Proposal not found');
+  assertResourceOrgAccess(req.user, proposal.organization_id);
 
   await softDelete('proposal', req.params.id);
 

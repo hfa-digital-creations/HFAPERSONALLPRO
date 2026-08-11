@@ -5,6 +5,7 @@ import { fireAutomationEvent } from '../services/automationEvents.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 import { softDelete } from '../services/trash.service.js';
+import { isSuperAdmin, assertResourceOrgAccess, orgScopeSql, resolveOrgIdFromClient } from '../services/permissions.service.js';
 
 export const listPipelines = asyncHandler(async (req, res) => {
   const { rows: pipelines } = await query('SELECT * FROM pipelines ORDER BY is_default DESC, name ASC');
@@ -19,26 +20,29 @@ export const listPipelines = asyncHandler(async (req, res) => {
 });
 
 export const listDeals = asyncHandler(async (req, res) => {
-  const pipelineFilter = req.query.pipelineId ? 'AND d.pipeline_id = $1' : '';
   const params = req.query.pipelineId ? [req.query.pipelineId] : [];
+  const pipelineFilter = req.query.pipelineId ? 'AND d.pipeline_id = $1' : '';
+  const scope = orgScopeSql(req.user, params.length + 1, 'd.organization_id');
 
   const { rows } = await query(
     `SELECT d.*, c.name AS client_name, s.name AS stage_name, s.probability_pct, s.is_won, s.is_lost
      FROM deals d
      LEFT JOIN clients c ON c.id = d.client_id
      JOIN pipeline_stages s ON s.id = d.stage_id
-     WHERE d.deleted_at IS NULL ${pipelineFilter}
+     WHERE d.deleted_at IS NULL ${pipelineFilter} ${scope.clause}
      ORDER BY d.created_at DESC`,
-    params
+    [...params, ...scope.params]
   );
   res.json({ deals: rows });
 });
 
 export const getPipelineSummary = asyncHandler(async (req, res) => {
+  const scope = orgScopeSql(req.user, 1, 'd.organization_id');
   const { rows } = await query(
     `SELECT d.value, s.probability_pct, s.is_won, s.is_lost
      FROM deals d JOIN pipeline_stages s ON s.id = d.stage_id
-     WHERE d.deleted_at IS NULL`
+     WHERE d.deleted_at IS NULL ${scope.clause}`,
+    scope.params
   );
 
   const openDeals = rows.filter((r) => !r.is_won && !r.is_lost);
@@ -72,9 +76,20 @@ const dealSchema = z.object({
 
 export const createDeal = asyncHandler(async (req, res) => {
   const body = dealSchema.parse(req.body);
+
+  // Same derive-from-client rule as invoices/proposals: a deal without a
+  // client (rare, but the schema allows it) falls back to the creating
+  // user's own organization instead of being left org-less.
+  let organizationId = body.clientId ? await resolveOrgIdFromClient(body.clientId) : null;
+  if (body.clientId) assertResourceOrgAccess(req.user, organizationId);
+  if (!organizationId) {
+    if (isSuperAdmin(req.user.role)) throw new ApiError(400, 'organizationId could not be derived — set clientId, or create this deal from within an organization context.');
+    organizationId = req.user.organizationId;
+  }
+
   const { rows } = await query(
-    `INSERT INTO deals (client_id, pipeline_id, stage_id, title, value, expected_close_date, notes, owner_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    `INSERT INTO deals (client_id, pipeline_id, stage_id, title, value, expected_close_date, notes, owner_id, organization_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
      RETURNING *`,
     [
       body.clientId || null,
@@ -85,6 +100,7 @@ export const createDeal = asyncHandler(async (req, res) => {
       body.expectedCloseDate || null,
       body.notes || null,
       req.user.id,
+      organizationId,
     ]
   );
   res.status(201).json({ deal: rows[0] });
@@ -101,7 +117,14 @@ const COLUMN_MAP = {
   notes: 'notes',
 };
 
+async function assertDealOrgAccess(req) {
+  const { rows } = await query('SELECT organization_id FROM deals WHERE id = $1 AND deleted_at IS NULL', [req.params.id]);
+  if (!rows[0]) throw new ApiError(404, 'Deal not found');
+  assertResourceOrgAccess(req.user, rows[0].organization_id);
+}
+
 export const updateDeal = asyncHandler(async (req, res) => {
+  await assertDealOrgAccess(req);
   const body = dealUpdateSchema.parse(req.body);
   const fields = Object.keys(body);
   if (fields.length === 0) throw new ApiError(400, 'No fields to update');
@@ -142,6 +165,7 @@ export const updateDeal = asyncHandler(async (req, res) => {
 });
 
 export const deleteDeal = asyncHandler(async (req, res) => {
+  await assertDealOrgAccess(req);
   const deleted = await softDelete('deal', req.params.id);
   if (!deleted) throw new ApiError(404, 'Deal not found');
   res.status(204).send();
@@ -184,6 +208,7 @@ export async function createProposalFromDealRecord(dealId, userId) {
 }
 
 export const createProposalFromDeal = asyncHandler(async (req, res) => {
+  await assertDealOrgAccess(req);
   const { proposal } = await createProposalFromDealRecord(req.params.id, req.user.id);
   res.status(201).json({ proposal });
 });

@@ -130,4 +130,19 @@ export const env = {
     serviceUrl: process.env.WHATSAPP_WEB_SERVICE_URL || 'http://localhost:3100',
     serviceApiKey: process.env.WHATSAPP_WEB_SERVICE_API_KEY || null,
   },
+
+  // Razorpay — genuinely not configured in this environment (no real
+  // merchant/API account exists here yet, see razorpayPayments.service.js's
+  // own comment). All null by default, same "optional integration"
+  // convention as email/search above: the feature built on top of this
+  // (the WhatsApp payment-link flow) checks isRazorpayConfigured() and
+  // degrades to notifying a human instead of fabricating a fake payment
+  // link. Unlike Zoho's OAuth refresh-token dance, Razorpay auth is a
+  // static key_id/key_secret pair used as HTTP Basic Auth on every
+  // request — no token refresh flow to build.
+  razorpay: {
+    keyId: process.env.RAZORPAY_KEY_ID || null,
+    keySecret: process.env.RAZORPAY_KEY_SECRET || null,
+    webhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || null,
+  },
 };

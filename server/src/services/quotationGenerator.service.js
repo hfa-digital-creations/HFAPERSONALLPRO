@@ -51,7 +51,7 @@ async function hasExistingAiQuotation(clientId) {
 }
 
 async function notifyAdmins(title, body, link) {
-  const { rows } = await query(`SELECT id FROM users WHERE role IN ('owner', 'admin') AND is_active = true`);
+  const { rows } = await query(`SELECT id FROM users WHERE role IN ('super_admin', 'owner', 'admin') AND is_active = true`);
   await Promise.all(rows.map((u) => notifyUser(u.id, { title, body, link })));
 }
 

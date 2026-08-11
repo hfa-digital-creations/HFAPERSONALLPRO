@@ -22,13 +22,17 @@ function getTransporter() {
 // attachments is optional and backward-compatible (existing callers
 // never pass it) — nodemailer's own attachment shape ([{filename,
 // content}], content as a Buffer), added for the Client Payment
-// Automation template's "email the receipt PDF" step.
-export async function sendEmail({ to, subject, text, attachments }) {
+// Automation template's "email the receipt PDF" step. html is likewise
+// optional and backward-compatible — nodemailer sends a multipart
+// message when both text and html are present (userInvite.service.js's
+// invite email is the first caller to pass it), falling back to
+// text-only for every existing caller that doesn't.
+export async function sendEmail({ to, subject, text, html, attachments }) {
   if (!env.email.host || !env.email.user || !env.email.pass) {
     return { sent: false, reason: 'SMTP not configured' };
   }
   try {
-    await getTransporter().sendMail({ from: env.email.from || env.email.user, to, subject, text, attachments });
+    await getTransporter().sendMail({ from: env.email.from || env.email.user, to, subject, text, html, attachments });
     return { sent: true };
   } catch (err) {
     return { sent: false, reason: err.message };

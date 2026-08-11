@@ -179,6 +179,51 @@ export const whatsappTools = [
     },
   },
   {
+    name: 'negotiate_quotation_price',
+    description:
+      "Call this the moment the lead pushes back on price after already receiving a quotation — says it's too expensive, asks for a discount, or wants to negotiate. Automatically applies a one-time 2% discount and re-sends the updated quotation PDF. This tool enforces the 2% cap itself — if the lead has already received their one discount, it tells you that instead of applying another, and you should explain the quality/value of the work rather than reducing the price further. Never call request_human_handoff just because a lead is negotiating on price — this tool handles it.",
+    parameters: { type: 'object', properties: {} },
+    handler: async (_args, ctx) => {
+      const { negotiateQuotationPrice } = await import('../../services/quotationNegotiation.service.js');
+      const result = await negotiateQuotationPrice(ctx.clientId, ctx.conversationId);
+      if (result.status === 'no_quotation') {
+        return { content: 'No quotation has been generated for this lead yet, so there is nothing to discount — do not claim a discount was applied.' };
+      }
+      if (result.status === 'already_discounted') {
+        return {
+          content: `A 2% discount was already applied to this lead's quotation (current total ₹${result.total.toLocaleString('en-IN')}). Do NOT reduce the price further or promise another discount. Instead, explain the quality and value of the work — what's included, the craftsmanship, the support — to justify the price as-is.`,
+        };
+      }
+      return {
+        content: `Applied a one-time 2% discount and sent the updated quotation PDF to the lead — new total is ₹${result.total.toLocaleString('en-IN')}. Let the lead know the updated quote is on its way with the discount applied.`,
+      };
+    },
+  },
+  {
+    name: 'confirm_quotation_and_request_payment',
+    description:
+      "Call this the moment the lead EXPLICITLY confirms they want to proceed with their quotation — e.g. \"yes let's go ahead\", \"ok I'll pay\", \"sounds good, how do I pay\", \"confirmed\". Do NOT call this for lukewarm interest or a question about the quotation — only a clear go-ahead. Converts the quotation to an invoice (safe to call more than once — it won't create a duplicate) and sends a real Razorpay payment link over WhatsApp. If payment collection isn't connected yet, it notifies a team member instead so the lead's confirmation is never silently dropped — tell the lead a team member will share payment details shortly in that case, don't claim a link was sent when it wasn't.",
+    parameters: { type: 'object', properties: {} },
+    handler: async (_args, ctx) => {
+      const { confirmQuotationAndRequestPayment } = await import('../../services/quotationPayment.service.js');
+      const result = await confirmQuotationAndRequestPayment(ctx.clientId, ctx.conversationId);
+      if (result.status === 'no_quotation') {
+        return { content: 'No quotation has been generated for this lead yet — there is nothing to confirm. Do not claim a payment link was sent.' };
+      }
+      if (result.status === 'not_configured' || result.status === 'link_failed') {
+        return {
+          content: `Payment could not be collected automatically right now (invoice ${result.invoiceNumber}, ₹${result.total.toLocaleString('en-IN')}). A team member has been notified and will share payment details directly. Tell the lead a team member will follow up shortly with payment details — do NOT say a payment link was sent.`,
+        };
+      }
+      if (result.status === 'already_sent') {
+        return { content: `A payment link was already sent for this invoice (₹${result.total.toLocaleString('en-IN')}). Remind the lead to check their WhatsApp for it rather than sending a new one.` };
+      }
+      return {
+        content: `Sent a real Razorpay payment link over WhatsApp for invoice ${result.invoiceNumber}, ₹${result.total.toLocaleString('en-IN')}. Let the lead know it's on its way and that work begins right after payment.`,
+      };
+    },
+  },
+  {
     name: 'request_human_handoff',
     description:
       'Call this when the conversation requires a legal commitment, custom pricing outside standard offerings, a contract, refund, or legal matter, or any other high-risk decision you should not make on your own. Hands the conversation off to a human team member — do not continue negotiating after calling this.',

@@ -16,26 +16,36 @@ import {
   Search,
   UserSquare2,
   LifeBuoy,
+  ShieldCheck,
+  Building2,
 } from 'lucide-react';
+import { useAuthStore } from '@/store/auth.store';
+import { isSuperAdmin as checkIsSuperAdmin } from '@/lib/rbac';
 
+// featureKey is null for items that can never be disabled per-user
+// (Dashboard/Settings/Super Admin) — see server/src/config/features.js.
 const NAV_ITEMS = [
-  { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/crm', label: 'CRM', icon: Users },
-  { to: '/support', label: 'Support', icon: LifeBuoy },
-  { to: '/projects', label: 'Projects', icon: KanbanSquare },
-  { to: '/finance', label: 'Finance', icon: Wallet },
-  { to: '/hr', label: 'HR', icon: UserSquare2 },
-  { to: '/marketing', label: 'Marketing', icon: Megaphone },
-  { to: '/research', label: 'Research', icon: Search },
-  { to: '/website', label: 'Website', icon: Globe },
-  { to: '/analytics', label: 'Analytics', icon: BarChart3 },
-  { to: '/knowledge', label: 'Knowledge', icon: BookOpen },
-  { to: '/documents', label: 'Documents', icon: FileText },
-  { to: '/automation', label: 'Automation', icon: Workflow },
-  { to: '/settings', label: 'Settings', icon: Settings },
+  { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true, featureKey: null as string | null },
+  { to: '/crm', label: 'CRM', icon: Users, featureKey: 'crm' },
+  { to: '/support', label: 'Support', icon: LifeBuoy, featureKey: 'support' },
+  { to: '/projects', label: 'Projects', icon: KanbanSquare, featureKey: 'projects' },
+  { to: '/finance', label: 'Finance', icon: Wallet, featureKey: 'finance' },
+  { to: '/hr', label: 'HR', icon: UserSquare2, featureKey: 'hr' },
+  { to: '/marketing', label: 'Marketing', icon: Megaphone, featureKey: 'marketing' },
+  { to: '/research', label: 'Research', icon: Search, featureKey: 'research' },
+  { to: '/website', label: 'Website', icon: Globe, featureKey: 'website' },
+  { to: '/analytics', label: 'Analytics', icon: BarChart3, featureKey: 'analytics' },
+  { to: '/knowledge', label: 'Knowledge', icon: BookOpen, featureKey: 'knowledge' },
+  { to: '/documents', label: 'Documents', icon: FileText, featureKey: 'documents' },
+  { to: '/automation', label: 'Automation', icon: Workflow, featureKey: 'automation' },
+  { to: '/settings', label: 'Settings', icon: Settings, featureKey: null },
 ];
 
 export function Sidebar({ isMobileOpen, setIsMobileOpen }: { isMobileOpen: boolean; setIsMobileOpen: (v: boolean) => void }) {
+  const user = useAuthStore((s) => s.user);
+  const disabled = new Set(user?.disabledFeatures ?? []);
+  const visibleItems = NAV_ITEMS.filter((item) => !item.featureKey || !disabled.has(item.featureKey));
+  const isSuperAdmin = checkIsSuperAdmin(user);
   return (
     <aside
       className={clsx(
@@ -54,7 +64,7 @@ export function Sidebar({ isMobileOpen, setIsMobileOpen }: { isMobileOpen: boole
       </div>
 
       <nav className="scrollbar-thin flex-1 overflow-y-auto px-3 py-2">
-        {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
+        {visibleItems.map(({ to, label, icon: Icon, end }) => (
           <NavLink
             key={to}
             to={to}
@@ -89,6 +99,42 @@ export function Sidebar({ isMobileOpen, setIsMobileOpen }: { isMobileOpen: boole
             )}
           </NavLink>
         ))}
+
+        {isSuperAdmin && (
+          <NavLink
+            to="/organizations"
+            onClick={() => setIsMobileOpen(false)}
+            className={({ isActive }) =>
+              clsx(
+                'relative mt-2 flex items-center gap-3 rounded-lg border border-orange-500/20 px-3 py-2 text-sm transition-colors',
+                isActive
+                  ? 'text-accent-hover bg-accent/15'
+                  : 'text-orange-400/80 hover:bg-surface-raised hover:text-orange-300'
+              )
+            }
+          >
+            <Building2 size={18} />
+            Organizations
+          </NavLink>
+        )}
+
+        {isSuperAdmin && (
+          <NavLink
+            to="/super-admin"
+            onClick={() => setIsMobileOpen(false)}
+            className={({ isActive }) =>
+              clsx(
+                'relative mt-2 flex items-center gap-3 rounded-lg border border-orange-500/20 px-3 py-2 text-sm transition-colors',
+                isActive
+                  ? 'text-accent-hover bg-accent/15'
+                  : 'text-orange-400/80 hover:bg-surface-raised hover:text-orange-300'
+              )
+            }
+          >
+            <ShieldCheck size={18} />
+            Super Admin
+          </NavLink>
+        )}
       </nav>
     </aside>
   );

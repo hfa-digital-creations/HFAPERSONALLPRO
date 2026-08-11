@@ -5,7 +5,7 @@ import { query } from '../config/db.js';
 
 export function signAccessToken(user) {
   return jwt.sign(
-    { sub: user.id, role: user.role, email: user.email },
+    { sub: user.id, role: user.role, email: user.email, organizationId: user.organization_id ?? user.organizationId ?? null },
     env.jwt.accessSecret,
     { expiresIn: env.jwt.accessExpiresIn }
   );
@@ -55,7 +55,7 @@ export async function rotateRefreshToken(oldToken) {
   const tokenHash = hashToken(oldToken);
 
   const { rows } = await query(
-    `SELECT rt.id, rt.user_id, rt.expires_at, rt.revoked_at, u.email, u.role
+    `SELECT rt.id, rt.user_id, rt.expires_at, rt.revoked_at, u.email, u.role, u.organization_id
      FROM refresh_tokens rt
      JOIN users u ON u.id = rt.user_id
      WHERE rt.token_hash = $1`,
@@ -75,7 +75,7 @@ export async function rotateRefreshToken(oldToken) {
   }
 
   const newRefreshToken = await issueRefreshToken(record.user_id);
-  const accessToken = signAccessToken({ id: record.user_id, role: record.role, email: record.email });
+  const accessToken = signAccessToken({ id: record.user_id, role: record.role, email: record.email, organization_id: record.organization_id });
 
   return { accessToken, refreshToken: newRefreshToken, userId: record.user_id };
 }
