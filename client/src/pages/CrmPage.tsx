@@ -1,24 +1,16 @@
-import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { Users, IndianRupee, Facebook, MessageCircle, Bot } from 'lucide-react';
+import { useUrlTab } from '@/lib/useUrlTab';
+import { Users, IndianRupee, Facebook, MessageCircle, Bot, Megaphone } from 'lucide-react';
 import { ClientsPage } from '@/pages/ClientsPage';
 import { DealsBoard } from '@/pages/DealsBoard';
 import { MetaAdsTab } from '@/components/crm/MetaAdsTab';
 import { WhatsAppWebTab } from '@/components/crm/WhatsAppWebTab';
 import { ConversionEngineTab } from '@/components/crm/ConversionEngineTab';
+import { CampaignsTab } from '@/components/crm/CampaignsTab';
 
-type CrmTab = 'contacts' | 'deals' | 'meta' | 'whatsapp-web' | 'conversion-engine';
+type CrmTab = 'contacts' | 'deals' | 'meta' | 'whatsapp-web' | 'conversion-engine' | 'campaigns';
 
 export function CrmPage() {
-  const [searchParams] = useSearchParams();
-  const [tab, setTab] = useState<CrmTab>('contacts');
-
-  useEffect(() => {
-    const requested = searchParams.get('tab');
-    if (requested === 'deals' || requested === 'meta' || requested === 'whatsapp-web' || requested === 'conversion-engine') {
-      setTab(requested);
-    }
-  }, [searchParams]);
+  const [tab, setTab] = useUrlTab<CrmTab>(['contacts', 'deals', 'meta', 'whatsapp-web', 'conversion-engine', 'campaigns'], 'contacts');
 
   return (
     <div className="space-y-6">
@@ -36,6 +28,7 @@ export function CrmPage() {
             // Cloud API channel still existed side by side, not anymore.
             { key: 'whatsapp-web', label: 'WhatsApp', icon: MessageCircle },
             { key: 'conversion-engine', label: 'Conversion Engine', icon: Bot },
+            { key: 'campaigns', label: 'Campaigns', icon: Megaphone },
           ] as const
         ).map(({ key, label, icon: Icon }) => (
           <button
@@ -59,6 +52,8 @@ export function CrmPage() {
         <MetaAdsTab />
       ) : tab === 'whatsapp-web' ? (
         <WhatsAppWebTab />
+      ) : tab === 'campaigns' ? (
+        <CampaignsTab />
       ) : (
         <ConversionEngineTab />
       )}

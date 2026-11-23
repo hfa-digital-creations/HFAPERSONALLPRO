@@ -4,7 +4,6 @@ import { query, withTransaction } from '../config/db.js';
 import { sendEmail } from './email.service.js';
 import { env } from '../config/env.js';
 import { ApiError } from '../utils/apiError.js';
-import { autoAssignUnassignedTasks } from './projectAutoCreate.service.js';
 
 const INVITE_TTL_DAYS = 7;
 
@@ -200,13 +199,9 @@ export async function acceptInvite(token, password) {
     return { ...user, __projectId: invite.project_id };
   });
 
-  const { __projectId: projectId, ...userFields } = user;
-  if (projectId) {
-    try {
-      await autoAssignUnassignedTasks(projectId);
-    } catch (err) {
-      console.error('[user-invite] auto-assign after invite-accept failed:', err.message);
-    }
-  }
+  // Per explicit policy: accepting a project invite never auto-assigns
+  // any of the project's tasks to the new member — an admin assigns
+  // work manually.
+  const { __projectId: _projectId, ...userFields } = user;
   return userFields;
 }

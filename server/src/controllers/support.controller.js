@@ -97,15 +97,77 @@ export const updateTicket = asyncHandler(async (req, res) => {
   const fields = Object.keys(body);
   if (fields.length === 0) throw new ApiError(400, 'No fields to update');
 
+  const { rows: beforeRows } = await query('SELECT status FROM support_tickets WHERE id = $1', [req.params.id]);
+  if (!beforeRows[0]) throw new ApiError(404, 'Ticket not found');
+  const previousStatus = beforeRows[0].status;
+
   const setClause = fields.map((f, i) => `${UPDATE_COLUMN_MAP[f]} = $${i + 2}`).join(', ');
   const values = fields.map((f) => body[f]);
+  // resolved_at is stamped here, not client-settable — set the moment a
+  // ticket first transitions INTO 'resolved' (spec: "resolution
+  // tracking"), and cleared if it's ever reopened, matching the meaning
+  // of the column (when it was last actually resolved, not a permanent
+  // historical marker once true).
+  const resolvedAtClause =
+    fields.includes('status') && body.status === 'resolved'
+      ? `, resolved_at = now()`
+      : fields.includes('status') && body.status !== 'resolved'
+      ? `, resolved_at = NULL`
+      : '';
 
   const { rows } = await query(
-    `UPDATE support_tickets SET ${setClause}, updated_at = now() WHERE id = $1 RETURNING *`,
+    `UPDATE support_tickets SET ${setClause}, updated_at = now()${resolvedAtClause} WHERE id = $1 RETURNING *`,
     [req.params.id, ...values]
   );
-  if (!rows[0]) throw new ApiError(404, 'Ticket not found');
-  res.json({ ticket: rows[0] });
+  const ticket = rows[0];
+
+  if (fields.includes('status') && ticket.status !== previousStatus) {
+    query('INSERT INTO ticket_status_history (ticket_id, from_status, to_status, changed_by) VALUES ($1, $2, $3, $4)', [
+      ticket.id,
+      previousStatus,
+      ticket.status,
+      req.user.id,
+    ]).catch((err) => console.error('[support] failed to log ticket status history:', err.message));
+  }
+
+  res.json({ ticket });
+});
+
+export const getTicketHistory = asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    `SELECT h.*, u.name AS changed_by_name FROM ticket_status_history h
+     LEFT JOIN users u ON u.id = h.changed_by
+     WHERE h.ticket_id = $1 ORDER BY h.changed_at ASC`,
+    [req.params.id]
+  );
+  res.json({ history: rows });
+});
+
+// Support reporting (spec section 8) — counts by status/priority, open
+// tickets by assignee, and average resolution time for tickets actually
+// resolved (resolved_at IS NOT NULL) — never counts a still-open ticket
+// toward the average, which would understate real resolution time.
+export const getReport = asyncHandler(async (req, res) => {
+  const [byStatus, byPriority, byAssignee, avgResolution] = await Promise.all([
+    query(`SELECT status, COUNT(*)::int AS count FROM support_tickets WHERE deleted_at IS NULL GROUP BY status`),
+    query(`SELECT priority, COUNT(*)::int AS count FROM support_tickets WHERE deleted_at IS NULL GROUP BY priority`),
+    query(
+      `SELECT u.id, u.name, COUNT(*)::int AS open_count FROM support_tickets t
+       JOIN users u ON u.id = t.assigned_to
+       WHERE t.deleted_at IS NULL AND t.status NOT IN ('resolved', 'closed')
+       GROUP BY u.id, u.name ORDER BY open_count DESC`
+    ),
+    query(
+      `SELECT AVG(EXTRACT(EPOCH FROM (resolved_at - created_at)) / 3600)::float AS avg_hours
+       FROM support_tickets WHERE deleted_at IS NULL AND resolved_at IS NOT NULL`
+    ),
+  ]);
+  res.json({
+    byStatus: byStatus.rows,
+    byPriority: byPriority.rows,
+    byAssignee: byAssignee.rows,
+    avgResolutionHours: avgResolution.rows[0]?.avg_hours ?? null,
+  });
 });
 
 export const deleteTicket = asyncHandler(async (req, res) => {

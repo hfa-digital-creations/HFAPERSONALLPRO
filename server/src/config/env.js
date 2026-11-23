@@ -57,13 +57,36 @@ export const env = {
     geminiChatModel: process.env.GEMINI_CHAT_MODEL || 'gemini-3.1-flash-lite',
     geminiEmbedModel: process.env.GEMINI_EMBED_MODEL || 'gemini-embedding-001',
     geminiLiveModel: process.env.GEMINI_LIVE_MODEL || 'gemini-3.1-flash-live-preview',
+    // Live voice assistant: one of Gemini's prebuilt voices (Kore, Aoede,
+    // Puck, Charon, Leda, ...) and how long a pause ends your turn — lower
+    // is snappier, higher interrupts you less mid-sentence.
+    geminiLiveVoice: process.env.GEMINI_LIVE_VOICE || 'Kore',
+    geminiLiveSilenceMs: Number(process.env.GEMINI_LIVE_SILENCE_MS) || 500,
   },
+
 
   // Optional — the Research Agent only performs live web search when this is
   // set (free tier: https://tavily.com). Without it, research requests
   // return an explanatory message instead of an LLM hallucinating results.
   search: {
     tavilyApiKey: process.env.TAVILY_API_KEY || null,
+  },
+
+  // Google PageSpeed Insights (SEO/performance/accessibility audit) —
+  // works keyless at a low, unauthenticated rate limit; set this to lift
+  // that limit for real usage. Free API, no billing account required —
+  // console.cloud.google.com > enable "PageSpeed Insights API" > API key.
+  seo: {
+    pagespeedApiKey: process.env.PAGESPEED_API_KEY || null,
+  },
+
+  // Google Safe Browsing Lookup API (link-safety check on inbound
+  // WhatsApp links) — free tier, 10k queries/day, no billing account
+  // required: console.cloud.google.com > enable "Safe Browsing API" >
+  // API key. No keyless tier exists for this one (unlike PageSpeed), so
+  // the check is skipped entirely — never guessed at — until this is set.
+  safeBrowsing: {
+    apiKey: process.env.SAFE_BROWSING_API_KEY || null,
   },
 
   // Optional — the CRM's Meta Ads module only works once these are set (a

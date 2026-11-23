@@ -51,13 +51,14 @@ async function deletePreviousKnowledgeEntry(knowledgeDocumentId) {
 async function indexProjectDoc(doc, projectId, previousKnowledgeDocumentId) {
   await deletePreviousKnowledgeEntry(previousKnowledgeDocumentId);
 
-  const { rows } = await query('SELECT name, client_id FROM projects WHERE id = $1', [projectId]);
+  const { rows } = await query('SELECT name, client_id, organization_id FROM projects WHERE id = $1', [projectId]);
   const project = rows[0];
   const indexed = await indexDocument({
     title: `Doc: ${doc.title} (${project?.name || 'project'})`,
     kind: 'other',
     clientId: project?.client_id || null,
     createdBy: doc.created_by,
+    organizationId: project?.organization_id || null,
     content: `${doc.title}\n\n${doc.content}`,
   });
 

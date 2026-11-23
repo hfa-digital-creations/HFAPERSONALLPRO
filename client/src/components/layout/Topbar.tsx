@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { LogOut, Sun, Moon, Bell, Menu, Trash2 } from 'lucide-react';
+import { LogOut, Sun, Moon, Bell, Menu, Trash2, Building2, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/store/auth.store';
+import { useViewAsOrgStore } from '@/store/viewAsOrg.store';
+import { isSuperAdmin, isAdmin } from '@/lib/rbac';
 import { api } from '@/lib/api';
 import { disconnectSocket } from '@/lib/socket';
 import { useNotifications, type AppNotification } from '@/hooks/useNotifications';
@@ -25,6 +27,7 @@ function timeAgo(iso: string) {
 
 export function Topbar({ toggleMobileSidebar }: { toggleMobileSidebar: () => void }) {
   const { user, clearSession } = useAuthStore();
+  const { organizationId: viewAsOrgId, organizationName: viewAsOrgName, clearViewAsOrg } = useViewAsOrgStore();
   const navigate = useNavigate();
   // index.html hardcodes class="dark" on <html> for the pre-login pages
   // (no Topbar mounted yet to apply a theme). Default here must match, or
@@ -59,6 +62,7 @@ export function Topbar({ toggleMobileSidebar }: { toggleMobileSidebar: () => voi
     } finally {
       disconnectSocket();
       clearSession();
+      clearViewAsOrg();
       navigate('/login');
     }
   }
@@ -83,15 +87,31 @@ export function Topbar({ toggleMobileSidebar }: { toggleMobileSidebar: () => voi
             {greeting()}, <span className="text-slate-100">{user?.name}</span>
           </p>
         </div>
+        {viewAsOrgId && (
+          <button
+            onClick={() => {
+              clearViewAsOrg();
+              navigate('/super-admin');
+            }}
+            className="flex items-center gap-2 rounded-full border border-orange-500/30 bg-orange-500/10 px-3 py-1.5 text-xs text-orange-300 hover:bg-orange-500/20"
+            title="Exit — return to the Super Admin panel"
+          >
+            <Building2 size={13} />
+            Viewing as: <span className="font-semibold">{viewAsOrgName}</span>
+            <X size={13} />
+          </button>
+        )}
       </div>
       <div className="flex items-center gap-3">
-        <button
-          onClick={() => navigate('/trash')}
-          className="rounded-lg p-2 text-slate-400 hover:bg-surface-raised hover:text-slate-200 transition-colors"
-          title="Trash"
-        >
-          <Trash2 size={18} />
-        </button>
+        {(isSuperAdmin(user) || isAdmin(user)) && (
+          <button
+            onClick={() => navigate('/trash')}
+            className="rounded-lg p-2 text-slate-400 hover:bg-surface-raised hover:text-slate-200 transition-colors"
+            title="Trash"
+          >
+            <Trash2 size={18} />
+          </button>
+        )}
         <div className="relative" ref={notifRef}>
           <button
             onClick={() => setNotifOpen((o) => !o)}

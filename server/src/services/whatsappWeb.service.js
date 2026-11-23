@@ -299,6 +299,37 @@ export async function sendMediaMessage({ accountId, chatId, objectKey, filename,
   return message;
 }
 
+// Real interactive buttons (whatsapp-web.js's Buttons class), not a
+// plain-text fallback — see the whatsapp-web-service /send-buttons
+// handler's own comment for the real, documented caveat: WhatsApp's
+// backend doesn't reliably render these for non-Business-API senders
+// anymore, so "sent successfully" here is not proof the recipient saw
+// tappable buttons. `buttons` is a plain array of up to 3 short label
+// strings (WhatsApp's own limit).
+export async function sendButtonsMessage({ accountId, chatId, body, buttons, title, footer, senderType = 'ai' }) {
+  const { rows: chatRows } = await query(
+    `SELECT c.*, a.id AS account_id FROM whatsapp_web_chats c
+     JOIN whatsapp_web_accounts a ON a.id = c.whatsapp_web_account_id
+     WHERE c.id = $1 AND c.whatsapp_web_account_id = $2`,
+    [chatId, accountId]
+  );
+  const chat = chatRows[0];
+  if (!chat) throw new Error('Chat not found for this account');
+
+  const data = await sendViaWhatsAppWebService(accountId, '/send-buttons', { waChatId: chat.wa_chat_id, body, buttons, title, footer });
+
+  const { rows } = await query(
+    `INSERT INTO whatsapp_web_messages (chat_id, wa_message_id, direction, sender_type, message_type, body, status)
+     VALUES ($1, $2, 'outbound', $3, 'text', $4, 'sent') RETURNING *`,
+    [chatId, data.waMessageId || null, senderType, `${body}\n${buttons.map((b) => `[${b}]`).join(' ')}`]
+  );
+  const message = rows[0];
+
+  await query(`UPDATE whatsapp_web_chats SET last_message_at = now(), last_outbound_at = now() WHERE id = $1`, [chatId]);
+  getIo()?.emit('crm:whatsapp-web-message', { message, chatId });
+  return message;
+}
+
 // For the automation action (POST /automation/actions/whatsapp-web/send)
 // — an n8n workflow knows a phone number, not one of this app's own chat
 // ids, and may be messaging a contact who has never texted this number
@@ -339,6 +370,32 @@ export async function getAutomationDefaultAccount() {
     throw new Error('No WhatsApp Web number is set as the automation default — connect one and mark it as default first.');
   }
   return rows[0];
+}
+
+// Shared by every best-effort automation send in the billing/quotation
+// paths (payment links, subscription checkout links, payment-success
+// receipts): if the first attempt fails, keep retrying in the background
+// — deliberately NOT awaited by callers, so an HTTP response never blocks
+// on WhatsApp being slow to recover — for up to 2 minutes before giving
+// up for good. Matches this app's existing "best-effort, log on failure"
+// stance; a caller that wants to report an immediate result should still
+// attempt one send itself first and only hand the retry off on failure.
+export function retryWhatsAppSend(sendFn, { label = 'whatsapp send', timeoutMs = 120000, intervalMs = 15000 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  (async () => {
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, Math.min(intervalMs, Math.max(0, deadline - Date.now()))));
+      try {
+        await sendFn();
+        console.log(`[whatsapp retry] ${label} succeeded on retry.`);
+        return;
+      } catch (err) {
+        if (Date.now() >= deadline) {
+          console.error(`[whatsapp retry] ${label} gave up after 2 minutes:`, err.message);
+        }
+      }
+    }
+  })();
 }
 
 export async function setAutomationDefaultAccount(accountId) {

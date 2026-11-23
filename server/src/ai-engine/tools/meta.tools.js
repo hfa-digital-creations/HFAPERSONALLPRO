@@ -1,4 +1,5 @@
 import { query } from '../../config/db.js';
+import { orgClause } from '../toolContext.js';
 import { fetchMetaLeadsDashboard } from '../../controllers/metaLeads.controller.js';
 import { fetchCampaignAnalytics } from '../../controllers/metaCampaigns.controller.js';
 import { getEmployeePerformanceReport } from '../../services/metaReports.service.js';
@@ -54,14 +55,17 @@ export const metaTools = [
     },
     handler: async (args) => {
       const limit = Math.min(Math.max(Number(args.limit) || 10, 1), 10);
+      const params = [args.campaignName || null, limit];
+      // meta_leads has no organization column — scope through the linked client.
+      const scope = orgClause('c.organization_id', params);
       const { rows } = await query(
         `SELECT l.full_name, l.email, l.phone, l.campaign_name, c.status AS client_status, COALESCE(l.created_time, l.synced_at) AS occurred_at
          FROM meta_leads l
          LEFT JOIN clients c ON c.id = l.client_id
-         WHERE ($1::text IS NULL OR l.campaign_name ILIKE '%' || $1 || '%')
+         WHERE ($1::text IS NULL OR l.campaign_name ILIKE '%' || $1 || '%')${scope}
          ORDER BY COALESCE(l.created_time, l.synced_at) DESC
          LIMIT $2`,
-        [args.campaignName || null, limit]
+        params
       );
       if (rows.length === 0) {
         return {

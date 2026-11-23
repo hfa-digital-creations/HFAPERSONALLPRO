@@ -81,6 +81,85 @@ export async function createPaymentLink({ invoice, clientName, clientPhone, desc
 }
 
 /**
+ * Real Razorpay Subscriptions API — separate from the Payment Links
+ * flow above (one-off invoices) — used for recurring per-organization
+ * billing (subscriptions.service.js). Three real, documented calls:
+ * a Plan (the billing template: amount + interval), a Customer (the
+ * organization being billed), and a Subscription (binds a customer to a
+ * plan and produces a checkout short_url the org completes payment
+ * authorization at — Razorpay's classic Subscriptions API doesn't take
+ * a customer_id directly on subscription creation; the payer's details
+ * are collected at that checkout page, same UX shape as a Payment Link).
+ */
+export async function createRazorpayPlan({ name, amountRupees, interval }) {
+  if (!isRazorpayConfigured()) throw new RazorpayNotConfiguredError();
+
+  const res = await fetch(`${API_BASE}/plans`, {
+    method: 'POST',
+    headers: { Authorization: authHeader(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      period: interval === 'yearly' ? 'yearly' : 'monthly',
+      interval: 1,
+      item: {
+        name,
+        amount: Math.round(Number(amountRupees) * 100),
+        currency: 'INR',
+        description: `HFA OS — ${name}`,
+      },
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.id) {
+    throw new Error(`Razorpay plan creation failed: ${data.error?.description || res.status}`);
+  }
+  return { razorpayPlanId: data.id };
+}
+
+// fail_existing: '0' makes Razorpay return the existing customer instead
+// of erroring when one already exists with the same email/contact —
+// documented Razorpay behavior, avoids this app having to maintain its
+// own "did we already create this customer" lookup.
+export async function createRazorpayCustomer({ name, email, phone }) {
+  if (!isRazorpayConfigured()) throw new RazorpayNotConfiguredError();
+
+  const res = await fetch(`${API_BASE}/customers`, {
+    method: 'POST',
+    headers: { Authorization: authHeader(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name,
+      email: email || undefined,
+      contact: phone || undefined,
+      fail_existing: '0',
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.id) {
+    throw new Error(`Razorpay customer creation failed: ${data.error?.description || res.status}`);
+  }
+  return { razorpayCustomerId: data.id };
+}
+
+export async function createRazorpaySubscription({ razorpayPlanId, totalCount, notes }) {
+  if (!isRazorpayConfigured()) throw new RazorpayNotConfiguredError();
+
+  const res = await fetch(`${API_BASE}/subscriptions`, {
+    method: 'POST',
+    headers: { Authorization: authHeader(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      plan_id: razorpayPlanId,
+      total_count: totalCount || 120, // ~10 years of monthly cycles — Razorpay requires a finite count, not "forever"
+      customer_notify: 1,
+      notes: notes || {},
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.id) {
+    throw new Error(`Razorpay subscription creation failed: ${data.error?.description || res.status}`);
+  }
+  return { razorpaySubscriptionId: data.id, checkoutUrl: data.short_url };
+}
+
+/**
  * Razorpay webhook signature verification, per Razorpay's own documented
  * convention: HMAC-SHA256 over the raw request body using the webhook
  * secret (the same string entered when registering the webhook in the

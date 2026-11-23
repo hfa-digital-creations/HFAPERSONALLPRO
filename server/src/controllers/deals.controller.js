@@ -5,7 +5,7 @@ import { fireAutomationEvent } from '../services/automationEvents.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 import { softDelete } from '../services/trash.service.js';
-import { isSuperAdmin, assertResourceOrgAccess, orgScopeSql, resolveOrgIdFromClient } from '../services/permissions.service.js';
+import { isSuperAdmin, assertResourceOrgAccess, orgScopeSql, resolveOrgIdFromClient, getEffectiveOrganizationId } from '../services/permissions.service.js';
 
 export const listPipelines = asyncHandler(async (req, res) => {
   const { rows: pipelines } = await query('SELECT * FROM pipelines ORDER BY is_default DESC, name ASC');
@@ -22,7 +22,7 @@ export const listPipelines = asyncHandler(async (req, res) => {
 export const listDeals = asyncHandler(async (req, res) => {
   const params = req.query.pipelineId ? [req.query.pipelineId] : [];
   const pipelineFilter = req.query.pipelineId ? 'AND d.pipeline_id = $1' : '';
-  const scope = orgScopeSql(req.user, params.length + 1, 'd.organization_id');
+  const scope = orgScopeSql(req, params.length + 1, 'd.organization_id');
 
   const { rows } = await query(
     `SELECT d.*, c.name AS client_name, s.name AS stage_name, s.probability_pct, s.is_won, s.is_lost
@@ -37,7 +37,7 @@ export const listDeals = asyncHandler(async (req, res) => {
 });
 
 export const getPipelineSummary = asyncHandler(async (req, res) => {
-  const scope = orgScopeSql(req.user, 1, 'd.organization_id');
+  const scope = orgScopeSql(req, 1, 'd.organization_id');
   const { rows } = await query(
     `SELECT d.value, s.probability_pct, s.is_won, s.is_lost
      FROM deals d JOIN pipeline_stages s ON s.id = d.stage_id
@@ -81,10 +81,12 @@ export const createDeal = asyncHandler(async (req, res) => {
   // client (rare, but the schema allows it) falls back to the creating
   // user's own organization instead of being left org-less.
   let organizationId = body.clientId ? await resolveOrgIdFromClient(body.clientId) : null;
-  if (body.clientId) assertResourceOrgAccess(req.user, organizationId);
+  if (body.clientId) assertResourceOrgAccess(req, organizationId);
   if (!organizationId) {
-    if (isSuperAdmin(req.user.role)) throw new ApiError(400, 'organizationId could not be derived — set clientId, or create this deal from within an organization context.');
-    organizationId = req.user.organizationId;
+    // "View as Organization" mode lets a super admin create a client-less
+    // deal directly inside the org they're viewing, same as a real admin.
+    organizationId = isSuperAdmin(req.user.role) ? getEffectiveOrganizationId(req) : req.user.organizationId;
+    if (!organizationId) throw new ApiError(400, 'organizationId could not be derived — set clientId, or create this deal from within an organization context.');
   }
 
   const { rows } = await query(
@@ -120,7 +122,7 @@ const COLUMN_MAP = {
 async function assertDealOrgAccess(req) {
   const { rows } = await query('SELECT organization_id FROM deals WHERE id = $1 AND deleted_at IS NULL', [req.params.id]);
   if (!rows[0]) throw new ApiError(404, 'Deal not found');
-  assertResourceOrgAccess(req.user, rows[0].organization_id);
+  assertResourceOrgAccess(req, rows[0].organization_id);
 }
 
 export const updateDeal = asyncHandler(async (req, res) => {

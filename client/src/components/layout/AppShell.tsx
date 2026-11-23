@@ -1,9 +1,12 @@
 import { useOutlet, useLocation } from 'react-router-dom';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { getSocket } from '@/lib/socket';
+import { toast } from '@/store/toast.store';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { Toaster } from '@/components/ui/Toaster';
 import { DataBackground } from '@/components/ui/DataBackground';
 import { CustomCursor } from '@/components/ui/CustomCursor';
 import { AiWidget } from '@/components/ai/AiWidget';
@@ -12,6 +15,16 @@ export function AppShell() {
   const location = useLocation();
   const outlet = useOutlet();
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+  // An AI code fix finished (Settings → System health) — tell the user wherever they are.
+  useEffect(() => {
+    const socket = getSocket();
+    if (!socket) return;
+    const onDone = (e: { status: string; message: string }) => (e.status === 'succeeded' ? toast.success(e.message) : toast.error(e.message));
+    socket.on('code-fix:done', onDone);
+    return () => {
+      socket.off('code-fix:done', onDone);
+    };
+  }, []);
   return (
     <div className="relative flex h-screen bg-background overflow-hidden">
       {/* Animated Data Background */}
@@ -44,6 +57,7 @@ export function AppShell() {
         </main>
       </div>
       <ConfirmDialog />
+      <Toaster />
       <AiWidget />
     </div>
   );

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Users, Briefcase, FileText } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Card } from '@/components/ui/Card';
+import { AdminDashboard } from '@/pages/DashboardPage';
 
 interface OrgUser {
   id: string;
@@ -36,8 +37,8 @@ export function OrganizationDetailPage() {
   return (
     <div className="space-y-6">
       <div>
-        <Link to="/organizations" className="mb-2 inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-300">
-          <ArrowLeft size={12} /> Organizations
+        <Link to="/super-admin" className="mb-2 inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-300">
+          <ArrowLeft size={12} /> Super Admin
         </Link>
         <h1 className="text-xl font-semibold text-slate-100">{organization.name}</h1>
         <span
@@ -71,6 +72,11 @@ export function OrganizationDetailPage() {
             <p className="text-xs text-slate-500">Invoices</p>
           </div>
         </Card>
+      </div>
+
+      <div>
+        <h2 className="mb-3 text-sm font-semibold text-slate-200">Full Dashboard — as this organization's admin sees it</h2>
+        {id && <AdminDashboard organizationId={id} showHeading={false} />}
       </div>
 
       <Card>

@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/store/auth.store';
 import { connectSocket } from '@/lib/socket';
@@ -76,13 +76,6 @@ export function LoginPage() {
             {loading ? 'Signing in…' : 'Sign In'}
           </Button>
         </form>
-
-        <p className="mt-4 text-center text-sm text-slate-500">
-          No account?{' '}
-          <Link to="/register" className="text-accent-hover hover:underline">
-            Create one
-          </Link>
-        </p>
       </Card>
     </div>
   );

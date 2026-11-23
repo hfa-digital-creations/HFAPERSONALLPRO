@@ -179,6 +179,40 @@ export const geminiProvider = {
     return { role: 'assistant', content: fullText };
   },
 
+  // Resume screening (recruitment.service.js) — Gemini reads the PDF
+  // natively via inlineData, no separate text-extraction library needed
+  // (the original recruitment migration explicitly deferred this exact
+  // gap: "no PDF text-extraction library... a separate, real effort" —
+  // Gemini's own native PDF understanding turns out to already cover it
+  // without adding a dependency). Returns null (not a guessed score) on
+  // anything unparseable so the caller can tell "screened, here's the
+  // verdict" apart from "screening itself failed" and never silently
+  // advances a candidate on bad data.
+  async screenResume(base64Pdf, jobDescription) {
+    const response = await getClient().models.generateContent({
+      model: env.aiEngine.geminiChatModel,
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { inlineData: { data: base64Pdf, mimeType: 'application/pdf' } },
+            {
+              text: `You are screening a job candidate's resume (attached) against this job's requirements:\n\n${jobDescription}\n\nRespond with ONLY valid JSON, no markdown fences, no commentary, in exactly this shape:\n{"matches": true or false, "score": 0-100, "reasoning": "one short sentence explaining the verdict, grounded only in what's actually in the resume"}`,
+            },
+          ],
+        },
+      ],
+    });
+    const raw = response.text || '';
+    const match = raw.match(/\{[\s\S]*\}/);
+    if (!match) return null;
+    try {
+      return JSON.parse(match[0]);
+    } catch {
+      return null;
+    }
+  },
+
   // 768 dimensions to match the existing vector(768) columns
   // (memories/knowledge_articles, 003_ai_memory.sql / 006_knowledge.sql) —
   // gemini-embedding-001 is Matryoshka-truncatable, so this is a real,
@@ -211,6 +245,49 @@ export const geminiProvider = {
           parts: [
             { inlineData: { data: base64Wav, mimeType: 'audio/wav' } },
             { text: 'Transcribe this audio verbatim. If there is no discernible speech, respond with an empty string and nothing else.' },
+          ],
+        },
+      ],
+    });
+    return (response.text || '').trim();
+  },
+
+  // Generalized transcription for a real inbound WhatsApp voice note
+  // (server/src/services/whatsappWebConversation.service.js) — unlike
+  // transcribeWav above (always WAV, from the browser wake-word capture),
+  // this takes whatever mimeType WhatsApp actually sent (typically
+  // audio/ogg; codecs=opus), which Gemini's documented supported input
+  // formats already cover directly — no client-side re-encoding needed.
+  async transcribeAudio(base64Data, mimeType) {
+    const response = await getClient().models.generateContent({
+      model: env.aiEngine.geminiChatModel,
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { inlineData: { data: base64Data, mimeType } },
+            { text: 'Transcribe this audio verbatim. If there is no discernible speech, respond with an empty string and nothing else.' },
+          ],
+        },
+      ],
+    });
+    return (response.text || '').trim();
+  },
+
+  // Short factual description of an inbound WhatsApp image — feeds the
+  // conversation history as text (see whatsappWebConversation.service.js)
+  // so the sales AI can react to what a lead actually sent (a screenshot
+  // of an error, a reference design, a product photo) instead of seeing
+  // a blank message.
+  async describeImage(base64Data, mimeType) {
+    const response = await getClient().models.generateContent({
+      model: env.aiEngine.geminiChatModel,
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { inlineData: { data: base64Data, mimeType } },
+            { text: 'Describe this image in one or two short, factual sentences — what it shows, any visible text, and anything a sales rep would need to know to respond usefully. No speculation beyond what is visibly in the image.' },
           ],
         },
       ],

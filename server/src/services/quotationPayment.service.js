@@ -2,7 +2,7 @@ import { query } from '../config/db.js';
 import { convertProposalToInvoiceRecord } from '../controllers/proposals.controller.js';
 import { generateInvoiceFiles } from './documents.service.js';
 import { createPaymentLink, isRazorpayConfigured, RazorpayNotConfiguredError } from './razorpayPayments.service.js';
-import { sendMessage } from './whatsappWeb.service.js';
+import { sendMessage, retryWhatsAppSend } from './whatsappWeb.service.js';
 import { notifyUser } from './notification.service.js';
 
 async function getLatestAiProposal(clientId) {
@@ -82,7 +82,25 @@ export async function confirmQuotationAndRequestPayment(clientId, chatId) {
     }
   }
 
+  // A link already exists — actually resend it rather than telling the
+  // lead to scroll up and find it themselves (a real frustration point:
+  // a lead who asks again just wants the link handed to them again, not
+  // homework). Same best-effort retry pattern as the first-send path
+  // below; a resend failure still reports 'already_sent' so the AI never
+  // claims one went out when it didn't.
   if (invoice.payment_link_url) {
+    if (chatId) {
+      const accountId = (await query('SELECT whatsapp_web_account_id FROM whatsapp_web_chats WHERE id = $1', [chatId])).rows[0]
+        ?.whatsapp_web_account_id;
+      const messageBody = `Here's your payment link again for invoice ${invoice.invoice_number} (₹${Number(invoice.total_amount).toLocaleString('en-IN')}):\n${invoice.payment_link_url}`;
+      const doSend = () => sendMessage({ accountId, chatId, body: messageBody, senderType: 'ai' });
+      try {
+        await doSend();
+      } catch (err) {
+        console.error('[quotation-payment] payment link resend failed, retrying in background for up to 2 minutes:', err.message);
+        retryWhatsAppSend(doSend, { label: `payment link resend to chat ${chatId}` });
+      }
+    }
     return { status: 'already_sent', url: invoice.payment_link_url, total: Number(invoice.total_amount) };
   }
 
@@ -118,13 +136,16 @@ export async function confirmQuotationAndRequestPayment(clientId, chatId) {
   );
 
   if (chatId) {
-    await sendMessage({
-      accountId: (await query('SELECT whatsapp_web_account_id FROM whatsapp_web_chats WHERE id = $1', [chatId])).rows[0]
-        ?.whatsapp_web_account_id,
-      chatId,
-      body: `You're all set! Here's your secure payment link for invoice ${invoice.invoice_number} (₹${Number(invoice.total_amount).toLocaleString('en-IN')}):\n${link.url}\n\nOnce paid, we'll get started right away. 🎉`,
-      senderType: 'ai',
-    }).catch((err) => console.error('[quotation-payment] failed to send payment link over WhatsApp:', err.message));
+    const accountId = (await query('SELECT whatsapp_web_account_id FROM whatsapp_web_chats WHERE id = $1', [chatId])).rows[0]
+      ?.whatsapp_web_account_id;
+    const messageBody = `You're all set! Here's your secure payment link for invoice ${invoice.invoice_number} (₹${Number(invoice.total_amount).toLocaleString('en-IN')}):\n${link.url}\n\nOnce paid, we'll get started right away. 🎉`;
+    const doSend = () => sendMessage({ accountId, chatId, body: messageBody, senderType: 'ai' });
+    try {
+      await doSend();
+    } catch (err) {
+      console.error('[quotation-payment] payment link send failed, retrying in background for up to 2 minutes:', err.message);
+      retryWhatsAppSend(doSend, { label: `quotation payment link to chat ${chatId}` });
+    }
   }
 
   return { status: 'sent', url: link.url, total: Number(invoice.total_amount), invoiceNumber: invoice.invoice_number };

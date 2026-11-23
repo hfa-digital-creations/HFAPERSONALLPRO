@@ -6,7 +6,7 @@ import express from 'express';
 import qrcode from 'qrcode';
 import pkg from 'whatsapp-web.js';
 
-const { Client, LocalAuth, MessageMedia } = pkg;
+const { Client, LocalAuth, MessageMedia, Buttons } = pkg;
 
 const PORT = Number(process.env.PORT || 3100);
 const SERVICE_API_KEY = process.env.WHATSAPP_WEB_SERVICE_API_KEY;
@@ -420,6 +420,36 @@ app.post('/accounts/:id/send-media', async (req, res) => {
       res.json({ waMessageId: message?.id?._serialized || null });
     } catch (err2) {
       res.status(502).json({ error: `Session restarted but media send still failed: ${err2.message}` });
+    }
+  }
+});
+
+// Real WhatsApp "interactive buttons" via whatsapp-web.js's own Buttons
+// class — not a text fallback. Documented, real risk: WhatsApp's backend
+// has been increasingly inconsistent about rendering Buttons/List
+// messages sent from non-Business-API clients since ~2023 (a
+// well-known whatsapp-web.js community issue, not something this
+// service's code can control) — it can silently fall back to plain text,
+// or occasionally error. Callers should treat a successful response here
+// as "sent", not as confirmed proof the recipient saw real tappable
+// buttons; there is no reliable way to tell the two apart from this side.
+app.post('/accounts/:id/send-buttons', async (req, res) => {
+  const { id } = req.params;
+  let client = clients.get(id);
+  if (!client) return res.status(409).json({ error: 'This account has no active session — connect it first.' });
+  const { waChatId, body, buttons, title, footer } = req.body;
+  const buttonsMsg = new Buttons(body, buttons.map((b) => ({ body: b })), title || undefined, footer || undefined);
+  try {
+    const message = await client.sendMessage(waChatId, buttonsMsg);
+    res.json({ waMessageId: message?.id?._serialized || null });
+  } catch (err) {
+    if (!isRecoverableSessionError(err)) return res.status(502).json({ error: err.message });
+    try {
+      client = await restartSession(id);
+      const message = await client.sendMessage(waChatId, buttonsMsg);
+      res.json({ waMessageId: message?.id?._serialized || null });
+    } catch (err2) {
+      res.status(502).json({ error: `Session restarted but buttons send still failed: ${err2.message}` });
     }
   }
 });

@@ -10,13 +10,16 @@ import { fireAutomationEvent } from '../services/automationEvents.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 import { softDelete } from '../services/trash.service.js';
-import { isSuperAdmin, assertResourceOrgAccess, orgScopeSql } from '../services/permissions.service.js';
+import { isSuperAdmin, assertResourceOrgAccess, orgScopeSql, getEffectiveOrganizationId } from '../services/permissions.service.js';
+import { retryProjectAnalysis } from '../services/projectAutoCreate.service.js';
 
 // Never trust an organizationId from the request body for a non-super-admin
 // — always derive it from the authenticated user's own organization.
 function resolveCreateOrgId(req) {
   if (isSuperAdmin(req.user.role)) {
-    const orgId = req.body.organizationId;
+    // "View as Organization" mode takes priority over an explicit body
+    // field — see clients.controller.js's identical helper.
+    const orgId = getEffectiveOrganizationId(req) || req.body.organizationId;
     if (!orgId) throw new ApiError(400, 'organizationId is required (super admin has no default organization)');
     return orgId;
   }
@@ -29,14 +32,14 @@ function resolveCreateOrgId(req) {
 async function assertProjectOrgAccess(req, idParam = 'id') {
   const { rows } = await query('SELECT organization_id FROM projects WHERE id = $1 AND deleted_at IS NULL', [req.params[idParam]]);
   if (!rows[0]) throw new ApiError(404, 'Project not found');
-  assertResourceOrgAccess(req.user, rows[0].organization_id);
+  assertResourceOrgAccess(req, rows[0].organization_id);
   return rows[0].organization_id;
 }
 
 async function assertTaskOrgAccess(req, idParam = 'id') {
   const { rows } = await query('SELECT organization_id, project_id FROM tasks WHERE id = $1 AND deleted_at IS NULL', [req.params[idParam]]);
   if (!rows[0]) throw new ApiError(404, 'Task not found');
-  assertResourceOrgAccess(req.user, rows[0].organization_id);
+  assertResourceOrgAccess(req, rows[0].organization_id);
   return rows[0];
 }
 
@@ -52,7 +55,7 @@ const projectSchema = z.object({
 });
 
 export const listProjects = asyncHandler(async (req, res) => {
-  const scope = orgScopeSql(req.user, 1, 'p.organization_id');
+  const scope = orgScopeSql(req, 1, 'p.organization_id');
   const { rows } = await query(
     `SELECT p.*, c.name AS client_name,
        (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id AND t.deleted_at IS NULL) AS task_count,
@@ -153,6 +156,20 @@ export const deleteProject = asyncHandler(async (req, res) => {
   res.status(204).send();
 });
 
+// Retries ONLY the AI day-by-day task planning step for a project whose
+// ai_analysis_status is 'failed' — never recreates the project, sprints,
+// or epics. See retryProjectAnalysis's own comment for the exact
+// idempotency guarantee.
+export const retryAnalysisHandler = asyncHandler(async (req, res) => {
+  await assertProjectOrgAccess(req);
+  const result = await retryProjectAnalysis(req.params.id);
+  if (result.status === 'not_found') throw new ApiError(404, 'Project not found');
+  if (result.status === 'nothing_to_retry') {
+    throw new ApiError(400, 'This project has no failed AI analysis to retry.');
+  }
+  res.json(result);
+});
+
 const taskSchema = z.object({
   title: z.string().min(1).max(200),
   description: z.string().optional(),
@@ -168,17 +185,44 @@ const taskSchema = z.object({
   storyPoints: z.number().int().nonnegative().optional().nullable(),
 });
 
+// ?assigned=unassigned|assigned filters the list — used by the project's
+// task board/list views to power an "Unassigned" toggle (spec: admin
+// must be able to identify work that hasn't been assigned yet).
 export const listTasks = asyncHandler(async (req, res) => {
   await assertProjectOrgAccess(req, 'projectId');
+  const { assigned } = z.object({ assigned: z.enum(['assigned', 'unassigned']).optional() }).parse(req.query);
+  const assignedClause = assigned === 'unassigned' ? 'AND t.assignee_id IS NULL' : assigned === 'assigned' ? 'AND t.assignee_id IS NOT NULL' : '';
   const { rows } = await query(
     `SELECT t.*, u.name AS assignee_name,
        (SELECT COUNT(*)::int FROM tasks st WHERE st.parent_task_id = t.id AND st.deleted_at IS NULL) AS subtask_count,
        (SELECT COUNT(*)::int FROM tasks st WHERE st.parent_task_id = t.id AND st.status = 'done' AND st.deleted_at IS NULL) AS subtask_done_count
      FROM tasks t
      LEFT JOIN users u ON u.id = t.assignee_id
-     WHERE t.project_id = $1 AND t.parent_task_id IS NULL AND t.deleted_at IS NULL
+     WHERE t.project_id = $1 AND t.parent_task_id IS NULL AND t.deleted_at IS NULL ${assignedClause}
      ORDER BY t.created_at DESC`,
     [req.params.projectId]
+  );
+  res.json({ tasks: rows });
+});
+
+// Org-wide (not scoped to one project) — backs the admin's "Unassigned
+// Tasks" dashboard widget so unassigned work across every project is
+// visible in one place, not just per-project. Excludes 'done' tasks —
+// nothing to assign on work that's already finished. Employees never
+// reach this: routed behind requirePermission('tasks', 'view') same as
+// listTasks, but this endpoint is additionally admin/super_admin-only at
+// the route level since unassigned work isn't part of any employee's
+// own dashboard (spec: unassigned tasks stay visible only to admins).
+export const listUnassignedTasks = asyncHandler(async (req, res) => {
+  const scope = orgScopeSql(req, 1, 't.organization_id');
+  const { rows } = await query(
+    `SELECT t.id, t.title, t.priority, t.status, t.due_date, t.project_id, p.name AS project_name, t.sprint_id, s.name AS sprint_name
+     FROM tasks t
+     JOIN projects p ON p.id = t.project_id AND p.deleted_at IS NULL
+     LEFT JOIN sprints s ON s.id = t.sprint_id
+     WHERE t.assignee_id IS NULL AND t.status != 'done' AND t.parent_task_id IS NULL AND t.deleted_at IS NULL ${scope.clause}
+     ORDER BY t.due_date ASC NULLS LAST, t.created_at DESC`,
+    scope.params
   );
   res.json({ tasks: rows });
 });
@@ -252,8 +296,14 @@ export const updateTask = asyncHandler(async (req, res) => {
   const setClause = fields.map((f, i) => `${columnMap[f]} = $${i + 2}`).join(', ');
   const values = fields.map((f) => body[f]);
 
+  // This endpoint is exclusively the human-editable path — AI-generated
+  // tasks are INSERTed directly by projectAutoCreate.service.js, never
+  // routed through here — so any PATCH reaching this point is by
+  // definition a manual admin edit. Stamped so a future AI retry
+  // (retryProjectAnalysis) can be extended to skip rows an admin has
+  // already touched, matching the spec's "manual changes take priority."
   const { rows } = await query(
-    `UPDATE tasks SET ${setClause}, updated_at = now() WHERE id = $1 RETURNING *`,
+    `UPDATE tasks SET ${setClause}, updated_at = now(), manually_modified_at = now() WHERE id = $1 RETURNING *`,
     [req.params.id, ...values]
   );
   const task = rows[0];

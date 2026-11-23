@@ -60,13 +60,23 @@ export const getConnectUrl = asyncHandler(async (req, res) => {
 // with no Authorization header. The signed `state` param is what
 // authenticates which user this belongs to instead.
 export const handleCallback = asyncHandler(async (req, res) => {
-  const { code, state } = z.object({ code: z.string(), state: z.string() }).parse(req.query);
+  // This is a browser landing straight from facebook.com — always send the
+  // person back into the app with a readable message, never a raw JSON error.
+  const backToApp = (message) => res.redirect(`${env.clientUrl}/crm?tab=meta&error=${encodeURIComponent(message)}`);
+
+  if (req.query.error) {
+    // e.g. the user pressed "Cancel" / didn't grant access on Meta's screen.
+    return backToApp(String(req.query.error_description || req.query.error_reason || req.query.error).replace(/\+/g, ' '));
+  }
+  const parsed = z.object({ code: z.string().min(1), state: z.string().min(1) }).safeParse(req.query);
+  if (!parsed.success) return backToApp('Meta did not return a login code — please try connecting again.');
+  const { code, state } = parsed.data;
 
   let userId;
   try {
     userId = verifyOAuthState(state);
   } catch {
-    throw new ApiError(400, 'Invalid or expired OAuth state — please try connecting again.');
+    return backToApp('This Meta login link expired (they last 10 minutes) — please click Connect again.');
   }
 
   let metaAccountId;

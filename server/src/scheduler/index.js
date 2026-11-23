@@ -27,6 +27,9 @@ export function registerJob(name, cronExpression, handler) {
         if (result) console.log(`[scheduler] "${name}" ran:`, result);
       } catch (err) {
         console.error(`[scheduler] job "${name}" failed:`, err);
+        import('../services/appErrors.service.js')
+          .then(({ recordAppError }) => recordAppError({ source: 'job', message: err?.message || String(err), stack: err?.stack, context: { job: name } }))
+          .catch(() => {});
       }
     },
     { scheduled: false }
@@ -55,6 +58,15 @@ export async function startScheduler() {
 
   const { register: registerWhatsappSessionWatchdog } = await import('./jobs/whatsappSessionWatchdog.job.js');
   registerWhatsappSessionWatchdog();
+
+  const { register: registerExpireTrials } = await import('./jobs/expireTrials.job.js');
+  registerExpireTrials();
+
+  const { register: registerAutoCheckout } = await import('./jobs/autoCheckout.job.js');
+  registerAutoCheckout();
+
+  const { register: registerWorkflowTick } = await import('./jobs/workflowTick.job.js');
+  registerWorkflowTick();
 
   for (const { name, cronExpression, task } of registeredJobs) {
     task.start();

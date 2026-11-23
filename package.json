@@ -15,7 +15,8 @@
     "db:down": "docker compose down",
     "db:migrate": "npm run migrate --workspace=server",
     "db:seed": "npm run seed --workspace=server",
-    "build": "npm run build --workspace=client && npm run build --workspace=server"
+    "build": "npm run build --workspace=client && npm run build --workspace=server",
+    "tunnel": "C:\\ngrok\\ngrok.exe http --url=unstiffened-alverta-unpurposely.ngrok-free.dev 4000"
   },
   "devDependencies": {
     "concurrently": "^9.1.0"

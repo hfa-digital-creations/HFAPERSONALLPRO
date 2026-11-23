@@ -1,7 +1,11 @@
 import { query } from '../config/db.js';
 import { getAiProvider } from '../ai-engine/index.js';
 
-async function getDigestData() {
+async function getDigestData(organizationId = null) {
+  // Scoped to one organization when given (an org admin, or a super admin
+  // viewing as an org); platform-wide only for an unscoped super admin.
+  const P = organizationId ? [organizationId] : [];
+  const org = (col) => (organizationId ? ` AND ${col} = $1` : '');
   const [
     thisMonthRevenue,
     lastMonthRevenue,
@@ -11,25 +15,29 @@ async function getDigestData() {
     staleLeads,
   ] = await Promise.all([
     query(
-      `SELECT COALESCE(SUM(amount), 0) AS total FROM payments
-       WHERE status = 'paid' AND date_trunc('month', paid_at) = date_trunc('month', CURRENT_DATE)`
+      `SELECT COALESCE(SUM(pm.amount), 0) AS total FROM payments pm LEFT JOIN invoices i ON i.id = pm.invoice_id
+       WHERE pm.status = 'paid' AND date_trunc('month', pm.paid_at) = date_trunc('month', CURRENT_DATE)${org('i.organization_id')}`,
+      P
     ),
     query(
-      `SELECT COALESCE(SUM(amount), 0) AS total FROM payments
-       WHERE status = 'paid' AND date_trunc('month', paid_at) = date_trunc('month', CURRENT_DATE - INTERVAL '1 month')`
+      `SELECT COALESCE(SUM(pm.amount), 0) AS total FROM payments pm LEFT JOIN invoices i ON i.id = pm.invoice_id
+       WHERE pm.status = 'paid' AND date_trunc('month', pm.paid_at) = date_trunc('month', CURRENT_DATE - INTERVAL '1 month')${org('i.organization_id')}`,
+      P
     ),
-    query(`SELECT COUNT(*)::int AS count FROM proposals WHERE status IN ('draft', 'sent')`),
-    query(`SELECT COUNT(*)::int AS count, COALESCE(SUM(total_amount), 0) AS total FROM invoices WHERE status IN ('unpaid', 'overdue')`),
+    query(`SELECT COUNT(*)::int AS count FROM proposals WHERE status IN ('draft', 'sent') AND deleted_at IS NULL${org('organization_id')}`, P),
+    query(`SELECT COUNT(*)::int AS count, COALESCE(SUM(total_amount), 0) AS total FROM invoices WHERE status IN ('unpaid', 'overdue') AND deleted_at IS NULL${org('organization_id')}`, P),
     query(
       `SELECT p.name, c.name AS client_name FROM projects p
        LEFT JOIN clients c ON c.id = p.client_id
-       WHERE p.due_date < CURRENT_DATE AND p.status NOT IN ('completed', 'cancelled')
-       ORDER BY p.due_date ASC LIMIT 5`
+       WHERE p.due_date < CURRENT_DATE AND p.status NOT IN ('completed', 'cancelled') AND p.deleted_at IS NULL${org('p.organization_id')}
+       ORDER BY p.due_date ASC LIMIT 5`,
+      P
     ),
     query(
       `SELECT name FROM clients
-       WHERE status = 'lead' AND created_at < now() - INTERVAL '3 days'
-       ORDER BY created_at ASC LIMIT 5`
+       WHERE status = 'lead' AND created_at < now() - INTERVAL '3 days' AND deleted_at IS NULL${org('organization_id')}
+       ORDER BY created_at ASC LIMIT 5`,
+      P
     ),
   ]);
 
@@ -64,9 +72,17 @@ function formatDataForPrompt(data) {
   return lines.join('\n');
 }
 
-export async function generateCeoDigest() {
-  const data = await getDigestData();
+// The AI write-up takes a few seconds; reuse it for 10 minutes unless the
+// underlying numbers changed.
+const digestCache = new Map();
+const DIGEST_TTL_MS = 10 * 60e3;
+
+export async function generateCeoDigest(organizationId = null) {
+  const data = await getDigestData(organizationId);
   const dataText = formatDataForPrompt(data);
+  const cacheKey = organizationId || 'platform';
+  const cached = digestCache.get(cacheKey);
+  if (cached && cached.dataText === dataText && Date.now() - cached.at < DIGEST_TTL_MS) return { digest: cached.digest, data };
 
   const provider = getAiProvider();
   const { content } = await provider.chat({
@@ -78,5 +94,6 @@ export async function generateCeoDigest() {
     ],
   });
 
+  digestCache.set(cacheKey, { digest: content, dataText, at: Date.now() });
   return { digest: content, data };
 }

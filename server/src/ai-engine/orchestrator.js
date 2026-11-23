@@ -1,4 +1,5 @@
 import { getAiProvider } from './index.js';
+import { runWithToolContext } from './toolContext.js';
 import { tryHandleAction } from './actions.js';
 import { getToolHandler, getToolDefinitionsForProvider } from './tools/index.js';
 
@@ -82,7 +83,7 @@ export async function runOrchestrator({ userId, conversationId, systemPrompt, hi
       const tool = getToolHandler(call.function.name);
       if (tool?.destructive) {
         const toolArgs = call.function.arguments || {};
-        const summary = await tool.summarize(toolArgs, { userId });
+        const summary = await runWithToolContext(userId, () => tool.summarize(toolArgs, { userId }));
         return {
           pendingToolCall: { toolName: call.function.name, toolArgs, toolCallRaw: call, summary },
           toolResults,
@@ -98,7 +99,7 @@ export async function runOrchestrator({ userId, conversationId, systemPrompt, hi
       try {
         if (!tool) throw new Error(`Unknown tool "${call.function.name}"`);
         emitThinking(io, userId, conversationId, call.function.name);
-        const result = await tool.handler(toolArgs, { userId });
+        const result = await runWithToolContext(userId, () => tool.handler(toolArgs, { userId }));
         resultPayload = { content: result.content };
         if (result.meta) toolResults.push({ tool: call.function.name, meta: result.meta });
       } catch (err) {
@@ -122,7 +123,7 @@ export async function executeConfirmedToolCall({ userId, systemPrompt, history, 
   const tool = getToolHandler(toolName);
   if (!tool) throw new Error(`Unknown tool "${toolName}"`);
 
-  const result = await tool.handler(toolArgs, { userId });
+  const result = await runWithToolContext(userId, () => tool.handler(toolArgs, { userId }));
 
   const provider = getAiProvider();
   const messages = [

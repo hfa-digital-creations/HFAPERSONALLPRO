@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { query } from '../config/db.js';
-import { createUser, verifyCredentials, getUserById, updateWakeWord, updateNotificationPreferences } from '../services/auth.service.js';
+import { verifyCredentials, getUserById, updateWakeWord, updateNotificationPreferences } from '../services/auth.service.js';
 import {
   signAccessToken,
   issueRefreshToken,
@@ -31,7 +31,7 @@ const { maxAge, ...clearCookieOptions } = cookieOptions;
 // dedicated request per checkbox.
 async function withDisabledFeatures(user) {
   const [featureMap, permissions] = await Promise.all([
-    getEffectiveFeatureMap(user.id, user.role),
+    getEffectiveFeatureMap(user.id, user.role, user.organization_id),
     getEffectivePermissions(user.id, user.role),
   ]);
   const disabledFeatures = Object.entries(featureMap)
@@ -40,30 +40,13 @@ async function withDisabledFeatures(user) {
   return { ...user, disabledFeatures, permissions };
 }
 
-// Public self-registration always creates a plain 'employee' account —
-// elevated roles (owner/admin/super_admin) can only be granted by a
-// super admin, either directly or via the invite-accept flow
-// (userInvite.service.js). Never trust a client-supplied role here.
-const registerSchema = z.object({
-  name: z.string().min(2).max(150),
-  email: z.string().email(),
-  password: z.string().min(8),
-});
-
+// Public self-registration is gone — every account now comes through
+// the invite-accept flow (userInvite.service.js), which is the only
+// path that ever assigns a role/organization, so there's no longer a
+// client-supplied-role concern to guard against here.
 const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(1),
-});
-
-export const register = asyncHandler(async (req, res) => {
-  const body = registerSchema.parse(req.body);
-  const user = await createUser(body);
-
-  const accessToken = signAccessToken(user);
-  const refreshToken = await issueRefreshToken(user.id);
-
-  res.cookie(REFRESH_COOKIE, refreshToken, cookieOptions);
-  res.status(201).json({ user: await withDisabledFeatures(user), accessToken });
 });
 
 export const login = asyncHandler(async (req, res) => {

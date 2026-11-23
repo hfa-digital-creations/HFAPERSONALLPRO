@@ -6,6 +6,128 @@ import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { ServiceRateCardsSection } from '@/components/settings/ServiceRateCardsSection';
+import { AssistantMemorySection } from '@/components/settings/AssistantMemorySection';
+import { SystemHealthSection } from '@/components/settings/SystemHealthSection';
+import { DEFAULT_WAKE_WORD } from '@/lib/voiceText';
+import { getVoiceLanguage, setVoiceLanguage } from '@/lib/voicePrefs';
+import type { VoiceLanguage } from '@/hooks/useGeminiLiveVoice';
+import { DEFAULT_ACCENT, getStoredAccentColor, setStoredAccentColor, resetAccentColor } from '@/store/theme.store';
+
+const ACCENT_PRESETS = ['#f97316', '#ef4444', '#22c55e', '#3b82f6', '#a855f7', '#ec4899', '#eab308', '#14b8a6'];
+
+// Whole-app theme color (spec follow-up: "not organization, for theme I
+// want whole CRM color theme"). Applies live via CSS custom properties
+// tailwind.config.js's accent/accent-hover are defined against — every
+// bg-accent/text-accent-hover/border-accent utility across the entire
+// app picks it up immediately, not just one component. Stored in
+// localStorage (a per-browser preference, same mechanism the existing
+// dark/light toggle already uses in Topbar.tsx), not per-organization —
+// this is deliberately NOT the same thing as the org logo in Super
+// Admin, which only ever affected the Sidebar's own square.
+function ThemeColorSection() {
+  const [color, setColor] = useState(getStoredAccentColor);
+
+  function applyAndSave(hex: string) {
+    setColor(hex);
+    setStoredAccentColor(hex);
+  }
+
+  return (
+    <Card>
+      <h2 className="mb-1 text-sm font-semibold text-slate-200">Theme Color</h2>
+      <p className="mb-3 text-xs text-slate-500">Changes the accent color used across the entire CRM — buttons, links, highlights.</p>
+      <div className="flex flex-wrap items-center gap-2">
+        {ACCENT_PRESETS.map((preset) => (
+          <button
+            key={preset}
+            onClick={() => applyAndSave(preset)}
+            title={preset}
+            className="h-8 w-8 rounded-full border-2 transition-transform hover:scale-110"
+            style={{ backgroundColor: preset, borderColor: color === preset ? '#fff' : 'transparent' }}
+          />
+        ))}
+        <input
+          type="color"
+          value={color}
+          onChange={(e) => applyAndSave(e.target.value)}
+          className="h-8 w-10 cursor-pointer rounded border border-surface-border bg-transparent"
+          title="Custom color"
+        />
+        {color !== DEFAULT_ACCENT && (
+          <Button
+            variant="outline"
+            onClick={() => {
+              setColor(DEFAULT_ACCENT);
+              resetAccentColor();
+            }}
+          >
+            Reset
+          </Button>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+// The name you call the AI assistant by ("Hey HFA, show me today's leads").
+// Stored per user (users.wake_word) so each person can pick their own.
+function VoiceAssistantSection() {
+  const user = useAuthStore((s) => s.user);
+  const setUser = useAuthStore((s) => s.setUser);
+  const [value, setValue] = useState(user?.wake_word || DEFAULT_WAKE_WORD);
+  const [language, setLanguage] = useState<VoiceLanguage>(getVoiceLanguage);
+  const save = useMutation({
+    mutationFn: async (wakeWord: string) => (await api.patch('/auth/wake-word', { wakeWord })).data.user,
+    onSuccess: (updated) => {
+      if (user) setUser({ ...user, wake_word: updated.wake_word });
+    },
+  });
+  const trimmed = value.trim();
+  const unchanged = trimmed === (user?.wake_word || DEFAULT_WAKE_WORD);
+
+  return (
+    <Card>
+      <h2 className="mb-1 text-sm font-semibold text-slate-200">Voice Assistant</h2>
+      <p className="mb-3 text-xs text-slate-500">
+        Turn on <span className="text-slate-300">Hands-free</span> in the assistant (bottom right), then say this name to
+        start talking. You can also say it with a request, like “{trimmed || DEFAULT_WAKE_WORD}, show me today's leads”.
+        Talk naturally in Tamil or English and interrupt any time. Say “போதும்” or “thanks, that's all” to finish.
+      </p>
+      <div className="flex items-center gap-2">
+        <Input value={value} onChange={(e) => setValue(e.target.value)} maxLength={50} placeholder={DEFAULT_WAKE_WORD} />
+        <Button onClick={() => save.mutate(trimmed)} disabled={trimmed.length < 2 || unchanged || save.isPending}>
+          {save.isPending ? 'Saving…' : 'Save'}
+        </Button>
+      </div>
+      <p className="mt-2 text-xs text-slate-500">
+        Tip: start with “Hey” (e.g. “Hey HFA”) so the assistant doesn't wake up every time the name comes up in conversation.
+      </p>
+      {save.isError && <p className="mt-2 text-xs text-red-400">Couldn't save the wake name. Please try again.</p>}
+
+      <label className="mt-4 block text-xs font-medium text-slate-400" htmlFor="voice-language">
+        Reply language
+      </label>
+      <select
+        id="voice-language"
+        value={language}
+        onChange={(e) => {
+          const next = e.target.value as VoiceLanguage;
+          setLanguage(next);
+          setVoiceLanguage(next);
+        }}
+        className="mt-1 w-full rounded-lg border border-surface-border bg-surface px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-accent"
+      >
+        <option value="ta">தமிழ் — Tamil first, English business words (recommended)</option>
+        <option value="en">English</option>
+        <option value="auto">Auto — reply in whatever language I speak</option>
+      </select>
+      <p className="mt-1 text-xs text-slate-500">
+        It understands Tamil, English and a mix of both either way. Saved on this device; you can also switch it from the
+        voice screen.
+      </p>
+    </Card>
+  );
+}
 
 export function SettingsPage() {
   const { user, setUser } = useAuthStore();
@@ -105,6 +227,12 @@ export function SettingsPage() {
           </p>
         </div>
       </Card>
+
+      <ThemeColorSection />
+
+      <VoiceAssistantSection />
+      <AssistantMemorySection />
+      <SystemHealthSection />
 
       <Card>
         <h2 className="mb-3 text-sm font-semibold text-slate-200">Notifications</h2>

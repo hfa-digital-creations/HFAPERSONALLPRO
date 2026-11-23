@@ -1,11 +1,11 @@
 import { z } from 'zod';
 import { query, withTransaction } from '../config/db.js';
-import { generateInvoiceFiles, computeTotals } from '../services/documents.service.js';
+import { generateInvoiceFiles, generateReceiptFiles, computeTotals } from '../services/documents.service.js';
 import { indexDocument } from '../services/knowledge.service.js';
 import { streamObjectToResponse } from '../services/storage.service.js';
 import { fireAutomationEvent } from '../services/automationEvents.service.js';
 import { createProjectFromPaidInvoice } from '../services/projectAutoCreate.service.js';
-import { getOrCreateChatForClient, sendMessage } from '../services/whatsappWeb.service.js';
+import { getOrCreateChatForClient, sendMessage, sendMediaMessage, retryWhatsAppSend } from '../services/whatsappWeb.service.js';
 import { notifyUser } from '../services/notification.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
@@ -28,7 +28,7 @@ const invoiceSchema = z.object({
 });
 
 export const listInvoices = asyncHandler(async (req, res) => {
-  const scope = orgScopeSql(req.user, 1, 'i.organization_id');
+  const scope = orgScopeSql(req, 1, 'i.organization_id');
   const { rows } = await query(
     `SELECT i.*, c.name AS client_name
      FROM invoices i
@@ -115,6 +115,7 @@ export async function createInvoiceRecord({ clientId, projectId, proposalId, ite
     filePath: pdfPath,
     mimeType: 'application/pdf',
     createdBy,
+    organizationId: invoice.organization_id,
     content: `Invoice ${invoice.invoice_number} for ${clientName || 'unspecified client'}. Total: ${total}.`,
   }).catch((err) => console.error('[knowledge] failed to index invoice:', err.message));
 
@@ -132,7 +133,7 @@ export const createInvoice = asyncHandler(async (req, res) => {
   const body = invoiceSchema.parse(req.body);
   if (body.clientId) {
     const clientOrgId = await resolveOrgIdFromClient(body.clientId);
-    assertResourceOrgAccess(req.user, clientOrgId);
+    assertResourceOrgAccess(req, clientOrgId);
   }
   const invoice = await createInvoiceRecord({ ...body, createdBy: req.user.id });
   res.status(201).json({ invoice });
@@ -210,16 +211,46 @@ export async function markInvoicePaidRecord(invoiceId, { gateway, gatewayPayment
   // client with no WhatsApp-linkable phone, or the send itself failing,
   // never blocks the payment from actually being recorded as paid.
   if (invoice.client_id) {
-    try {
+    const messageBody = `Payment received — thank you! 🎉 Invoice ${invoice.invoice_number} (₹${Number(invoice.total_amount).toLocaleString('en-IN')}) is marked paid, and we're getting started on your project right away. Your receipt is attached.`;
+
+    // Renders a real PDF receipt (documents.service.js#generateReceiptFiles
+    // — previously only reachable through a separate n8n-triggered email
+    // flow, never wired into this, the actual moment a payment succeeds)
+    // and sends it as the WhatsApp document attachment itself, with the
+    // confirmation text as its caption — one message, not two. Falls back
+    // to a text-only send if rendering the PDF fails, so a receipt-layout
+    // bug never costs the client a payment confirmation altogether.
+    const doSend = async () => {
       const { chat, account } = await getOrCreateChatForClient(invoice.client_id);
-      await sendMessage({
-        accountId: account.id,
-        chatId: chat.id,
-        body: `Payment received — thank you! 🎉 Invoice ${invoice.invoice_number} (₹${Number(invoice.total_amount).toLocaleString('en-IN')}) is marked paid, and we're getting started on your project right away.`,
-        senderType: 'ai',
-      });
+      let pdfPath;
+      try {
+        ({ pdfPath } = await generateReceiptFiles(invoice, clientName, {
+          paymentMethod: gateway,
+          transactionId: gatewayPaymentId,
+        }));
+      } catch (err) {
+        console.error('[invoices] receipt PDF generation failed, sending text-only confirmation:', err.message);
+      }
+
+      if (pdfPath) {
+        await sendMediaMessage({
+          accountId: account.id,
+          chatId: chat.id,
+          objectKey: pdfPath,
+          filename: `receipt-${invoice.invoice_number}.pdf`,
+          mimeType: 'application/pdf',
+          caption: messageBody,
+          senderType: 'ai',
+        });
+      } else {
+        await sendMessage({ accountId: account.id, chatId: chat.id, body: messageBody, senderType: 'ai' });
+      }
+    };
+    try {
+      await doSend();
     } catch (err) {
-      console.error('[invoices] failed to send payment confirmation over WhatsApp:', err.message);
+      console.error('[invoices] payment confirmation send failed, retrying in background for up to 2 minutes:', err.message);
+      retryWhatsAppSend(doSend, { label: `payment confirmation for invoice ${invoice.invoice_number}` });
     }
   }
 
@@ -235,7 +266,7 @@ export async function markInvoicePaidRecord(invoiceId, { gateway, gatewayPayment
 async function assertInvoiceOrgAccess(req) {
   const { rows } = await query('SELECT organization_id FROM invoices WHERE id = $1 AND deleted_at IS NULL', [req.params.id]);
   if (!rows[0]) throw new ApiError(404, 'Invoice not found');
-  assertResourceOrgAccess(req.user, rows[0].organization_id);
+  assertResourceOrgAccess(req, rows[0].organization_id);
 }
 
 export const updateInvoiceStatus = asyncHandler(async (req, res) => {
@@ -280,7 +311,7 @@ export const downloadInvoice = asyncHandler(async (req, res) => {
   const { rows } = await query('SELECT * FROM invoices WHERE id = $1', [req.params.id]);
   const invoice = rows[0];
   if (!invoice) throw new ApiError(404, 'Invoice not found');
-  assertResourceOrgAccess(req.user, invoice.organization_id);
+  assertResourceOrgAccess(req, invoice.organization_id);
   if (!invoice.pdf_path) throw new ApiError(404, 'No PDF generated for this invoice');
 
   await streamObjectToResponse(invoice.pdf_path, res, {
@@ -293,7 +324,7 @@ export const deleteInvoice = asyncHandler(async (req, res) => {
   const { rows } = await query('SELECT * FROM invoices WHERE id = $1', [req.params.id]);
   const invoice = rows[0];
   if (!invoice) throw new ApiError(404, 'Invoice not found');
-  assertResourceOrgAccess(req.user, invoice.organization_id);
+  assertResourceOrgAccess(req, invoice.organization_id);
 
   // documents.invoice_id cascades the knowledge-base entry automatically
   // (Phase 2); payments.invoice_id and time_entries.invoice_id both

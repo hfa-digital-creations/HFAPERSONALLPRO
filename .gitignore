@@ -22,3 +22,6 @@ coverage/
 /server/certs/*.pem
 /whatsapp-web-service/sessions/
 /whatsapp-web-service/.wwebjs_cache/
+
+# AI code-fix backups (Settings → System health → Undo)
+.code-fix-backups/

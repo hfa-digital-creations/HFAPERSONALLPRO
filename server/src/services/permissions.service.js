@@ -99,14 +99,34 @@ export async function resolveOrgIdFromClient(clientId) {
   return rows[0]?.organization_id ?? null;
 }
 
+const VIEW_AS_ORG_HEADER = 'x-view-as-organization';
+
+// A super admin has no organization of their own, so by default they see
+// everything unscoped (organizationId => null). "View as Organization"
+// mode (client/src/store/viewAsOrg.store.ts) lets them narrow that down
+// to one specific org by sending this header on every request — set only
+// by the frontend's own axios interceptor, and only ever consulted for a
+// super_admin actor. A non-super-admin's own organizationId always wins
+// regardless of any header they might send, so this can never be used to
+// escalate out of a real admin/employee's own org.
+export function getEffectiveOrganizationId(req) {
+  if (isSuperAdmin(req.user.role)) {
+    return req.headers[VIEW_AS_ORG_HEADER] || null;
+  }
+  return req.user.organizationId;
+}
+
 // Used after fetching a single organization-scoped resource by id — 404,
 // not 403, so a mismatched organization can't be distinguished from a
 // genuinely nonexistent id (matches the spec's "must NEVER be able to
 // retrieve... even via direct API request" — not even a confirmation
-// that the row exists in someone else's org).
-export function assertResourceOrgAccess(user, resourceOrganizationId) {
-  if (isSuperAdmin(user.role)) return;
-  if (!user.organizationId || user.organizationId !== resourceOrganizationId) {
+// that the row exists in someone else's org). A super admin not
+// currently "viewing as" any organization has no effective org and so
+// always passes — same as before "view as" mode existed.
+export function assertResourceOrgAccess(req, resourceOrganizationId) {
+  const effectiveOrgId = getEffectiveOrganizationId(req);
+  if (!effectiveOrgId) return;
+  if (effectiveOrgId !== resourceOrganizationId) {
     throw new ApiError(404, 'Not found');
   }
 }
@@ -115,9 +135,10 @@ export function assertResourceOrgAccess(user, resourceOrganizationId) {
 // every controller scopes the same way instead of hand-rolling the
 // super-admin-bypass check each time. `paramIndex` is the 1-based
 // position this value will occupy in the query's parameter array.
-export function orgScopeSql(user, paramIndex, column = 'organization_id') {
-  if (isSuperAdmin(user.role)) return { clause: '', params: [] };
-  return { clause: `AND ${column} = $${paramIndex}`, params: [user.organizationId] };
+export function orgScopeSql(req, paramIndex, column = 'organization_id') {
+  const effectiveOrgId = getEffectiveOrganizationId(req);
+  if (!effectiveOrgId) return { clause: '', params: [] };
+  return { clause: `AND ${column} = $${paramIndex}`, params: [effectiveOrgId] };
 }
 
 // Express middleware form of hasPermission(), for routes where the check
@@ -132,5 +153,23 @@ export function requirePermission(resource, action) {
     } catch (err) {
       next(err);
     }
+  };
+}
+
+// A super admin's job is platform administration (organizations, users,
+// permissions) — not reading any one organization's confidential
+// business data. Finance is the first module gated this way (real
+// money/revenue records); unlike the other org-scoped resources, a
+// super admin is never let in here at all, even in "View as
+// Organization" mode. Kept as a named export (not baked into
+// orgScopeSql) so it's easy to apply to more modules later without
+// changing behavior for the ones already relying on the unscoped-by-
+// default super admin bypass.
+export function blockSuperAdmin(reason) {
+  return (req, res, next) => {
+    if (isSuperAdmin(req.user.role)) {
+      return next(new ApiError(403, reason || 'Not accessible to super admins'));
+    }
+    next();
   };
 }

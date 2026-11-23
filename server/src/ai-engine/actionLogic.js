@@ -1,4 +1,5 @@
 import { query } from '../config/db.js';
+import { orgClause, currentOrgId } from './toolContext.js';
 import { generateContent } from '../services/marketing.service.js';
 import { createProposalRecord, convertProposalToInvoiceRecord } from '../controllers/proposals.controller.js';
 import { createProposalFromDealRecord } from '../controllers/deals.controller.js';
@@ -14,12 +15,13 @@ import { createProposalFromDealRecord } from '../controllers/deals.controller.js
  */
 
 export async function findOrCreateClient(name, userId) {
-  const existing = await query('SELECT * FROM clients WHERE name ILIKE $1 LIMIT 1', [name]);
+  const p = [name];
+  const existing = await query(`SELECT * FROM clients WHERE name ILIKE $1 AND deleted_at IS NULL${orgClause('organization_id', p)} LIMIT 1`, p);
   if (existing.rows[0]) return existing.rows[0];
 
   const { rows } = await query(
-    `INSERT INTO clients (name, status, owner_id) VALUES ($1, 'lead', $2) RETURNING *`,
-    [name, userId]
+    `INSERT INTO clients (name, status, owner_id, organization_id) VALUES ($1, 'lead', $2, $3) RETURNING *`,
+    [name, userId, currentOrgId()]
   );
   return rows[0];
 }
@@ -43,10 +45,13 @@ export async function createQuotation(clientName, userId) {
 }
 
 export async function listPipelineSummary() {
+  const p = [];
   const { rows } = await query(
     `SELECT d.title, d.value, s.name AS stage_name, s.probability_pct, s.is_won, s.is_lost
      FROM deals d JOIN pipeline_stages s ON s.id = d.stage_id
-     ORDER BY d.created_at DESC`
+     WHERE d.deleted_at IS NULL${orgClause('d.organization_id', p)}
+     ORDER BY d.created_at DESC`,
+    p
   );
   const openDeals = rows.filter((r) => !r.is_won && !r.is_lost);
   if (openDeals.length === 0) return { content: 'No open deals in the pipeline right now.' };
@@ -82,9 +87,9 @@ export async function createDealAction(clientName, amountStr, userId) {
   const firstStage = stageRows[0];
 
   const { rows } = await query(
-    `INSERT INTO deals (client_id, pipeline_id, stage_id, title, value, owner_id)
-     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-    [client.id, pipeline.id, firstStage.id, `Deal with ${client.name}`, amount, userId]
+    `INSERT INTO deals (client_id, pipeline_id, stage_id, title, value, owner_id, organization_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+    [client.id, pipeline.id, firstStage.id, `Deal with ${client.name}`, amount, userId, client.organization_id]
   );
   const deal = rows[0];
 
@@ -95,11 +100,12 @@ export async function createDealAction(clientName, amountStr, userId) {
 }
 
 export async function convertQuotationToInvoiceAction(clientName, userId) {
+  const params = [`%${clientName}%`];
   const { rows } = await query(
     `SELECT p.* FROM proposals p JOIN clients c ON c.id = p.client_id
-     WHERE c.name ILIKE $1 AND p.status IN ('draft', 'sent')
+     WHERE c.name ILIKE $1 AND p.status IN ('draft', 'sent') AND p.deleted_at IS NULL${orgClause('c.organization_id', params)}
      ORDER BY p.created_at DESC LIMIT 1`,
-    [`%${clientName}%`]
+    params
   );
   const proposal = rows[0];
   if (!proposal) {
@@ -116,9 +122,11 @@ export async function convertQuotationToInvoiceAction(clientName, userId) {
 }
 
 export async function dealToProposalAction(dealTitle, userId) {
-  const { rows } = await query('SELECT * FROM deals WHERE title ILIKE $1 ORDER BY created_at DESC LIMIT 1', [
-    `%${dealTitle}%`,
-  ]);
+  const params = [`%${dealTitle}%`];
+  const { rows } = await query(
+    `SELECT * FROM deals WHERE title ILIKE $1 AND deleted_at IS NULL${orgClause('organization_id', params)} ORDER BY created_at DESC LIMIT 1`,
+    params
+  );
   const deal = rows[0];
   if (!deal) {
     return { content: `I couldn't find a deal matching "${dealTitle}". Check CRM > Deals for the exact title.` };
@@ -139,8 +147,8 @@ export async function createProjectAction(projectType, clientName, userId) {
   const name = `${label} — ${client.name}`;
 
   const { rows } = await query(
-    `INSERT INTO projects (client_id, name, status) VALUES ($1, $2, 'planning') RETURNING *`,
-    [client.id, name]
+    `INSERT INTO projects (client_id, name, status, organization_id) VALUES ($1, $2, 'planning', $3) RETURNING *`,
+    [client.id, name, client.organization_id]
   );
   const project = rows[0];
 
@@ -151,9 +159,10 @@ export async function createProjectAction(projectType, clientName, userId) {
 }
 
 export async function createTaskInProjectAction(title, projectName, userId) {
+  const pp = [`%${projectName}%`];
   const { rows: projectRows } = await query(
-    'SELECT * FROM projects WHERE name ILIKE $1 ORDER BY created_at DESC LIMIT 1',
-    [`%${projectName}%`]
+    `SELECT * FROM projects WHERE name ILIKE $1 AND deleted_at IS NULL${orgClause('organization_id', pp)} ORDER BY created_at DESC LIMIT 1`,
+    pp
   );
   const project = projectRows[0];
   if (!project) {
@@ -161,8 +170,8 @@ export async function createTaskInProjectAction(title, projectName, userId) {
   }
 
   const { rows } = await query(
-    `INSERT INTO tasks (project_id, title, status, priority) VALUES ($1, $2, 'todo', 'medium') RETURNING *`,
-    [project.id, title]
+    `INSERT INTO tasks (project_id, title, status, priority, organization_id) VALUES ($1, $2, 'todo', 'medium', $3) RETURNING *`,
+    [project.id, title, project.organization_id]
   );
 
   return {
@@ -172,11 +181,13 @@ export async function createTaskInProjectAction(title, projectName, userId) {
 }
 
 export async function listOverdueTasks() {
+  const p = [];
   const { rows } = await query(
     `SELECT t.title, t.due_date, p.name AS project_name
      FROM tasks t JOIN projects p ON p.id = t.project_id
-     WHERE t.due_date < CURRENT_DATE AND t.status != 'done' AND t.parent_task_id IS NULL
-     ORDER BY t.due_date ASC LIMIT 15`
+     WHERE t.due_date < CURRENT_DATE AND t.status != 'done' AND t.parent_task_id IS NULL AND t.deleted_at IS NULL${orgClause('p.organization_id', p)}
+     ORDER BY t.due_date ASC LIMIT 15`,
+    p
   );
   if (rows.length === 0) return { content: 'No overdue tasks — nice work.' };
 
@@ -187,8 +198,8 @@ export async function listOverdueTasks() {
 }
 
 export async function summarizeProjectProgress(projectName) {
-  const projectFilter = projectName ? 'AND p.name ILIKE $1' : '';
   const params = projectName ? [`%${projectName}%`] : [];
+  const projectFilter = (projectName ? 'AND p.name ILIKE $1' : '') + orgClause('p.organization_id', params);
 
   const { rows } = await query(
     `SELECT p.id, p.name, p.status,
@@ -196,7 +207,7 @@ export async function summarizeProjectProgress(projectName) {
        COUNT(t.id) FILTER (WHERE t.status = 'done')::int AS done_count
      FROM projects p
      LEFT JOIN tasks t ON t.project_id = p.id AND t.parent_task_id IS NULL
-     WHERE p.status IN ('planning', 'active', 'on_hold') ${projectFilter}
+     WHERE p.status IN ('planning', 'active', 'on_hold') AND p.deleted_at IS NULL ${projectFilter}
      GROUP BY p.id
      ORDER BY p.created_at DESC LIMIT 10`,
     params
@@ -217,11 +228,13 @@ export async function summarizeProjectProgress(projectName) {
 }
 
 export async function listPendingQuotations() {
+  const p = [];
   const { rows } = await query(
     `SELECT p.title, c.name AS client_name, p.total_amount
      FROM proposals p LEFT JOIN clients c ON c.id = p.client_id
-     WHERE p.status IN ('draft', 'sent')
-     ORDER BY p.created_at DESC LIMIT 10`
+     WHERE p.status IN ('draft', 'sent') AND p.deleted_at IS NULL${orgClause('p.organization_id', p)}
+     ORDER BY p.created_at DESC LIMIT 10`,
+    p
   );
   if (rows.length === 0) return { content: 'No pending quotations right now.' };
 
@@ -230,9 +243,11 @@ export async function listPendingQuotations() {
 }
 
 export async function listPendingInvoices() {
+  const p = [];
   const { rows } = await query(
     `SELECT COUNT(*)::int AS count, COALESCE(SUM(total_amount), 0) AS total
-     FROM invoices WHERE status IN ('unpaid', 'overdue')`
+     FROM invoices WHERE status IN ('unpaid', 'overdue') AND deleted_at IS NULL${orgClause('organization_id', p)}`,
+    p
   );
   const { count, total } = rows[0];
   if (count === 0) return { content: 'No pending invoices right now.' };

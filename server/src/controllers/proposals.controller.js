@@ -25,7 +25,7 @@ const proposalSchema = z.object({
 });
 
 export const listProposals = asyncHandler(async (req, res) => {
-  const scope = orgScopeSql(req.user, 1, 'p.organization_id');
+  const scope = orgScopeSql(req, 1, 'p.organization_id');
   const { rows } = await query(
     `SELECT p.*, c.name AS client_name
      FROM proposals p
@@ -122,6 +122,7 @@ export async function createProposalRecord({
     filePath: pdfPath,
     mimeType: 'application/pdf',
     createdBy,
+    organizationId: proposal.organization_id,
     content: `Proposal "${proposal.title}" for ${clientName || 'unspecified client'}. Items: ${items
       .map((i) => `${i.description} x${i.quantity} @ ${i.unitPrice}`)
       .join(', ')}. Total: ${total}. ${notes || ''}`,
@@ -134,7 +135,7 @@ export const createProposal = asyncHandler(async (req, res) => {
   const body = proposalSchema.parse(req.body);
   if (body.clientId) {
     const clientOrgId = await resolveOrgIdFromClient(body.clientId);
-    assertResourceOrgAccess(req.user, clientOrgId);
+    assertResourceOrgAccess(req, clientOrgId);
   }
   const proposal = await createProposalRecord({ ...body, createdBy: req.user.id });
   res.status(201).json({ proposal });
@@ -143,7 +144,7 @@ export const createProposal = asyncHandler(async (req, res) => {
 async function assertProposalOrgAccess(req) {
   const { rows } = await query('SELECT organization_id FROM proposals WHERE id = $1 AND deleted_at IS NULL', [req.params.id]);
   if (!rows[0]) throw new ApiError(404, 'Proposal not found');
-  assertResourceOrgAccess(req.user, rows[0].organization_id);
+  assertResourceOrgAccess(req, rows[0].organization_id);
 }
 
 export const updateProposalStatus = asyncHandler(async (req, res) => {
@@ -203,7 +204,7 @@ export const downloadProposal = asyncHandler(async (req, res) => {
   const { rows } = await query('SELECT * FROM proposals WHERE id = $1', [req.params.id]);
   const proposal = rows[0];
   if (!proposal) throw new ApiError(404, 'Proposal not found');
-  assertResourceOrgAccess(req.user, proposal.organization_id);
+  assertResourceOrgAccess(req, proposal.organization_id);
 
   const objectKey = format === 'pdf' ? proposal.pdf_path : proposal.docx_path;
   if (!objectKey) throw new ApiError(404, `No ${format} generated for this proposal`);
@@ -218,7 +219,7 @@ export const deleteProposal = asyncHandler(async (req, res) => {
   const { rows } = await query('SELECT * FROM proposals WHERE id = $1', [req.params.id]);
   const proposal = rows[0];
   if (!proposal) throw new ApiError(404, 'Proposal not found');
-  assertResourceOrgAccess(req.user, proposal.organization_id);
+  assertResourceOrgAccess(req, proposal.organization_id);
 
   await softDelete('proposal', req.params.id);
 

@@ -17,7 +17,21 @@ import {
   listRoutingLog,
 } from '../controllers/metaRouting.controller.js';
 import { getReport, exportReportCsv, exportReportPdf } from '../controllers/metaReports.controller.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, requireRole } from '../middleware/auth.js';
+import {
+  imageUpload,
+  getManageMeta,
+  getInterests,
+  getLocations,
+  getLeadForms,
+  getManagedCampaigns,
+  createCampaign,
+  updateStatus,
+  updateBudget,
+  aiDraftCampaign,
+} from '../controllers/metaManage.controller.js';
+import { photoUpload, create as agentCreate, list as agentList, get as agentGet, answer as agentAnswer, publish as agentPublish, creative as agentCreative, replaceMedia as agentReplaceMedia } from '../controllers/metaCampaignAgent.controller.js';
+import { getBilling, updateSpendCap, duplicate, campaignDetail, audiences, audienceFromCrm, lookalike } from '../controllers/metaAdsExtras.controller.js';
 
 export const crmMetaRouter = Router();
 
@@ -43,3 +57,30 @@ crmMetaRouter.get('/routing/log', requireAuth, listRoutingLog);
 crmMetaRouter.get('/reports/:type', requireAuth, getReport);
 crmMetaRouter.get('/reports/:type/export.csv', requireAuth, exportReportCsv);
 crmMetaRouter.get('/reports/:type/export.pdf', requireAuth, exportReportPdf);
+
+// Campaign Manager — creates/edits real campaigns (can spend money), so admins only.
+const adsAdmin = [requireAuth, requireRole('super_admin', 'owner', 'admin')];
+crmMetaRouter.get('/manage/meta', ...adsAdmin, getManageMeta);
+crmMetaRouter.get('/manage/interests', ...adsAdmin, getInterests);
+crmMetaRouter.get('/manage/locations', ...adsAdmin, getLocations);
+crmMetaRouter.get('/manage/pages/:pageId/lead-forms', ...adsAdmin, getLeadForms);
+crmMetaRouter.get('/manage/campaigns', ...adsAdmin, getManagedCampaigns);
+crmMetaRouter.post('/manage/campaigns', ...adsAdmin, imageUpload.single('image'), createCampaign);
+crmMetaRouter.post('/manage/objects/:objectId/status', ...adsAdmin, updateStatus);
+crmMetaRouter.post('/manage/objects/:objectId/budget', ...adsAdmin, updateBudget);
+crmMetaRouter.post('/manage/ai-draft', ...adsAdmin, aiDraftCampaign);
+crmMetaRouter.get('/manage/billing', ...adsAdmin, getBilling);
+crmMetaRouter.post('/manage/billing/spend-cap', ...adsAdmin, updateSpendCap);
+crmMetaRouter.post('/manage/campaigns/:campaignId/duplicate', ...adsAdmin, duplicate);
+crmMetaRouter.get('/manage/campaigns/:campaignId/detail', ...adsAdmin, campaignDetail);
+crmMetaRouter.get('/manage/audiences', ...adsAdmin, audiences);
+crmMetaRouter.post('/manage/audiences/from-crm', ...adsAdmin, audienceFromCrm);
+crmMetaRouter.post('/manage/audiences/lookalike', ...adsAdmin, lookalike);
+// AI Campaign Agent
+crmMetaRouter.get('/agent', ...adsAdmin, agentList);
+crmMetaRouter.post('/agent', ...adsAdmin, agentCreate);
+crmMetaRouter.get('/agent/:id', ...adsAdmin, agentGet);
+crmMetaRouter.post('/agent/:id/answers', ...adsAdmin, photoUpload.array('photos', 3), agentAnswer);
+crmMetaRouter.post('/agent/:id/publish', ...adsAdmin, agentPublish);
+crmMetaRouter.get('/agent/:id/creatives/:variant', ...adsAdmin, agentCreative);
+crmMetaRouter.post('/agent/:id/creatives/:variant', ...adsAdmin, photoUpload.single('file'), agentReplaceMedia);

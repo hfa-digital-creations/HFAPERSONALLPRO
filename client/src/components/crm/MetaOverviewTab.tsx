@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Facebook, Users, Building2, Wallet, FileText, RefreshCw, Unlink, X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { getSocket } from '@/lib/socket';
+import { openMetaConnect, broadcastMetaConnect } from '@/lib/metaConnect';
 import { confirmAction } from '@/store/confirm.store';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -87,12 +88,19 @@ export function MetaOverviewTab() {
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   useEffect(() => {
+    // This tab is the one Meta redirected back to (the login ran in a new
+    // tab). Tell the original tab, show the result here, and close this
+    // tab if the browser lets us (it does when we opened it).
     if (searchParams.get('connected') === '1') {
-      setBanner({ type: 'success', message: 'Meta account connected successfully.' });
+      broadcastMetaConnect({ type: 'connected' });
+      setBanner({ type: 'success', message: 'Meta account connected successfully. You can close this tab — your other tab has updated.' });
       searchParams.delete('connected');
       setSearchParams(searchParams, { replace: true });
+      setTimeout(() => window.close(), 2500);
     } else if (searchParams.get('error')) {
-      setBanner({ type: 'error', message: `Connection failed: ${searchParams.get('error')}` });
+      const message = searchParams.get('error') || 'Unknown error';
+      broadcastMetaConnect({ type: 'error', message });
+      setBanner({ type: 'error', message: `Connection failed: ${message}` });
       searchParams.delete('error');
       setSearchParams(searchParams, { replace: true });
     }
@@ -129,10 +137,8 @@ export function MetaOverviewTab() {
   }, [queryClient]);
 
   const connect = useMutation({
-    mutationFn: async () => (await api.get('/crm/meta/connect-url')).data as { url: string },
-    onSuccess: ({ url }) => {
-      window.location.href = url;
-    },
+    // Opens Meta's login in a new tab; this tab stays on the app.
+    mutationFn: (win: Window | null) => openMetaConnect(win),
     onError: (err: unknown) => {
       const message =
         (err as { response?: { data?: { error?: string } } })?.response?.data?.error ||
@@ -196,8 +202,8 @@ export function MetaOverviewTab() {
             <Facebook size={18} className="text-accent-hover" />
             <h2 className="text-sm font-semibold text-slate-200">Connected Meta Accounts</h2>
           </div>
-          <Button onClick={() => connect.mutate()} disabled={connect.isPending}>
-            {connect.isPending ? 'Redirecting…' : '+ Connect Meta Account'}
+          <Button onClick={() => connect.mutate(window.open('', '_blank'))} disabled={connect.isPending}>
+            {connect.isPending ? 'Opening Meta…' : '+ Connect Meta Account'}
           </Button>
         </div>
 

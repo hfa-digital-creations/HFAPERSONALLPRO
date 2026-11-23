@@ -11,6 +11,21 @@ import { connectRedis } from './config/redis.js';
 import { pool } from './config/db.js';
 import { ensureBucket } from './services/storage.service.js';
 import { startScheduler } from './scheduler/index.js';
+import { recordAppError } from './services/appErrors.service.js';
+
+// Crashes the request pipeline never sees — recorded for System health.
+process.on('unhandledRejection', (reason) => {
+  console.error('[unhandledRejection]', reason);
+  recordAppError({ source: 'server', message: reason?.message || String(reason), stack: reason?.stack, context: { kind: 'unhandledRejection' } });
+});
+process.on('uncaughtException', (err) => {
+  console.error('[uncaughtException]', err);
+  // Keep Node's default behaviour (a crashed process must not keep running in
+  // an unknown state) — just give the error a moment to be recorded first.
+  Promise.resolve(recordAppError({ source: 'server', message: err?.message || String(err), stack: err?.stack, context: { kind: 'uncaughtException' } })).finally(() =>
+    setTimeout(() => process.exit(1), 300)
+  );
+});
 import { reconcileWhatsappWebSessions } from './services/whatsappWeb.service.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -75,6 +90,8 @@ async function main() {
   const httpServer = http.createServer(app);
   wireWebSocketUpgrades(httpServer, n8nProxyMiddleware);
   initSockets(httpServer);
+  // Announces finished AI code fixes (notification, socket, voice).
+  import('./services/codeFix.service.js').then(({ startFixAnnouncer }) => startFixAnnouncer()).catch((err) => console.error('[code-fix] announcer failed to start:', err.message));
   await startScheduler();
 
   // Not awaited — the whatsapp-web-service network round-trip shouldn't

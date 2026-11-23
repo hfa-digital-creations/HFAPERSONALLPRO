@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { UserPlus, X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { confirmAction } from '@/store/confirm.store';
+import { toast } from '@/store/toast.store';
 import { useAuthStore } from '@/store/auth.store';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -43,15 +44,12 @@ export function TeamView({ projectId }: { projectId: string }) {
 
   const addMember = useMutation({
     mutationFn: async (userId: string) => (await api.post(`/super-admin/projects/${projectId}/members`, { userId })).data,
-    onSuccess: (data) => {
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['project-members', projectId] });
       setSelectedUserId('');
-      if (data.tasksAssigned > 0) {
-        // Lightweight, non-blocking feedback — matches this app's existing
-        // preference for inline state over toast libraries elsewhere.
-        window.alert(`Added. ${data.tasksAssigned} existing unassigned task(s) were auto-assigned to the team based on designation.`);
-      }
+      toast.success('Team member added.');
     },
+    onError: (err: any) => toast.error(err?.response?.data?.error ?? 'Failed to add team member'),
   });
 
   const removeMember = useMutation({

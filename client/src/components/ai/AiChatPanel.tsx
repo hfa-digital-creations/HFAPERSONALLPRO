@@ -1,5 +1,22 @@
-import { type FormEvent, useEffect, useRef, useState } from 'react';
-import { Bot, Ear, EarOff, History, Loader2, Maximize2, Mic, Minimize2, PanelRight, Plus, Send, Square, User, X } from 'lucide-react';
+import { type ChangeEvent, type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from 'react';
+import type { useWidgetDrag } from './useWidgetDrag';
+import {
+  Bot,
+  Ear,
+  EarOff,
+  History,
+  Loader2,
+  Maximize2,
+  Mic,
+  Minimize2,
+  PanelRight,
+  Plus,
+  Send,
+  Square,
+  User,
+  Wand2,
+  X,
+} from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import { useAiChatStore } from '@/store/aiChat.store';
 import { useAiWidgetStore, type AiWidgetMode } from '@/store/aiWidget.store';
@@ -10,14 +27,17 @@ import { ToolResultCard } from './ToolResultCard';
 interface AiChatPanelProps {
   onSendText: (text: string) => void;
   onMicClick: () => void;
-  liveVoiceStatus: LiveVoiceStatus;
-  liveVoiceError: string | null;
+  voiceStatus: LiveVoiceStatus;
+  voiceError: string | null;
   wakeWordEnabled: boolean;
   wakeWordError: string | null;
+  wakeWordLabel: string;
   onToggleWakeWord: () => void;
   onLoadConversation: (id: string) => void;
   onStartNewChat: () => void;
   onMinimize: () => void;
+  /** Compact mode only: dragging the header moves the whole widget. */
+  dragHandleProps?: ReturnType<typeof useWidgetDrag>;
 }
 
 const MODE_OPTIONS: { mode: AiWidgetMode; icon: typeof Minimize2; label: string }[] = [
@@ -26,21 +46,42 @@ const MODE_OPTIONS: { mode: AiWidgetMode; icon: typeof Minimize2; label: string 
   { mode: 'fullscreen', icon: Maximize2, label: 'Full screen' },
 ];
 
+// Wispr Flow (desktop app) types dictated text into whatever box has
+// focus by pasting it in. When this is on, text that arrives that way is
+// sent automatically after a short pause — no Enter needed.
+const AUTO_SEND_KEY = 'hfa-ai-auto-send-dictation';
+const AUTO_SEND_DELAY_MS = 1200;
+
+function readAutoSend(): boolean {
+  try {
+    return localStorage.getItem(AUTO_SEND_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
 export function AiChatPanel({
   onSendText,
   onMicClick,
-  liveVoiceStatus,
-  liveVoiceError,
+  voiceStatus,
+  voiceError,
   wakeWordEnabled,
   wakeWordError,
+  wakeWordLabel,
   onToggleWakeWord,
   onLoadConversation,
   onStartNewChat,
   onMinimize,
+  dragHandleProps,
 }: AiChatPanelProps) {
   const [input, setInput] = useState('');
   const [showHistory, setShowHistory] = useState(false);
+  const [autoSendDictation, setAutoSendDictation] = useState(readAutoSend);
+  const [dictationPending, setDictationPending] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const autoSendTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inputRef = useRef(input);
+  inputRef.current = input;
 
   const messages = useAiChatStore((s) => s.messages);
   const conversations = useAiChatStore((s) => s.conversations);
@@ -57,17 +98,71 @@ export function AiChatPanel({
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, streamingDraft]);
 
-  function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    const text = input.trim();
+  useEffect(() => () => {
+    if (autoSendTimer.current) clearTimeout(autoSendTimer.current);
+  }, []);
+
+  function cancelAutoSend() {
+    if (autoSendTimer.current) clearTimeout(autoSendTimer.current);
+    autoSendTimer.current = null;
+    setDictationPending(false);
+  }
+
+  function submitText(raw: string) {
+    cancelAutoSend();
+    const text = raw.trim();
     if (!text || sending) return;
     setInput('');
     onSendText(text);
   }
 
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    submitText(input);
+  }
+
+  // Real typing cancels a pending auto-send (you're editing the dictation).
+  // Ctrl/Cmd combos are ignored — Wispr Flow inserts text via a simulated
+  // Ctrl+V, which must not count as "the user is typing".
+  function handleKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.ctrlKey || e.metaKey || e.key === 'Control' || e.key === 'Meta') return;
+    if (e.key !== 'Enter') cancelAutoSend();
+  }
+
+  function handleChange(e: ChangeEvent<HTMLInputElement>) {
+    const next = e.target.value;
+    const inputType = (e.nativeEvent as InputEvent).inputType;
+    const addedChars = next.length - input.length;
+    setInput(next);
+    if (!autoSendDictation) return;
+    // Keystrokes add one character at a time; a dictation lands as a paste
+    // or as one multi-character insert.
+    const looksDictated = inputType === 'insertFromPaste' || inputType === 'insertFromDrop' || addedChars > 3;
+    if (looksDictated && next.trim()) {
+      if (autoSendTimer.current) clearTimeout(autoSendTimer.current);
+      setDictationPending(true);
+      autoSendTimer.current = setTimeout(() => submitText(inputRef.current), AUTO_SEND_DELAY_MS);
+    }
+  }
+
+  function toggleAutoSend() {
+    const next = !autoSendDictation;
+    setAutoSendDictation(next);
+    if (!next) cancelAutoSend();
+    try {
+      localStorage.setItem(AUTO_SEND_KEY, next ? '1' : '0');
+    } catch {
+      // Not remembered in private mode — fine.
+    }
+  }
+
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between border-b border-surface-border px-4 py-3">
+      <div
+        {...dragHandleProps}
+        title={dragHandleProps ? 'Drag to move' : undefined}
+        className={`flex items-center justify-between border-b border-surface-border px-4 py-3 ${dragHandleProps ? 'cursor-grab touch-none select-none active:cursor-grabbing' : ''}`}
+      >
         <div className="flex items-center gap-2">
           <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent/15 text-accent-hover">
             <Bot size={16} />
@@ -139,7 +234,11 @@ export function AiChatPanel({
         </button>
         <button
           onClick={onToggleWakeWord}
-          title={wakeWordEnabled ? 'Listening for "Hi Dude" — click to stop' : 'Say "Hi Dude" to activate hands-free'}
+          title={
+            wakeWordEnabled
+              ? `Hands-free is on — say "${wakeWordLabel}" anytime. Click to turn off.`
+              : `Turn on hands-free: say "${wakeWordLabel}" to talk to me`
+          }
           className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
             wakeWordEnabled
               ? 'border-accent bg-accent/15 text-accent-hover'
@@ -147,12 +246,29 @@ export function AiChatPanel({
           }`}
         >
           {wakeWordEnabled ? <Ear size={13} className="animate-pulse" /> : <EarOff size={13} />}
+          {wakeWordEnabled ? `"${wakeWordLabel}"` : 'Hands-free'}
+        </button>
+        <button
+          onClick={toggleAutoSend}
+          title={
+            autoSendDictation
+              ? 'Auto-send dictation is on: text dictated with Wispr Flow (or pasted) is sent automatically. Click to turn off.'
+              : 'Auto-send dictation is off. Click to send Wispr Flow dictation automatically.'
+          }
+          className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
+            autoSendDictation
+              ? 'border-accent/60 text-accent-hover'
+              : 'border-surface-border text-slate-500 hover:bg-surface-raised'
+          }`}
+        >
+          <Wand2 size={13} />
+          Auto-send
         </button>
       </div>
 
-      {(liveVoiceError || wakeWordError) && (
+      {(voiceError || wakeWordError) && (
         <div className="mx-3 mt-2 rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-xs text-red-300">
-          {liveVoiceError || wakeWordError}
+          {voiceError || wakeWordError}
         </div>
       )}
 
@@ -204,26 +320,26 @@ export function AiChatPanel({
         <div ref={bottomRef} />
       </div>
 
+      {dictationPending && (
+        <p className="border-t border-surface-border px-3 pt-2 text-[11px] text-slate-500">
+          Sending your dictation… start typing to edit instead.
+        </p>
+      )}
+
       <form onSubmit={handleSubmit} className="flex items-center gap-2 border-t border-surface-border p-3">
         <button
           type="button"
           onClick={onMicClick}
-          title={
-            liveVoiceStatus === 'idle'
-              ? 'Start a voice session'
-              : liveVoiceStatus === 'connecting'
-                ? 'Connecting…'
-                : 'Stop voice session'
-          }
+          title={voiceStatus === 'idle' ? 'Talk to me (voice conversation) — Ctrl+Alt' : 'End voice conversation — Ctrl+Alt'}
           className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors ${
-            liveVoiceStatus !== 'idle'
+            voiceStatus !== 'idle'
               ? 'border-red-500 bg-red-500/15 text-red-400'
               : 'border-surface-border text-slate-400 hover:bg-surface-raised'
           }`}
         >
-          {liveVoiceStatus === 'connecting' ? (
+          {voiceStatus === 'connecting' ? (
             <Loader2 size={16} className="animate-spin" />
-          ) : liveVoiceStatus !== 'idle' ? (
+          ) : voiceStatus !== 'idle' ? (
             <Square size={14} />
           ) : (
             <Mic size={16} />
@@ -231,8 +347,9 @@ export function AiChatPanel({
         </button>
         <input
           value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder='Try: "Create quotation for Ecommerce Website."'
+          onChange={handleChange}
+          onKeyDown={handleKeyDown}
+          placeholder={`Type, dictate with Wispr Flow, or tap the mic and talk`}
           className="flex-1 rounded-lg border border-surface-border bg-surface px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-accent"
         />
         <Button type="submit" disabled={sending || !input.trim()}>

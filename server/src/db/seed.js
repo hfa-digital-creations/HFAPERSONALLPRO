@@ -17,7 +17,7 @@ async function seed() {
     console.log(`[seed] created owner user: ${email} / ChangeMe123! (change this password immediately)`);
   }
 
-  await pool.end();
+  await pool.end(); 
 }
 
 seed().catch((err) => {

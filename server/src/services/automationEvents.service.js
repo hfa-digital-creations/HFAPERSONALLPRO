@@ -24,6 +24,11 @@ export async function fireAutomationEvent(eventType, data) {
   );
   const logId = rows[0].id;
 
+  // Native workflows (Automation menu) run off the same event stream.
+  import('./workflowEngine.service.js')
+    .then(({ handleWorkflowEvent }) => handleWorkflowEvent(eventType, data))
+    .catch((err) => console.error(`[workflow] event ${eventType} failed:`, err.message));
+
   // Deliberately not awaited by callers — this function itself awaits
   // the DB insert above (so the event is never lost even if nothing
   // downstream ever sees it) but the network call to n8n runs

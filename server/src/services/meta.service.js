@@ -13,15 +13,19 @@ const OAUTH_DIALOG_BASE = () => `https://www.facebook.com/${env.meta.graphApiVer
 // Scopes needed for the core pipeline plus campaign/insights reads
 // (Phase 48): list pages, read their leadgen forms/leads, read ad
 // account/business metadata, and read campaign/ad-set/ad entities +
-// performance via ads_read. Write scopes (ads_management) are still not
-// requested — nothing in this app creates or edits Meta campaigns.
+// performance via ads_read. ads_management + pages_manage_ads power the
+// Campaign Manager (metaManage.service.js) — creating and editing
+// campaigns, ad sets, creatives and ads. Existing connections need one
+// reconnect to grant them.
 const OAUTH_SCOPES = [
   'pages_show_list',
   'pages_read_engagement',
   'pages_manage_metadata',
+  'pages_manage_ads',
   'leads_retrieval',
   'business_management',
   'ads_read',
+  'ads_management',
 ].join(',');
 
 class MetaApiError extends Error {

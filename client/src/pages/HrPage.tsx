@@ -1,5 +1,5 @@
-import { Fragment, type FormEvent, type MouseEvent, useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Fragment, type FormEvent, type MouseEvent, useRef, useState } from 'react';
+import { useUrlTab } from '@/lib/useUrlTab';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, FileText, LogIn, LogOut, Users, Calendar, CalendarDays, Wallet, Download, Trash2, Network, UserPlus, Package, LifeBuoy, LayoutDashboard } from 'lucide-react';
 import { api } from '@/lib/api';
@@ -34,6 +34,7 @@ interface AttendanceRow {
   employee_name: string;
   check_in: string | null;
   check_out: string | null;
+  auto_checked_out: boolean;
 }
 
 interface LeaveRow {
@@ -445,6 +446,11 @@ function AttendanceTab() {
                 </td>
                 <td className="px-4 py-3 text-slate-400">
                   {a.check_out ? new Date(a.check_out).toLocaleTimeString('en-IN') : '—'}
+                  {a.auto_checked_out && (
+                    <span className="ml-2 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] text-amber-300" title="Automatically checked out at shift end — the employee didn't check out manually">
+                      Auto
+                    </span>
+                  )}
                 </td>
               </tr>
             ))}
@@ -1359,13 +1365,7 @@ const HR_TAB_KEYS: HrTab[] = [
 ];
 
 export function HrPage() {
-  const [searchParams] = useSearchParams();
-  const [tab, setTab] = useState<HrTab>('dashboard');
-
-  useEffect(() => {
-    const requested = searchParams.get('tab');
-    if (requested && (HR_TAB_KEYS as string[]).includes(requested)) setTab(requested as HrTab);
-  }, [searchParams]);
+  const [tab, setTab] = useUrlTab<HrTab>(HR_TAB_KEYS as HrTab[], 'dashboard');
 
   const TABS = [
     { key: 'dashboard' as const, label: 'Dashboard', icon: LayoutDashboard },

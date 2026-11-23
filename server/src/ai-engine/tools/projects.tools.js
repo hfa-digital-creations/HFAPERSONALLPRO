@@ -1,5 +1,6 @@
 import { query } from '../../config/db.js';
 import { ApiError } from '../../utils/apiError.js';
+import { orgClause } from '../toolContext.js';
 import { deleteTaskRecord } from '../../controllers/projects.controller.js';
 import {
   createProjectAction,
@@ -9,15 +10,17 @@ import {
 } from '../actionLogic.js';
 
 async function resolveTask(title, projectName) {
+  const params = [`%${title}%`, `%${projectName}%`];
+  const scope = orgClause('p.organization_id', params);
   const { rows } = await query(
     `SELECT t.id, t.title, p.name AS project_name,
        (SELECT COUNT(*)::int FROM tasks st WHERE st.parent_task_id = t.id) AS subtask_count,
        (SELECT COUNT(*)::int FROM task_attachments a WHERE a.task_id = t.id) AS attachment_count
      FROM tasks t
      JOIN projects p ON p.id = t.project_id
-     WHERE t.title ILIKE $1 AND p.name ILIKE $2
+     WHERE t.title ILIKE $1 AND p.name ILIKE $2 AND t.deleted_at IS NULL${scope}
      ORDER BY t.created_at DESC LIMIT 1`,
-    [`%${title}%`, `%${projectName}%`]
+    params
   );
   const task = rows[0];
   if (!task) {

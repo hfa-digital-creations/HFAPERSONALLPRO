@@ -11,9 +11,13 @@ export default {
           raised: 'var(--color-surface-raised)',
           border: 'var(--color-surface-border)',
         },
+        // rgb(var(...) / <alpha-value>) — not a plain var(...) — is
+        // required for Tailwind's opacity modifiers (bg-accent/15,
+        // border-accent/30, used all over this app) to keep working once
+        // the color is runtime-changeable instead of a literal hex.
         accent: {
-          DEFAULT: '#f97316',
-          hover: '#ea580c',
+          DEFAULT: 'rgb(var(--color-accent-rgb) / <alpha-value>)',
+          hover: 'rgb(var(--color-accent-hover-rgb) / <alpha-value>)',
         },
         slate: {
           100: 'var(--color-text-slate-100)',

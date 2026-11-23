@@ -1,5 +1,5 @@
-import { type FormEvent, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { type FormEvent, useState } from 'react';
+import { useUrlTab } from '@/lib/useUrlTab';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Download, FileText, Receipt, Trash2 } from 'lucide-react';
 import { api } from '@/lib/api';
@@ -586,13 +586,7 @@ function InvoicesTab() {
 }
 
 export function DocumentsPage() {
-  const [searchParams] = useSearchParams();
-  const [tab, setTab] = useState<'proposals' | 'invoices'>('proposals');
-
-  useEffect(() => {
-    const requested = searchParams.get('tab');
-    if (requested === 'proposals' || requested === 'invoices') setTab(requested);
-  }, [searchParams]);
+  const [tab, setTab] = useUrlTab<'proposals' | 'invoices'>(['proposals', 'invoices'], 'proposals');
 
   return (
     <div className="space-y-6">

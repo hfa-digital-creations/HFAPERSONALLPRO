@@ -93,92 +93,6 @@ function findSprintIdForDate(date, sprintPlans, sprintIds) {
   return sprintIds[sprintIds.length - 1] || null;
 }
 
-// Deterministic keyword categorization, reused for both a task's title
-// ("what kind of work is this") and a project member's designation title
-// ("what kind of work do they do") — checked in this priority order so
-// an ambiguous word like "review" resolves to management (client sign-off
-// review) rather than qa (testing review) when both could plausibly match.
-const CATEGORY_KEYWORDS = [
-  ['management', ['kickoff', 'requirement', 'sign-off', 'signoff', 'discovery', 'planning', 'handover', 'hand-off', 'launch', 'stakeholder', 'client approval', 'project manager']],
-  ['design', ['design', 'mockup', 'wireframe', 'ui/ux', ' ui ', ' ux ', 'logo', 'branding', 'graphic', 'layout', 'prototype']],
-  ['development', ['develop', 'code', 'coding', 'implement', 'build', 'integrat', 'backend', 'frontend', 'full stack', 'fullstack', ' api', 'deploy', 'database', 'plugin', 'bug fix']],
-  ['content', ['content', 'copywrit', 'copy write', ' copy', 'blog', 'caption', 'article', 'script writ']],
-  ['seo', ['seo', 'keyword research', 'backlink', 'search ranking', 'sitemap']],
-  ['marketing', ['campaign', ' ad ', ' ads', 'social media', 'promotion', 'paid media', 'marketing']],
-  ['qa', ['test', 'qa', 'quality assur', 'verify', 'quality check']],
-];
-
-function categorizeText(text) {
-  const t = ` ${String(text || '').toLowerCase()} `;
-  for (const [category, keywords] of CATEGORY_KEYWORDS) {
-    if (keywords.some((k) => t.includes(k))) return category;
-  }
-  return 'general';
-}
-
-async function getProjectMembersWithDesignation(projectId) {
-  const { rows } = await query(
-    `SELECT pm.user_id, d.title AS designation
-     FROM project_members pm
-     LEFT JOIN employees e ON e.user_id = pm.user_id
-     LEFT JOIN designations d ON d.id = e.designation_id
-     WHERE pm.project_id = $1`,
-    [projectId]
-  );
-  return rows;
-}
-
-// Round-robins within whichever members' designation matches the task's
-// inferred category; if none match, round-robins across everyone on the
-// project rather than leaving it unassigned — a rough-but-automatic
-// assignment beats none, and any human can reassign it after the fact.
-function buildAssigner(members) {
-  const byCategory = new Map();
-  for (const m of members) {
-    const category = categorizeText(m.designation);
-    if (!byCategory.has(category)) byCategory.set(category, []);
-    byCategory.get(category).push(m.user_id);
-  }
-  const cursors = new Map();
-
-  return function assign(taskTitle) {
-    if (members.length === 0) return null;
-    const category = categorizeText(taskTitle);
-    const pool = byCategory.get(category)?.length ? byCategory.get(category) : members.map((m) => m.user_id);
-    const key = pool === byCategory.get(category) ? category : '__general__';
-    const idx = cursors.get(key) || 0;
-    cursors.set(key, idx + 1);
-    return pool[idx % pool.length];
-  };
-}
-
-// Assigns any currently-unassigned tasks on a project according to the
-// same designation-matching used at daily-plan generation time — called
-// whenever a new member joins a project after tasks already exist (a
-// fresh project usually has no team yet at the moment it's auto-created
-// from payment, so most real assignment happens here, not in
-// generateDailyTasks below).
-export async function autoAssignUnassignedTasks(projectId) {
-  const members = await getProjectMembersWithDesignation(projectId);
-  if (members.length === 0) return 0;
-
-  const { rows: tasks } = await query(
-    `SELECT id, title FROM tasks WHERE project_id = $1 AND assignee_id IS NULL`,
-    [projectId]
-  );
-  if (tasks.length === 0) return 0;
-
-  const assign = buildAssigner(members);
-  let assigned = 0;
-  for (const task of tasks) {
-    const userId = assign(task.title);
-    if (!userId) continue;
-    await query(`UPDATE tasks SET assignee_id = $2, updated_at = now() WHERE id = $1`, [task.id, userId]);
-    assigned += 1;
-  }
-  return assigned;
-}
-
 /**
  * Turns the purchased scope (one epic per invoice line item) into a real
  * day-by-day task list across the actual working days of the project,
@@ -191,8 +105,13 @@ export async function autoAssignUnassignedTasks(projectId) {
  * a failed daily-planning pass never blocks the project itself from
  * existing (same "never let an enrichment step break the core action"
  * stance as documents.service.js's knowledge-indexing calls).
+ *
+ * Per explicit policy: AI generates work, it never assigns people —
+ * every task this creates is left with assignee_id NULL regardless of
+ * who's already on the project. An admin assigns it manually afterward
+ * (see projects.controller.js#updateTask).
  */
-async function generateDailyTasks({ projectId, epics, deliverables, workingDays, sprintPlans, sprintIds, members = [] }) {
+async function generateDailyTasks({ projectId, epics, deliverables, workingDays, sprintPlans, sprintIds }) {
   if (workingDays.length === 0 || epics.length === 0) return 0;
 
   const epicList = epics.map((e) => `- "${e.title}"${e.description ? `: ${e.description}` : ''}`).join('\n');
@@ -224,22 +143,16 @@ Respond with ONLY valid JSON, no markdown fences, no commentary, in exactly this
   const { content: raw } = await provider.chat({ messages: [{ role: 'user', content: prompt }] });
   const match = raw.match(/\{[\s\S]*\}/);
   if (!match) {
-    console.error('[project-auto-create] daily plan: Gemini returned no parseable JSON.');
-    return 0;
+    return { created: 0, error: 'Gemini returned no parseable JSON for the daily task plan.' };
   }
   let parsed;
   try {
     parsed = JSON.parse(match[0]);
   } catch (err) {
-    console.error('[project-auto-create] daily plan: invalid JSON from Gemini:', err.message);
-    return 0;
+    return { created: 0, error: `Invalid JSON from Gemini: ${err.message}` };
   }
 
   const epicIdByTitle = new Map(epics.map((e) => [e.title, e.id]));
-  // Empty when a project has no team yet (the common case right after
-  // auto-creation from payment) — assign() then just returns null for
-  // everything and tasks land unassigned, same as before this existed.
-  const assign = buildAssigner(members);
   let created = 0;
   for (const day of Array.isArray(parsed.days) ? parsed.days : []) {
     const date = workingDays[day.dayIndex];
@@ -254,13 +167,13 @@ Respond with ONLY valid JSON, no markdown fences, no commentary, in exactly this
       }
       const title = String(task.title || '').slice(0, 200);
       await query(
-        `INSERT INTO tasks (project_id, epic_id, sprint_id, title, due_date, assignee_id) VALUES ($1, $2, $3, $4, $5, $6)`,
-        [projectId, epicId, sprintId, title, fmtDate(date), assign(title)]
+        `INSERT INTO tasks (project_id, epic_id, sprint_id, title, due_date, assignee_id, generated_by_ai) VALUES ($1, $2, $3, $4, $5, NULL, true)`,
+        [projectId, epicId, sprintId, title, fmtDate(date)]
       );
       created += 1;
     }
   }
-  return created;
+  return { created, error: created === 0 ? 'AI returned a plan with no usable tasks.' : null };
 }
 
 /**
@@ -277,30 +190,37 @@ Respond with ONLY valid JSON, no markdown fences, no commentary, in exactly this
 // Exported (not just inlined below) so a project created before this
 // feature existed can be backfilled — one epic per line item, plus an
 // AI-generated day-by-day task list — without re-creating the project
-// or its sprints, which already exist.
+// or its sprints, which already exist. `error` is non-null whenever the
+// AI step itself didn't produce a usable plan (network/parse failure, or
+// a genuinely empty result) — the caller uses this to flip
+// projects.ai_analysis_status to 'failed' so an admin can retry, rather
+// than the failure silently reading as "nothing to do."
 export async function createEpicsAndDailyPlan({ projectId, items, deliverables, sprintPlans, sprintIds }) {
   const epics = [];
   for (const item of items) {
     const { rows } = await query(
-      `INSERT INTO epics (project_id, title, description) VALUES ($1, $2, $3) RETURNING id, title, description`,
+      `INSERT INTO epics (project_id, title, description, generated_by_ai) VALUES ($1, $2, $3, true) RETURNING id, title, description`,
       [projectId, String(item.description).slice(0, 200), item.scopeDetail || null]
     );
     epics.push(rows[0]);
   }
 
   let dailyTaskCount = 0;
+  let error = null;
   if (epics.length > 0 && sprintPlans.length > 0) {
     const lastSprintEnd = sprintPlans[sprintPlans.length - 1].end;
     const workingDays = getWorkingDays(new Date(), lastSprintEnd);
-    const members = await getProjectMembersWithDesignation(projectId);
     try {
-      dailyTaskCount = await generateDailyTasks({ projectId, epics, deliverables, workingDays, sprintPlans, sprintIds, members });
+      const result = await generateDailyTasks({ projectId, epics, deliverables, workingDays, sprintPlans, sprintIds });
+      dailyTaskCount = result.created;
+      error = result.error;
     } catch (err) {
       console.error('[project-auto-create] daily task generation failed:', err.message);
+      error = err.message;
     }
   }
 
-  return { epics, dailyTaskCount };
+  return { epics, dailyTaskCount, error };
 }
 
 export async function createProjectFromPaidInvoice(invoice) {
@@ -337,14 +257,14 @@ export async function createProjectFromPaidInvoice(invoice) {
   const sprintIds = [];
   for (const plan of sprintPlans) {
     const { rows } = await query(
-      `INSERT INTO sprints (project_id, name, start_date, end_date) VALUES ($1, $2, $3, $4) RETURNING id`,
+      `INSERT INTO sprints (project_id, name, start_date, end_date, generated_by_ai) VALUES ($1, $2, $3, $4, true) RETURNING id`,
       [project.id, plan.name, fmtDate(plan.start), fmtDate(plan.end)]
     );
     sprintIds.push(rows[0].id);
   }
 
   const items = Array.isArray(invoice.items) ? invoice.items : [];
-  const { epics, dailyTaskCount } = await createEpicsAndDailyPlan({
+  const { epics, dailyTaskCount, error } = await createEpicsAndDailyPlan({
     projectId: project.id,
     items,
     deliverables,
@@ -352,18 +272,93 @@ export async function createProjectFromPaidInvoice(invoice) {
     sprintIds,
   });
 
+  // Only a real daily-task-generation failure (epics existed, AI step
+  // didn't produce anything usable) counts as 'failed' — a manually
+  // created invoice with no proposal/items behind it never had anything
+  // to analyze in the first place, so it stays 'completed' (the
+  // migration's own default), same as before this tracking existed.
+  const analysisStatus = epics.length > 0 && error ? 'failed' : 'completed';
+  await query(`UPDATE projects SET ai_analysis_status = $2, ai_analysis_error = $3 WHERE id = $1`, [
+    project.id,
+    analysisStatus,
+    analysisStatus === 'failed' ? error : null,
+  ]);
+
   await query(`UPDATE invoices SET project_id = $2, updated_at = now() WHERE id = $1`, [invoice.id, project.id]);
 
   const { rows: ownerRows } = await query(`SELECT id FROM users WHERE role IN ('super_admin', 'owner', 'admin') AND is_active = true`);
   await Promise.all(
     ownerRows.map((u) =>
       notifyUser(u.id, {
-        title: 'New project auto-created from payment',
-        body: `Payment received for ${invoice.invoice_number}${clientName ? ` (${clientName})` : ''} — ${sprintIds.length} sprint(s) over ~${totalWeeks} week(s), ${epics.length} epic(s), and ${dailyTaskCount} daily task(s) were created automatically.`,
+        title: analysisStatus === 'failed' ? 'Project created — AI task planning needs a retry' : 'New project auto-created from payment',
+        body:
+          analysisStatus === 'failed'
+            ? `Payment received for ${invoice.invoice_number}${clientName ? ` (${clientName})` : ''} — the project and ${sprintIds.length} sprint(s)/${epics.length} epic(s) were created, but AI day-by-day task planning failed (${error}). Retry it from the project page.`
+            : `Payment received for ${invoice.invoice_number}${clientName ? ` (${clientName})` : ''} — ${sprintIds.length} sprint(s) over ~${totalWeeks} week(s), ${epics.length} epic(s), and ${dailyTaskCount} daily task(s) were created automatically.`,
         link: `/projects/${project.id}`,
       })
     )
   );
 
   return project;
+}
+
+// Retries ONLY the AI day-by-day task planning step — never recreates
+// the project, sprints, or epics (all already exist and may already
+// carry manual admin edits by the time someone retries). Gated to
+// ai_analysis_status = 'failed' so this can't double-run against an
+// already-successful (or already-processing) analysis, which both
+// keeps it idempotent and means a second retry click just 404s/400s
+// instead of silently duplicating tasks.
+export async function retryProjectAnalysis(projectId) {
+  const { rows: projectRows } = await query('SELECT * FROM projects WHERE id = $1 AND deleted_at IS NULL', [projectId]);
+  const project = projectRows[0];
+  if (!project) return { status: 'not_found' };
+  if (project.ai_analysis_status !== 'failed') return { status: 'nothing_to_retry' };
+
+  const { rows: epicRows } = await query(
+    `SELECT id, title, description FROM epics WHERE project_id = $1 ORDER BY created_at ASC`,
+    [projectId]
+  );
+  const { rows: sprintRows } = await query(
+    `SELECT id, start_date, end_date FROM sprints WHERE project_id = $1 ORDER BY start_date ASC`,
+    [projectId]
+  );
+  if (epicRows.length === 0 || sprintRows.length === 0) {
+    return { status: 'nothing_to_retry' }; // nothing to plan against — same as the original "manual invoice" no-op case
+  }
+
+  await query(`UPDATE projects SET ai_analysis_status = 'processing' WHERE id = $1`, [projectId]);
+
+  const sprintPlans = sprintRows.map((s) => ({ start: new Date(s.start_date), end: new Date(s.end_date) }));
+  const sprintIds = sprintRows.map((s) => s.id);
+  const lastSprintEnd = sprintPlans[sprintPlans.length - 1].end;
+  const workingDays = getWorkingDays(new Date(), lastSprintEnd);
+
+  // Deliverables aren't persisted anywhere on the project itself (only
+  // on the originating proposal) — best-effort re-fetch via the invoice
+  // this project came from, empty list if that link doesn't resolve for
+  // any reason rather than blocking the retry entirely.
+  const { rows: invoiceRows } = await query('SELECT proposal_id FROM invoices WHERE project_id = $1 LIMIT 1', [projectId]);
+  let deliverables = [];
+  if (invoiceRows[0]?.proposal_id) {
+    const { rows: proposalRows } = await query('SELECT deliverables FROM proposals WHERE id = $1', [invoiceRows[0].proposal_id]);
+    deliverables = Array.isArray(proposalRows[0]?.deliverables) ? proposalRows[0].deliverables : [];
+  }
+
+  let result;
+  try {
+    result = await generateDailyTasks({ projectId, epics: epicRows, deliverables, workingDays, sprintPlans, sprintIds });
+  } catch (err) {
+    result = { created: 0, error: err.message };
+  }
+
+  const analysisStatus = result.error ? 'failed' : 'completed';
+  await query(`UPDATE projects SET ai_analysis_status = $2, ai_analysis_error = $3 WHERE id = $1`, [
+    projectId,
+    analysisStatus,
+    analysisStatus === 'failed' ? result.error : null,
+  ]);
+
+  return { status: analysisStatus, created: result.created, error: result.error };
 }

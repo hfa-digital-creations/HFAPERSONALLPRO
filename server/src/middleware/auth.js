@@ -35,7 +35,7 @@ export function requireRole(...roles) {
 export function requireFeature(featureKey) {
   return async (req, res, next) => {
     try {
-      const enabled = await isFeatureEnabledForUser(req.user.id, req.user.role, featureKey);
+      const enabled = await isFeatureEnabledForUser(req.user.id, req.user.role, featureKey, req.user.organizationId);
       if (!enabled) {
         return next(new ApiError(403, 'This feature has been disabled for your account'));
       }

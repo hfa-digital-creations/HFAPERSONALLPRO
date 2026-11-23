@@ -1,5 +1,6 @@
 import axios, { type AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import { useAuthStore } from '@/store/auth.store';
+import { useViewAsOrgStore } from '@/store/viewAsOrg.store';
 
 export const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL,
@@ -10,6 +11,14 @@ api.interceptors.request.use((config) => {
   const token = useAuthStore.getState().accessToken;
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
+  }
+  // Only meaningful when the backend sees a super_admin token — see
+  // permissions.service.js#getEffectiveOrganizationId. Sent unconditionally
+  // here (no role check) since a non-super-admin's own org always wins
+  // server-side regardless of this header.
+  const viewAsOrgId = useViewAsOrgStore.getState().organizationId;
+  if (viewAsOrgId) {
+    config.headers['X-View-As-Organization'] = viewAsOrgId;
   }
   return config;
 });

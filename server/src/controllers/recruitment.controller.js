@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { query, withTransaction } from '../config/db.js';
 import { generateOfferLetterFiles } from '../services/documents.service.js';
 import { streamObjectToResponse, uploadBuffer } from '../services/storage.service.js';
+import { screenCandidateResume, generateAndSendOfferLetter } from '../services/recruitment.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 
@@ -104,7 +105,17 @@ export const createCandidate = asyncHandler(async (req, res) => {
      VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
     [body.jobOpeningId, body.name, body.email || null, body.phone || null, resumeObjectKey, resumeFileName, body.proposedSalary || null]
   );
-  res.status(201).json({ candidate: rows[0] });
+  const candidate = rows[0];
+
+  // Fire-and-forget — a screening failure must never block the candidate
+  // record that already exists (same stance as every other AI-enrichment
+  // hook in this app). Not awaited: Gemini reading a real PDF takes a
+  // few seconds, no reason to hold the create-candidate request open.
+  if (resumeObjectKey) {
+    screenCandidateResume(candidate.id).catch((err) => console.error('[recruitment] resume screening failed:', err.message));
+  }
+
+  res.status(201).json({ candidate });
 });
 
 export const updateCandidateStatus = asyncHandler(async (req, res) => {
@@ -210,6 +221,12 @@ const feedbackSchema = z.object({
   notes: z.string().optional(),
 });
 
+// The human interviewer's real 'hire' recommendation is the "configured
+// requirement" spec section 9 means — automatically generates and emails
+// the offer letter the moment that judgment is recorded, instead of
+// requiring the separate manual "Generate Offer Letter" click this
+// module already had. Deliberately never automates the hire/no-hire
+// decision itself, only the paperwork that follows a real one.
 export const submitInterviewFeedback = asyncHandler(async (req, res) => {
   const body = feedbackSchema.parse(req.body);
   const { rows } = await query(
@@ -217,7 +234,21 @@ export const submitInterviewFeedback = asyncHandler(async (req, res) => {
      VALUES ($1, $2, $3, $4, $5) RETURNING *`,
     [req.params.id, body.interviewerName, body.rating || null, body.recommendation || null, body.notes || null]
   );
-  res.status(201).json({ feedback: rows[0] });
+  const feedback = rows[0];
+
+  let offerTriggered = false;
+  if (body.recommendation === 'hire') {
+    const { rows: interviewRows } = await query('SELECT candidate_id FROM interviews WHERE id = $1', [req.params.id]);
+    const candidateId = interviewRows[0]?.candidate_id;
+    if (candidateId) {
+      offerTriggered = true;
+      generateAndSendOfferLetter(candidateId).catch((err) =>
+        console.error('[recruitment] auto offer-letter generation failed:', err.message)
+      );
+    }
+  }
+
+  res.status(201).json({ feedback, offerTriggered });
 });
 
 export const listInterviewFeedback = asyncHandler(async (req, res) => {

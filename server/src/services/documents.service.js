@@ -1,7 +1,7 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { Document, Packer, Paragraph, Table, TableRow, TableCell, TextRun, HeadingLevel, WidthType } from 'docx';
 import { uploadBuffer } from './storage.service.js';
-import { renderQuotationPdf } from './quotationPdf.service.js';
+import { renderQuotationPdf, renderReceiptPdf } from './quotationPdf.service.js';
 
 const COMPANY_NAME = 'HFA Digital Creations';
 
@@ -207,30 +207,32 @@ export async function generateInvoiceFiles(invoice, clientName) {
   return { pdfPath };
 }
 
-// Client Payment Automation's "Generate Receipt" step (Phase 61). Reuses
-// the same generic renderPdf() as generateInvoiceFiles above — same
-// engine, a 'Receipt' title and a receipt number instead of an invoice
-// number. The original spec also asked for a company logo, a digital
-// signature, and a QR code on the receipt — renderPdf doesn't currently
-// support embedding images/signatures at all (no PDF templates in this
-// app do), so those are named here as real, deliberately deferred scope
-// rather than silently promised and not delivered.
-export async function generateReceiptFiles(invoice, clientName, { receiptNumber, paymentMethod, transactionId } = {}) {
-  const params = {
-    docTitle: 'Payment Receipt',
-    docNumber: receiptNumber || `RCPT-${invoice.invoice_number}`,
+// Client Payment Automation's "Generate Receipt" step (Phase 61). Now
+// shares renderQuotationPdf's orange/white, Poppins-typeset branded
+// template (via renderReceiptPdf) instead of the older plain
+// black-and-white renderPdf() — the receipt is the client's last
+// touchpoint after paying, so it should look like the same document set
+// as the quotation they just paid, not a visually unrelated one. The
+// original spec also asked for a company logo, a digital signature, and
+// a QR code on the receipt — pdf-lib rendering here doesn't support
+// embedding images/signatures at all (no PDF templates in this app do),
+// so those are named here as real, deliberately deferred scope rather
+// than silently promised and not delivered.
+export async function generateReceiptFiles(invoice, clientName, { receiptNumber, paymentMethod, transactionId, contactPhone } = {}) {
+  const pdfBuffer = await renderReceiptPdf({
+    receiptNumber: receiptNumber || `RCPT-${invoice.invoice_number}`,
+    invoiceNumber: invoice.invoice_number,
     clientName,
     items: invoice.items,
     subtotal: invoice.subtotal,
     taxRate: invoice.tax_rate,
     taxAmount: invoice.tax_amount,
     total: invoice.total_amount,
-    notes: [paymentMethod && `Payment method: ${paymentMethod}`, transactionId && `Transaction ID: ${transactionId}`]
-      .filter(Boolean)
-      .join(' — ') || null,
-  };
-
-  const pdfBuffer = await renderPdf(params);
+    paymentMethod,
+    transactionId,
+    paidDate: invoice.updated_at,
+    contactPhone,
+  });
   const pdfPath = `receipts/${invoice.id}.pdf`;
   await uploadBuffer(pdfPath, pdfBuffer, 'application/pdf');
 

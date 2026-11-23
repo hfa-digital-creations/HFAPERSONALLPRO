@@ -506,3 +506,170 @@ export async function renderQuotationPdf({
 
   return Buffer.from(await pdfDoc.save());
 }
+
+/**
+ * Renders a payment receipt using the same orange/white, Poppins-typeset
+ * branding as renderQuotationPdf above — previously receipts fell back to
+ * documents.service.js's older plain black-and-white renderPdf(), the
+ * only document type in the app still using it, so the client's very
+ * last touchpoint (proof of payment) looked visually unrelated to the
+ * quotation they'd just paid. Deliberately single-page: unlike a
+ * proposal, a receipt is a short confirmation, not a multi-section report.
+ */
+export async function renderReceiptPdf({
+  receiptNumber,
+  invoiceNumber,
+  clientName,
+  companyName,
+  items,
+  subtotal,
+  taxRate,
+  taxAmount,
+  total,
+  paymentMethod,
+  transactionId,
+  paidDate,
+  contactPhone,
+}) {
+  const pdfDoc = await PDFDocument.create();
+  pdfDoc.registerFontkit(fontkit);
+  const fontBytes = loadFonts();
+  const [regular, semibold, bold, rupeeRegular, rupeeBold] = await Promise.all([
+    pdfDoc.embedFont(fontBytes.regular),
+    pdfDoc.embedFont(fontBytes.semibold),
+    pdfDoc.embedFont(fontBytes.bold),
+    pdfDoc.embedFont(fontBytes.rupeeRegular),
+    pdfDoc.embedFont(fontBytes.rupeeBold),
+  ]);
+
+  const page = pdfDoc.addPage([PAGE_W, PAGE_H]);
+  let y = PAGE_H;
+
+  function drawFooter() {
+    const footerY = 34;
+    page.drawLine({ start: { x: MARGIN, y: footerY + 14 }, end: { x: PAGE_W - MARGIN, y: footerY + 14 }, thickness: 0.5, color: LIGHT_GRAY });
+    page.drawText(`${COMPANY_NAME} — ${COMPANY_WEBSITE}`, { x: MARGIN, y: footerY, size: 8, font: regular, color: GRAY });
+    const pageLabel = 'Page 1';
+    const w = regular.widthOfTextAtSize(pageLabel, 8);
+    page.drawText(pageLabel, { x: PAGE_W - MARGIN - w, y: footerY, size: 8, font: regular, color: GRAY });
+  }
+
+  function drawMoney(amountText, x, drawY, { size = 11, bold: isBold = false } = {}) {
+    const rupeeFont = isBold ? rupeeBold : rupeeRegular;
+    const numberFont = isBold ? bold : regular;
+    page.drawText('₹', { x, y: drawY, size, font: rupeeFont, color: DARK });
+    const rupeeW = rupeeFont.widthOfTextAtSize('₹', size);
+    page.drawText(amountText, { x: x + rupeeW + 2, y: drawY, size, font: numberFont, color: DARK });
+    return rupeeW + 2 + numberFont.widthOfTextAtSize(amountText, size);
+  }
+
+  function drawParagraph(text, { size = 10, font = regular, color = DARK, maxWidth = CONTENT_W, lineHeight = 15, x = MARGIN } = {}) {
+    const lines = wrapText(text, font, size, maxWidth);
+    for (const line of lines) {
+      page.drawText(line, { x, y, size, font, color });
+      y -= lineHeight;
+    }
+  }
+
+  function drawSectionHeading(title) {
+    y -= 8;
+    page.drawRectangle({ x: MARGIN, y: y - 4, width: 4, height: 20, color: ORANGE });
+    page.drawText(title, { x: MARGIN + 14, y, size: 15, font: bold, color: DARK });
+    y -= 30;
+  }
+
+  // ---- Header banner ----
+  page.drawRectangle({ x: 0, y: PAGE_H - 150, width: PAGE_W, height: 150, color: ORANGE });
+  page.drawText(COMPANY_NAME, { x: MARGIN, y: PAGE_H - 65, size: 24, font: bold, color: WHITE });
+  page.drawText(COMPANY_WEBSITE, { x: MARGIN, y: PAGE_H - 88, size: 11, font: regular, color: WHITE });
+  page.drawText(`Udyam Reg. No: ${UDYAM_REG_NO}`, { x: MARGIN, y: PAGE_H - 105, size: 9.5, font: regular, color: WHITE });
+  page.drawText('PAYMENT RECEIPT', { x: MARGIN, y: PAGE_H - 128, size: 12, font: semibold, color: WHITE });
+  y = PAGE_H - 150 - 50;
+
+  page.drawText('Payment Receipt', { x: MARGIN, y, size: 20, font: bold, color: DARK });
+  y -= 30;
+
+  const metaLines = [
+    `Receipt No: ${receiptNumber}`,
+    invoiceNumber ? `Invoice No: ${invoiceNumber}` : null,
+    `Date: ${(paidDate ? new Date(paidDate) : new Date()).toLocaleDateString('en-IN', { day: '2-digit', month: 'long', year: 'numeric' })}`,
+    `Received from: ${clientName || 'N/A'}${companyName ? ` (${companyName})` : ''}`,
+  ].filter(Boolean);
+  for (const line of metaLines) {
+    page.drawText(line, { x: MARGIN, y, size: 11, font: regular, color: GRAY });
+    y -= 18;
+  }
+  y -= 12;
+
+  drawParagraph(
+    `Thank you for your payment. This receipt confirms the amount below has been received in full by ${COMPANY_NAME}.`,
+    { size: 11, lineHeight: 17 }
+  );
+  drawFooter();
+
+  // ---- Items table ----
+  drawSectionHeading('Payment Summary');
+  const cols = { desc: MARGIN, qty: MARGIN + 275, price: MARGIN + 310, total: MARGIN + 400 };
+  page.drawRectangle({ x: MARGIN, y: y - 6, width: CONTENT_W, height: 22, color: ORANGE_TINT });
+  page.drawText('Description', { x: cols.desc + 6, y, size: 9.5, font: semibold, color: DARK });
+  page.drawText('Qty', { x: cols.qty, y, size: 9.5, font: semibold, color: DARK });
+  page.drawText('Price', { x: cols.price, y, size: 9.5, font: semibold, color: DARK });
+  page.drawText('Total', { x: cols.total, y, size: 9.5, font: semibold, color: DARK });
+  y -= 24;
+
+  for (const item of items || []) {
+    const lineTotal = Number(item.quantity) * Number(item.unitPrice);
+    const descLines = wrapText(item.description, regular, 9.5, cols.qty - cols.desc - 12);
+    const rowLines = Math.max(1, descLines.length);
+    let rowY = y;
+    for (const line of descLines) {
+      page.drawText(line, { x: cols.desc + 6, y: rowY, size: 9.5, font: regular, color: DARK });
+      rowY -= 13;
+    }
+    page.drawText(String(item.quantity), { x: cols.qty, y, size: 9.5, font: regular, color: DARK });
+    drawMoney(formatAmount(item.unitPrice), cols.price, y, { size: 9.5 });
+    drawMoney(formatAmount(lineTotal), cols.total, y, { size: 9.5 });
+    y -= rowLines * 13 + 8;
+    page.drawLine({ start: { x: MARGIN, y: y + 4 }, end: { x: PAGE_W - MARGIN, y: y + 4 }, thickness: 0.4, color: LIGHT_GRAY });
+  }
+
+  y -= 10;
+  const totalsLabelX = cols.price;
+  const gstApplied = Number(taxRate) > 0;
+  if (gstApplied) {
+    page.drawText('Subtotal', { x: totalsLabelX, y, size: 10, font: regular, color: GRAY });
+    drawMoney(formatAmount(subtotal), cols.total, y, { size: 10 });
+    y -= 18;
+    page.drawText(`Tax (${taxRate}%)`, { x: totalsLabelX, y, size: 10, font: regular, color: GRAY });
+    drawMoney(formatAmount(taxAmount), cols.total, y, { size: 10 });
+    y -= 22;
+  }
+  page.drawRectangle({ x: totalsLabelX - 10, y: y - 6, width: PAGE_W - MARGIN - (totalsLabelX - 10), height: 26, color: ORANGE_TINT });
+  page.drawText('Amount Paid', { x: totalsLabelX, y, size: 12, font: bold, color: DARK });
+  drawMoney(formatAmount(total), cols.total, y, { size: 12, bold: true });
+  y -= 40;
+
+  // ---- Payment details ----
+  if (paymentMethod || transactionId) {
+    drawSectionHeading('Payment Details');
+    if (paymentMethod) {
+      page.drawText(`Payment method: ${paymentMethod}`, { x: MARGIN, y, size: 10, font: regular, color: DARK });
+      y -= 18;
+    }
+    if (transactionId) {
+      page.drawText(`Transaction ID: ${transactionId}`, { x: MARGIN, y, size: 10, font: regular, color: DARK });
+      y -= 18;
+    }
+    y -= 10;
+  }
+
+  drawSectionHeading('Thank You');
+  drawParagraph(
+    contactPhone
+      ? `We appreciate your business. For any questions about this receipt, reply on this WhatsApp conversation (${contactPhone}) or reach us at ${COMPANY_WEBSITE}.`
+      : `We appreciate your business. For any questions about this receipt, reach us at ${COMPANY_WEBSITE}.`,
+    { size: 10.5, lineHeight: 16 }
+  );
+
+  return Buffer.from(await pdfDoc.save());
+}

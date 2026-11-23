@@ -66,6 +66,15 @@ export function SupportPage() {
       (await api.get('/support/tickets', { params: statusFilter === 'all' ? {} : { status: statusFilter } })).data,
   });
 
+  const { data: report } = useQuery<{
+    byStatus: { status: string; count: number }[];
+    byPriority: { priority: string; count: number }[];
+    avgResolutionHours: number | null;
+  }>({
+    queryKey: ['support-report'],
+    queryFn: async () => (await api.get('/support/report')).data,
+  });
+
   const { data: detail } = useQuery<{ ticket: Ticket; comments: Comment[] }>({
     queryKey: ['ticket', expandedId],
     queryFn: async () => (await api.get(`/support/tickets/${expandedId}`)).data,
@@ -175,6 +184,27 @@ export function SupportPage() {
           <Plus size={16} /> New Ticket
         </Button>
       </div>
+
+      {report && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {['open', 'in_progress', 'resolved', 'closed'].map((s) => (
+            <Card key={s} className="text-center">
+              <p className="text-2xl font-semibold text-slate-100">
+                {report.byStatus.find((r) => r.status === s)?.count ?? 0}
+              </p>
+              <p className="text-xs capitalize text-slate-500">{s.replace('_', ' ')}</p>
+            </Card>
+          ))}
+          <Card className="col-span-2 text-center sm:col-span-4">
+            <p className="text-sm text-slate-400">
+              Avg. resolution time:{' '}
+              <span className="font-semibold text-slate-100">
+                {report.avgResolutionHours != null ? `${report.avgResolutionHours.toFixed(1)}h` : 'No resolved tickets yet'}
+              </span>
+            </p>
+          </Card>
+        </div>
+      )}
 
       {showForm && (
         <Card>

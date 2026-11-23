@@ -1,6 +1,7 @@
 import { ZodError } from 'zod';
 import { ApiError } from '../utils/apiError.js';
 import { MetaApiError } from '../services/meta.service.js';
+import { recordAppError } from '../services/appErrors.service.js';
 
 export function notFoundHandler(req, res) {
   res.status(404).json({ error: 'Not found' });
@@ -35,5 +36,13 @@ export function errorHandler(err, req, res, next) {
   }
 
   console.error('[error]', err);
+  // Recorded for Settings → System health and the voice assistant's
+  // "any errors?" check (and AI code-fix on request).
+  recordAppError({
+    source: 'server',
+    message: err?.message || String(err),
+    stack: err?.stack,
+    context: { method: req.method, route: req.originalUrl.split('?')[0] },
+  });
   res.status(500).json({ error: 'Internal server error' });
 }

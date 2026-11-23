@@ -1,9 +1,11 @@
 import { z } from 'zod';
+import { buildMemoryPromptBlock } from '../services/userMemory.service.js';
 import { CEO_AGENT_SYSTEM_PROMPT, buildSystemPrompt } from '../ai-engine/index.js';
 import { runOrchestrator, executeConfirmedToolCall } from '../ai-engine/orchestrator.js';
 import { geminiProvider } from '../ai-engine/providers/gemini.provider.js';
 import { generateCeoDigest } from '../services/ceoMode.service.js';
 import { searchKnowledge } from '../services/knowledge.service.js';
+import { getEffectiveOrganizationId } from '../services/permissions.service.js';
 import { getIo } from '../sockets/index.js';
 import {
   createConversation,
@@ -42,10 +44,10 @@ function isSelfEcho(memoryContent, message) {
  * research) that both already had working search functions but were never
  * actually read back into a live chat turn before this phase.
  */
-async function buildRagContextBlock(userId, message) {
+async function buildRagContextBlock(userId, message, organizationId) {
   const [memoryResults, knowledgeResults] = await Promise.all([
     recall(userId, message, 5).catch(() => []),
-    searchKnowledge(message, 5).catch(() => []),
+    searchKnowledge(message, organizationId, 5).catch(() => []),
   ]);
 
   const relevant = [
@@ -129,14 +131,15 @@ export const chat = asyncHandler(async (req, res, next) => {
 
   let result;
   try {
-    const [history, ragContext] = await Promise.all([
+    const [history, ragContext, memoryBlock] = await Promise.all([
       getRecentMessages(conversation.id, 20),
-      buildRagContextBlock(req.user.id, body.message),
+      buildRagContextBlock(req.user.id, body.message, getEffectiveOrganizationId(req)),
+      buildMemoryPromptBlock(req.user.id),
     ]);
     result = await runOrchestrator({
       userId: req.user.id,
       conversationId: conversation.id,
-      systemPrompt: buildSystemPrompt(body.context) + ragContext,
+      systemPrompt: buildSystemPrompt(body.context) + ragContext + memoryBlock,
       history: history.map((m) => ({ role: m.role, content: m.content })),
       io: getIo(),
       onToken: makeOnToken(getIo(), req.user.id, conversation.id),
@@ -216,7 +219,7 @@ export const confirmToolCall = asyncHandler(async (req, res, next) => {
     const history = await getRecentMessages(pending.conversation_id, 20);
     result = await executeConfirmedToolCall({
       userId: req.user.id,
-      systemPrompt: CEO_AGENT_SYSTEM_PROMPT,
+      systemPrompt: CEO_AGENT_SYSTEM_PROMPT + (await buildMemoryPromptBlock(req.user.id)),
       history: history.map((m) => ({ role: m.role, content: m.content })),
       toolName: pending.tool_name,
       toolArgs: pending.tool_args,
@@ -240,7 +243,7 @@ export const searchMemory = asyncHandler(async (req, res) => {
 
 export const ceoDigest = asyncHandler(async (req, res, next) => {
   try {
-    const result = await generateCeoDigest();
+    const result = await generateCeoDigest(getEffectiveOrganizationId(req));
     res.json(result);
   } catch (err) {
     next(new ApiError(502, `Failed to generate CEO digest: ${err.message}`));
@@ -249,10 +252,9 @@ export const ceoDigest = asyncHandler(async (req, res, next) => {
 
 const transcribeSchema = z.object({ audio: z.string().min(1) });
 
-// Backs the wake-word passive-listening loop (useWakeWordListener.ts) —
-// one-shot transcription of a short WAV clip via the cheap non-Live Gemini
-// API, not a Live session (see the "why WAV, why not Live" comment on
-// gemini.provider.js's transcribeWav).
+// Backs the wake-word passive-listening fallback (useWakeWordListener.ts,
+// for browsers without built-in speech recognition) — one-shot
+// transcription of a short WAV clip via the cheap non-Live Gemini API.
 export const transcribeAudio = asyncHandler(async (req, res, next) => {
   const { audio } = transcribeSchema.parse(req.body);
   try {

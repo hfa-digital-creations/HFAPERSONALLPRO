@@ -7,7 +7,6 @@ import { getEffectiveFeatureMap, setFeatureOverride } from '../services/featureA
 import { RESOURCES, ACTIONS } from '../config/permissions.js';
 import { getEffectivePermissions, setUserPermission, isSuperAdmin, assertResourceOrgAccess } from '../services/permissions.service.js';
 import { createInvite, listInvites, revokeInvite, getInviteById } from '../services/userInvite.service.js';
-import { autoAssignUnassignedTasks } from '../services/projectAutoCreate.service.js';
 
 // Everything in this file is reachable by both super_admin (system-wide,
 // no organization restriction) and admin (their own organization's
@@ -55,7 +54,7 @@ export const listAllUsers = asyncHandler(async (req, res) => {
     params
   );
   const users_ = await Promise.all(
-    users.map(async (u) => ({ ...u, disabledFeatures: Object.entries(await getEffectiveFeatureMap(u.id, u.role))
+    users.map(async (u) => ({ ...u, disabledFeatures: Object.entries(await getEffectiveFeatureMap(u.id, u.role, u.organization_id))
       .filter(([, enabled]) => !enabled)
       .map(([key]) => key) }))
   );
@@ -210,7 +209,7 @@ export const revokeUserInvite = asyncHandler(async (req, res) => {
 async function assertProjectManageAccess(req, projectId) {
   const { rows } = await query('SELECT organization_id FROM projects WHERE id = $1 AND deleted_at IS NULL', [projectId]);
   if (!rows[0]) throw new ApiError(404, 'Project not found');
-  assertResourceOrgAccess(req.user, rows[0].organization_id);
+  assertResourceOrgAccess(req, rows[0].organization_id);
 }
 
 export const addProjectMember = asyncHandler(async (req, res) => {
@@ -227,18 +226,9 @@ export const addProjectMember = asyncHandler(async (req, res) => {
     [projectId, userId, req.user.id]
   );
 
-  let assignedCount = 0;
-  if (rows[0]) {
-    // Best-effort — a failure here shouldn't undo the membership that
-    // just succeeded, same "enrichment step never blocks the core
-    // action" stance as the rest of projectAutoCreate.service.js.
-    try {
-      assignedCount = await autoAssignUnassignedTasks(projectId);
-    } catch (err) {
-      console.error('[super-admin] auto-assign after adding member failed:', err.message);
-    }
-  }
-  res.status(201).json({ member: rows[0] || null, tasksAssigned: assignedCount });
+  // Per explicit policy: joining a project never auto-assigns any of its
+  // tasks to the new member — an admin assigns work manually.
+  res.status(201).json({ member: rows[0] || null });
 });
 
 export const removeProjectMember = asyncHandler(async (req, res) => {

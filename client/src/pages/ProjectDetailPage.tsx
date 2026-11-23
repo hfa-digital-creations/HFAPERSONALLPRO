@@ -1,9 +1,10 @@
 import { type FormEvent, useEffect, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Plus, CalendarClock, Wallet, KanbanSquare, List, Calendar as CalendarIcon, Zap, BookOpen, Clock, Layers, GanttChartSquare, MessageSquare, PenTool, Trash2, Users } from 'lucide-react';
+import { ArrowLeft, Plus, CalendarClock, Wallet, KanbanSquare, List, Calendar as CalendarIcon, Zap, BookOpen, Clock, Layers, GanttChartSquare, MessageSquare, PenTool, Trash2, Users, AlertTriangle, RefreshCw, UserX } from 'lucide-react';
 import { api } from '@/lib/api';
 import { confirmAction } from '@/store/confirm.store';
+import { toast } from '@/store/toast.store';
 import { useAiContextStore } from '@/store/aiContext.store';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -31,6 +32,8 @@ interface Project {
   budget: string | null;
   start_date: string | null;
   due_date: string | null;
+  ai_analysis_status: 'pending' | 'processing' | 'completed' | 'failed';
+  ai_analysis_error: string | null;
 }
 
 const STATUS_OPTIONS: Project['status'][] = ['planning', 'active', 'on_hold', 'completed', 'cancelled'];
@@ -60,6 +63,7 @@ export function ProjectDetailPage() {
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [selectedTaskIds, setSelectedTaskIds] = useState<Set<string>>(new Set());
+  const [unassignedOnly, setUnassignedOnly] = useState(false);
   const [view, setView] = useState<
     | 'board'
     | 'list'
@@ -98,6 +102,16 @@ export function ProjectDetailPage() {
       queryClient.invalidateQueries({ queryKey: ['project', id] });
       queryClient.invalidateQueries({ queryKey: ['projects'] });
     },
+  });
+
+  const retryAnalysis = useMutation({
+    mutationFn: async () => (await api.post(`/projects/${id}/retry-analysis`)).data,
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ['project', id] });
+      queryClient.invalidateQueries({ queryKey: ['project-tasks', id] });
+      toast.success(data.status === 'completed' ? `AI task planning succeeded — ${data.created} task(s) created.` : 'AI task planning failed again.');
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error ?? 'Retry failed'),
   });
 
   const deleteProject = useMutation({
@@ -180,7 +194,9 @@ export function ProjectDetailPage() {
 
   if (!project) return <p className="text-sm text-slate-500">Loading…</p>;
   const p = project.project;
-  const tasks = tasksData?.tasks ?? [];
+  const allTasks = tasksData?.tasks ?? [];
+  const tasks = unassignedOnly ? allTasks.filter((t) => !t.assignee_id) : allTasks;
+  const unassignedCount = allTasks.filter((t) => !t.assignee_id && t.status !== 'done').length;
 
   return (
     <div className="space-y-6">
@@ -224,6 +240,25 @@ export function ProjectDetailPage() {
         </div>
       </div>
 
+      {p.ai_analysis_status === 'failed' && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3">
+          <div className="flex items-start gap-2">
+            <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-400" />
+            <p className="text-sm text-amber-200">
+              AI day-by-day task planning failed{p.ai_analysis_error ? `: ${p.ai_analysis_error}` : '.'} The project, sprints, and epics were still created.
+            </p>
+          </div>
+          <Button variant="outline" onClick={() => retryAnalysis.mutate()} disabled={retryAnalysis.isPending}>
+            <RefreshCw size={14} /> {retryAnalysis.isPending ? 'Retrying…' : 'Retry AI Analysis'}
+          </Button>
+        </div>
+      )}
+      {p.ai_analysis_status === 'processing' && (
+        <div className="flex items-center gap-2 rounded-lg border border-accent/30 bg-accent/10 px-4 py-3 text-sm text-slate-300">
+          <RefreshCw size={14} className="animate-spin text-accent-hover" /> AI is planning this project's sprints and tasks…
+        </div>
+      )}
+
       <Card>
         <form onSubmit={handleAddTask} className="flex gap-2">
           <Input
@@ -238,19 +273,31 @@ export function ProjectDetailPage() {
         </form>
       </Card>
 
-      <div className="flex gap-2 border-b border-surface-border">
-        {VIEWS.map(({ key, label, icon: Icon }) => (
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-surface-border pb-0">
+        <div className="flex gap-2">
+          {VIEWS.map(({ key, label, icon: Icon }) => (
+            <button
+              key={key}
+              onClick={() => setView(key)}
+              className={`flex items-center gap-2 border-b-2 px-4 py-2 text-sm ${
+                view === key ? 'border-accent text-slate-100' : 'border-transparent text-slate-500 hover:text-slate-300'
+              }`}
+            >
+              <Icon size={14} />
+              {label}
+            </button>
+          ))}
+        </div>
+        {(view === 'board' || view === 'list' || view === 'calendar') && (
           <button
-            key={key}
-            onClick={() => setView(key)}
-            className={`flex items-center gap-2 border-b-2 px-4 py-2 text-sm ${
-              view === key ? 'border-accent text-slate-100' : 'border-transparent text-slate-500 hover:text-slate-300'
+            onClick={() => setUnassignedOnly((v) => !v)}
+            className={`mb-2 flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs ${
+              unassignedOnly ? 'border-amber-500/40 bg-amber-500/10 text-amber-300' : 'border-surface-border text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Icon size={14} />
-            {label}
+            <UserX size={12} /> Unassigned {unassignedCount > 0 ? `(${unassignedCount})` : ''}
           </button>
-        ))}
+        )}
       </div>
 
       {(view === 'board' || view === 'list') && selectedTaskIds.size > 0 && (

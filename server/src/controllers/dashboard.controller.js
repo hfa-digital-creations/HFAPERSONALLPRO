@@ -1,7 +1,7 @@
 import { query } from '../config/db.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
-import { isSuperAdmin } from '../services/permissions.service.js';
+import { isSuperAdmin, getEffectiveOrganizationId } from '../services/permissions.service.js';
 
 // Every added field below is a real, directly computable query against
 // tables this app already has, following the same "one aggregation
@@ -329,7 +329,14 @@ export const getOrgDashboard = asyncHandler(async (req, res) => {
   // admin can only ever see their own, regardless of what's in the
   // query string — never trust a client-supplied organizationId for a
   // non-super-admin.
-  const organizationId = isSuperAdmin(req.user.role) ? req.query.organizationId : req.user.organizationId;
+  // A query param (from OrganizationDetailPage's explicit "view this org's
+  // dashboard" link) wins if present; otherwise falls back to whatever
+  // org the super admin is currently "viewing as" (see permissions
+  // .service.js#getEffectiveOrganizationId), so the main Dashboard nav
+  // item keeps working while in that mode too.
+  const organizationId = isSuperAdmin(req.user.role)
+    ? req.query.organizationId || getEffectiveOrganizationId(req)
+    : req.user.organizationId;
   if (!organizationId) throw new ApiError(400, 'organizationId is required');
 
   const { rows: orgRows } = await query('SELECT id, name, status FROM organizations WHERE id = $1', [organizationId]);

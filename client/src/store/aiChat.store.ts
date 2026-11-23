@@ -13,6 +13,8 @@ export interface ChatMessage {
   // choice not to persist tool turns) has no toolResults, so old messages
   // degrade to plain markdown on reload rather than erroring.
   toolResults?: ToolResult[];
+  /** Live voice caption that is still being spoken (grows as words arrive). */
+  voice?: boolean;
 }
 
 export interface ConversationSummary {
@@ -50,6 +52,10 @@ interface AiChatState {
   chatGeneration: number;
   setMessages: (messages: ChatMessage[]) => void;
   appendMessage: (message: ChatMessage) => void;
+  /** Adds words to the current voice caption for this speaker, or starts a new one. */
+  appendVoiceText: (role: ChatMessage['role'], text: string) => void;
+  /** Attaches a tool result to the latest assistant voice message (or a new one). */
+  attachVoiceToolResult: (result: ToolResult) => void;
   setConversationId: (id: string | null) => void;
   setConversations: (conversations: ConversationSummary[]) => void;
   setSending: (sending: boolean) => void;
@@ -76,6 +82,22 @@ export const useAiChatStore = create<AiChatState>((set) => ({
   chatGeneration: 0,
   setMessages: (messages) => set({ messages }),
   appendMessage: (message) => set((s) => ({ messages: [...s.messages, message] })),
+  appendVoiceText: (role, text) =>
+    set((s) => {
+      const last = s.messages[s.messages.length - 1];
+      if (last?.voice && last.role === role) {
+        return { messages: [...s.messages.slice(0, -1), { ...last, content: last.content + text }] };
+      }
+      return { messages: [...s.messages, { role, content: text.trimStart(), voice: true }] };
+    }),
+  attachVoiceToolResult: (result) =>
+    set((s) => {
+      const last = s.messages[s.messages.length - 1];
+      if (last?.voice && last.role === 'assistant') {
+        return { messages: [...s.messages.slice(0, -1), { ...last, toolResults: [...(last.toolResults || []), result] }] };
+      }
+      return { messages: [...s.messages, { role: 'assistant', content: '', voice: true, toolResults: [result] }] };
+    }),
   setConversationId: (conversationId) => set({ conversationId }),
   setConversations: (conversations) => set({ conversations }),
   setSending: (sending) => set({ sending }),

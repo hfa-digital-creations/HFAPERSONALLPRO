@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
   Wallet,
@@ -18,15 +18,20 @@ import {
   UserX,
   DollarSign,
   UserPlus,
+  AlertTriangle,
+  CreditCard,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/store/auth.store';
+import { toast } from '@/store/toast.store';
+import { useViewAsOrgStore } from '@/store/viewAsOrg.store';
 import { isSuperAdmin, isAdmin } from '@/lib/rbac';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { AttentionItem } from '@/components/dashboard/AttentionItem';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
+import { Building2 } from 'lucide-react';
 
 interface DashboardSummary {
   revenue: number;
@@ -312,19 +317,43 @@ interface OrgDashboardData {
 // The ADMIN dashboard (spec section 11) — organization-scoped, built
 // only from the resources this phase actually isolates (users, projects,
 // tasks) rather than reusing the CEO dashboard's much wider aggregation.
-function AdminDashboard() {
+// Exported so OrganizationDetailPage can reuse it verbatim: a super admin
+// "switching into" an organization's dashboard (spec section 11) sees
+// exactly what that org's own admin sees, just by passing organizationId
+// explicitly instead of relying on the caller's own (server derives the
+// caller's own org for a real admin, and requires this param for a
+// super admin — see dashboard.controller.js#getOrgDashboard).
+interface UnassignedTask {
+  id: string;
+  title: string;
+  priority: string;
+  due_date: string | null;
+  project_id: string;
+  project_name: string;
+}
+
+export function AdminDashboard({ organizationId, showHeading = true }: { organizationId?: string; showHeading?: boolean }) {
   const { data, isLoading } = useQuery<OrgDashboardData>({
-    queryKey: ['dashboard-org-summary'],
-    queryFn: async () => (await api.get('/dashboard/org-summary')).data,
+    queryKey: ['dashboard-org-summary', organizationId],
+    queryFn: async () => (await api.get('/dashboard/org-summary', { params: organizationId ? { organizationId } : undefined })).data,
     refetchInterval: LIVE_REFETCH_MS,
   });
 
+  const { data: unassignedData } = useQuery<{ tasks: UnassignedTask[] }>({
+    queryKey: ['unassigned-tasks', organizationId],
+    queryFn: async () => (await api.get('/projects/tasks/unassigned')).data,
+    refetchInterval: LIVE_REFETCH_MS,
+  });
+  const unassignedTasks = unassignedData?.tasks ?? [];
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-semibold text-slate-100">{isLoading ? 'Dashboard' : data?.organization.name}</h1>
-        <p className="text-sm text-slate-500">Your organization, at a glance.</p>
-      </div>
+      {showHeading && (
+        <div>
+          <h1 className="text-xl font-semibold text-slate-100">{isLoading ? 'Dashboard' : data?.organization.name}</h1>
+          <p className="text-sm text-slate-500">Your organization, at a glance.</p>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label="Employees" value={isLoading ? '…' : String(data?.employees.total ?? 0)} hint={data ? `${data.employees.active} active` : undefined} icon={Users} />
@@ -332,6 +361,32 @@ function AdminDashboard() {
         <StatCard label="Projects" value={isLoading ? '…' : String(data?.projects.total ?? 0)} hint={data ? `${data.projects.active} active` : undefined} icon={KanbanSquare} />
         <StatCard label="Tasks" value={isLoading ? '…' : String(data?.tasks.total ?? 0)} hint={data ? `${data.tasks.done} done` : undefined} icon={ListTodo} />
       </div>
+
+      <Card>
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-slate-200">Unassigned Tasks</h2>
+          {unassignedTasks.length > 0 && (
+            <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs text-amber-300">{unassignedTasks.length}</span>
+          )}
+        </div>
+        {unassignedTasks.length > 0 ? (
+          <ul className="space-y-2">
+            {unassignedTasks.slice(0, 8).map((t) => (
+              <li key={t.id}>
+                <Link
+                  to={`/projects/${t.project_id}`}
+                  className="flex items-center justify-between rounded-lg border border-surface-border px-3 py-2 text-sm hover:border-accent/40"
+                >
+                  <span className="text-slate-200">{t.title}</span>
+                  <span className="text-xs text-slate-500">{t.project_name}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-slate-500">Every open task is assigned — nothing waiting on you here.</p>
+        )}
+      </Card>
 
       <Card>
         <h2 className="mb-3 text-sm font-semibold text-slate-200">Recent Activity</h2>
@@ -358,13 +413,35 @@ interface MyDashboardData {
   recentActivity: { id: string; title: string; status: string; updated_at: string; project_name: string }[];
 }
 
+const TASK_STATUS_OPTIONS = ['todo', 'in_progress', 'review', 'done'] as const;
+const PRIORITY_STYLES: Record<string, string> = {
+  low: 'bg-slate-500/15 text-slate-400',
+  medium: 'bg-accent/15 text-accent-hover',
+  high: 'bg-amber-500/15 text-amber-300',
+  urgent: 'bg-red-500/15 text-red-400',
+};
+
 // The EMPLOYEE dashboard (spec section 11) — "My Tasks / My Projects",
-// scoped to the logged-in user only.
+// scoped to the logged-in user only. Status is editable right from this
+// list (spec: employees should be able to "update and manage" assigned
+// work, not just view it) — same PATCH /projects/tasks/:id endpoint
+// TaskDrawer already uses, just without navigating into the full project.
 function EmployeeDashboard() {
+  const queryClient = useQueryClient();
   const { data, isLoading } = useQuery<MyDashboardData>({
     queryKey: ['dashboard-my-summary'],
     queryFn: async () => (await api.get('/dashboard/my-summary')).data,
     refetchInterval: LIVE_REFETCH_MS,
+  });
+
+  const updateTaskStatus = useMutation({
+    mutationFn: async ({ taskId, status }: { taskId: string; status: string }) =>
+      (await api.patch(`/projects/tasks/${taskId}`, { status })).data,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['dashboard-my-summary'] });
+      toast.success('Task status updated.');
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error ?? 'Failed to update task'),
   });
 
   return (
@@ -384,12 +461,25 @@ function EmployeeDashboard() {
         {data?.myTasks.length ? (
           <ul className="space-y-2">
             {data.myTasks.map((t) => (
-              <li key={t.id} className="flex items-center justify-between rounded-lg border border-surface-border px-3 py-2 text-sm">
-                <div>
-                  <p className="text-slate-200">{t.title}</p>
+              <li key={t.id} className="flex items-center justify-between gap-3 rounded-lg border border-surface-border px-3 py-2 text-sm">
+                <div className="min-w-0">
+                  <p className="truncate text-slate-200">{t.title}</p>
                   <p className="text-xs text-slate-500">{t.project_name}{t.due_date ? ` · due ${new Date(t.due_date).toLocaleDateString()}` : ''}</p>
                 </div>
-                <span className="rounded-full bg-surface-raised px-2 py-0.5 text-xs capitalize text-slate-400">{t.status.replace('_', ' ')}</span>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className={`rounded-full px-2 py-0.5 text-xs capitalize ${PRIORITY_STYLES[t.priority] ?? PRIORITY_STYLES.medium}`}>
+                    {t.priority}
+                  </span>
+                  <select
+                    value={t.status}
+                    onChange={(e) => updateTaskStatus.mutate({ taskId: t.id, status: e.target.value })}
+                    className="rounded-full border border-surface-border bg-surface-raised px-2 py-0.5 text-xs capitalize text-slate-300 focus:outline-none focus:ring-1 focus:ring-accent"
+                  >
+                    {TASK_STATUS_OPTIONS.map((s) => (
+                      <option key={s} value={s}>{s.replace('_', ' ')}</option>
+                    ))}
+                  </select>
+                </div>
               </li>
             ))}
           </ul>
@@ -417,9 +507,133 @@ function EmployeeDashboard() {
   );
 }
 
+interface SystemSummaryData {
+  organizations: { total: number; active: number; inactive: number };
+  users: { admins: number; employees: number };
+  recentOrganizations: { id: string; name: string; status: string; created_at: string }[];
+  recentUsers: { id: string; name: string; email: string; role: string; organization_name: string | null; created_at: string }[];
+  subscriptions: { subscription_status: string; count: number }[];
+  supportTickets: { open: number; in_progress: number };
+  revenueTotal: number;
+  lowChatbotCredits: { id: string; name: string; chatbot_credits_remaining: number }[];
+  failedAiAnalysesCount: number;
+}
+
+// The SUPER_ADMIN dashboard (spec section 11) — a platform/system-level
+// overview, not the CEO Dashboard's company revenue view. A super admin
+// operates the platform (organizations, users, permissions), not any
+// single organization's day-to-day business — that CEO-style view now
+// belongs to CeoDashboard/AdminDashboard, not here.
+function SystemDashboard() {
+  const { data, isLoading } = useQuery<SystemSummaryData>({
+    queryKey: ['dashboard-system-summary'],
+    queryFn: async () => (await api.get('/organizations/system-summary')).data,
+    refetchInterval: LIVE_REFETCH_MS,
+  });
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-xl font-semibold text-slate-100">System Overview</h1>
+        <p className="text-sm text-slate-500">Every organization on HFA OS, at a glance.</p>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <StatCard label="Organizations" value={isLoading ? '…' : String(data?.organizations.total ?? 0)} hint={data ? `${data.organizations.active} active` : undefined} icon={Building2} />
+        <StatCard label="Inactive Organizations" value={isLoading ? '…' : String(data?.organizations.inactive ?? 0)} icon={AlertCircle} />
+        <StatCard label="Admins" value={isLoading ? '…' : String(data?.users.admins ?? 0)} icon={Users} />
+        <StatCard label="Employees" value={isLoading ? '…' : String(data?.users.employees ?? 0)} icon={UserPlus} />
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <StatCard
+          label="Platform Revenue"
+          value={isLoading ? '…' : `₹${(data?.revenueTotal ?? 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`}
+          icon={IndianRupee}
+        />
+        <StatCard
+          label="Active Subscriptions"
+          value={isLoading ? '…' : String(data?.subscriptions.find((s) => s.subscription_status === 'active')?.count ?? 0)}
+          icon={CreditCard}
+        />
+        <StatCard
+          label="Open Support Tickets"
+          value={isLoading ? '…' : String((data?.supportTickets.open ?? 0) + (data?.supportTickets.in_progress ?? 0))}
+          icon={LifeBuoy}
+        />
+        <StatCard
+          label="Needs Attention"
+          value={isLoading ? '…' : String((data?.failedAiAnalysesCount ?? 0) + (data?.lowChatbotCredits.length ?? 0))}
+          icon={AlertTriangle}
+        />
+      </div>
+
+      {((data?.failedAiAnalysesCount ?? 0) > 0 || (data?.lowChatbotCredits.length ?? 0) > 0) && (
+        <Card className="border-amber-500/30 bg-amber-500/5">
+          <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-amber-300">
+            <AlertTriangle size={14} /> Needs Attention
+          </h2>
+          <ul className="space-y-2 text-sm">
+            {(data?.failedAiAnalysesCount ?? 0) > 0 && (
+              <li className="text-amber-200">
+                {data?.failedAiAnalysesCount} project(s) have failed AI task planning — retry from the project page.
+              </li>
+            )}
+            {data?.lowChatbotCredits.map((o) => (
+              <li key={o.id} className="text-amber-200">
+                <Link to={`/organizations/${o.id}`} className="underline hover:no-underline">{o.name}</Link> is low on chatbot credits ({o.chatbot_credits_remaining} left).
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Card>
+          <h2 className="mb-3 text-sm font-semibold text-slate-200">Recent Organizations</h2>
+          {data?.recentOrganizations.length ? (
+            <ul className="space-y-2">
+              {data.recentOrganizations.map((o) => (
+                <li key={o.id} className="flex items-center justify-between rounded-lg border border-surface-border px-3 py-2 text-sm">
+                  <Link to={`/organizations/${o.id}`} className="text-slate-200 hover:text-accent-hover hover:underline">{o.name}</Link>
+                  <span className={`rounded-full px-2 py-0.5 text-xs ${o.status === 'active' ? 'bg-emerald-500/15 text-emerald-400' : 'bg-slate-500/15 text-slate-400'}`}>{o.status}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-slate-500">No organizations yet.</p>
+          )}
+        </Card>
+
+        <Card>
+          <h2 className="mb-3 text-sm font-semibold text-slate-200">Recent Users</h2>
+          {data?.recentUsers.length ? (
+            <ul className="space-y-2">
+              {data.recentUsers.map((u) => (
+                <li key={u.id} className="rounded-lg border border-surface-border px-3 py-2 text-sm">
+                  <p className="text-slate-200">{u.name} <span className="text-xs capitalize text-slate-500">· {u.role}</span></p>
+                  <p className="text-xs text-slate-500">{u.email}{u.organization_name ? ` · ${u.organization_name}` : ''}</p>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-slate-500">No users yet.</p>
+          )}
+        </Card>
+      </div>
+    </div>
+  );
+}
+
 export function DashboardPage() {
   const user = useAuthStore((s) => s.user);
-  if (isSuperAdmin(user)) return <CeoDashboard />;
+  const viewAsOrgId = useViewAsOrgStore((s) => s.organizationId);
+  // "View as Organization" mode swaps the platform-level System Overview
+  // for that specific org's own dashboard — the same one its real admin
+  // would land on, consistent with the sidebar/CRM/Finance/etc. also
+  // switching to that org's data while this mode is active.
+  if (isSuperAdmin(user) && viewAsOrgId) return <AdminDashboard organizationId={viewAsOrgId} />;
+  if (isSuperAdmin(user)) return <SystemDashboard />;
   if (isAdmin(user)) return <AdminDashboard />;
   return <EmployeeDashboard />;
 }

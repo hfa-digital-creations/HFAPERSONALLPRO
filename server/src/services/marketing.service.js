@@ -1,6 +1,7 @@
 import { query } from '../config/db.js';
 import { getAiProvider } from '../ai-engine/index.js';
 import { indexDocument } from './knowledge.service.js';
+import { currentOrgId } from '../ai-engine/toolContext.js';
 
 const PLATFORM_TIPS = {
   instagram: 'Reels and carousels perform best; keep hooks under 8 words; best posting window is typically 11am-1pm or 7-9pm IST.',
@@ -36,16 +37,19 @@ function parseContentResponse(raw) {
   }
 }
 
-export async function generateContent({ topic, platform, campaignId, clientId, createdBy }) {
+export async function generateContent({ topic, platform, campaignId, clientId, createdBy, organizationId, scheduledFor, language }) {
+  // Called from the Marketing page (organizationId passed) and from the AI
+  // assistant's tool (organization comes from the tool context).
+  const orgId = organizationId || currentOrgId() || null;
   const provider = getAiProvider();
   const { content: raw } = await provider.chat({
-    messages: [{ role: 'user', content: buildPrompt(topic, platform) }],
+    messages: [{ role: 'user', content: buildPrompt(topic, platform) + (language ? `\nWrite the hook and caption in ${language}.` : '') }],
   });
   const parsed = parseContentResponse(raw);
 
   const { rows } = await query(
-    `INSERT INTO content_items (campaign_id, client_id, platform, topic, hook, caption, hashtags, suggested_posting_time, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+    `INSERT INTO content_items (campaign_id, client_id, platform, topic, hook, caption, hashtags, suggested_posting_time, created_by, organization_id, scheduled_for)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
      RETURNING *`,
     [
       campaignId || null,
@@ -57,6 +61,8 @@ export async function generateContent({ topic, platform, campaignId, clientId, c
       parsed.hashtags,
       parsed.suggestedPostingTime,
       createdBy,
+      orgId,
+      scheduledFor || null,
     ]
   );
   const item = rows[0];
@@ -73,13 +79,14 @@ export async function generateContent({ topic, platform, campaignId, clientId, c
   return item;
 }
 
-export async function listContent() {
+export async function listContent(organizationId = null) {
   const { rows } = await query(
-    `SELECT ci.*, c.name AS client_name
+    `SELECT ci.*, to_char(ci.scheduled_for, 'YYYY-MM-DD') AS scheduled_for, c.name AS client_name
      FROM content_items ci
      LEFT JOIN clients c ON c.id = ci.client_id
-     WHERE ci.deleted_at IS NULL
-     ORDER BY ci.created_at DESC`
+     WHERE ci.deleted_at IS NULL ${organizationId ? 'AND ci.organization_id = $1' : ''}
+     ORDER BY COALESCE(ci.scheduled_for, ci.created_at::date) DESC, ci.created_at DESC`,
+    organizationId ? [organizationId] : []
   );
   return rows;
 }

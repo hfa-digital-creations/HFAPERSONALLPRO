@@ -5,8 +5,36 @@ import { navigationTools } from './navigation.tools.js';
 import { searchTools } from './search.tools.js';
 import { hrTools } from './hr.tools.js';
 import { metaTools } from './meta.tools.js';
+import { growthTools } from './growth.tools.js';
+import { memoryTools } from './memory.tools.js';
+import { crudTools } from './crud.tools.js';
+import { metaAgentTools } from './metaAgent.tools.js';
+import { codeFixTools } from './codeFix.tools.js';
 
-const ALL_TOOLS = [...projectsTools, ...crmTools, ...financeTools, ...navigationTools, ...searchTools, ...hrTools, ...metaTools];
+// Policy: the AI assistant (chat and voice) can create, edit and update,
+// but it can NEVER delete business data — deleting is manual-only, from the
+// app's own pages. Any tool that deletes/removes/archives records is kept
+// out of the assistant's registry entirely (not just confirmation-gated),
+// so no prompt or misheard voice command can reach it.
+// (forget_about_user is allowed: it only clears the user's own assistant
+// memory, at their request — not business data.)
+const DELETE_TOOL = /^(delete|remove|archive|purge|destroy)_/;
+const ASSISTANT_BLOCKED = new Set(['delete_task']);
+
+const ALL_TOOLS = [
+  ...projectsTools,
+  ...crmTools,
+  ...financeTools,
+  ...navigationTools,
+  ...searchTools,
+  ...hrTools,
+  ...metaTools,
+  ...growthTools,
+  ...memoryTools,
+  ...crudTools,
+  ...metaAgentTools,
+  ...codeFixTools,
+].filter((t) => !ASSISTANT_BLOCKED.has(t.name) && !DELETE_TOOL.test(t.name));
 
 const TOOLS_BY_NAME = new Map(ALL_TOOLS.map((t) => [t.name, t]));
 

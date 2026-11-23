@@ -25,11 +25,27 @@ async function getLatestAiProposal(clientId) {
 // lead receives a real updated document, matching the "never tell a
 // lead something happened that didn't" standard the WhatsApp system
 // prompt already holds itself to elsewhere.
+//
+// A lead can still push back after the one discount is spent — allowed
+// up to 2 such pushbacks (negotiation_pushback_count) before escalating:
+// the 1st gets the AI holding the line on value (unchanged, status
+// 'already_discounted'); the 2nd switches to offering a human callback
+// (status 'escalate_to_human') instead of just repeating itself a 3rd
+// time. Per explicit instruction: still only ever ONE real discount —
+// this counter never grants a second cut, only changes what the AI says.
 export async function negotiateQuotationPrice(clientId, chatId) {
   const proposal = await getLatestAiProposal(clientId);
   if (!proposal) return { status: 'no_quotation' };
   if (Number(proposal.discount_percent) > 0) {
-    return { status: 'already_discounted', total: Number(proposal.total_amount) };
+    const { rows } = await query(
+      `UPDATE proposals SET negotiation_pushback_count = negotiation_pushback_count + 1 WHERE id = $1 RETURNING negotiation_pushback_count`,
+      [proposal.id]
+    );
+    const pushbackCount = rows[0].negotiation_pushback_count;
+    return {
+      status: pushbackCount >= 2 ? 'escalate_to_human' : 'already_discounted',
+      total: Number(proposal.total_amount),
+    };
   }
 
   const subtotal = Number(proposal.subtotal);

@@ -1,34 +1,50 @@
 import { query } from '../../config/db.js';
+import { orgClause } from '../toolContext.js';
+
+// Each searcher is scoped to the caller's organization (toolContext.js)
+// and skips trashed records.
+async function searchTable(sql, q, orgColumn) {
+  const params = [`%${q}%`];
+  const scope = orgClause(orgColumn, params);
+  return (await query(sql.replace('/*SCOPE*/', scope), params)).rows;
+}
 
 const SEARCHERS = {
   client: async (q) =>
     (
-      await query(`SELECT id, name, status FROM clients WHERE name ILIKE $1 ORDER BY created_at DESC LIMIT 5`, [
-        `%${q}%`,
-      ])
-    ).rows.map((r) => ({ type: 'client', id: r.id, label: r.name, detail: r.status })),
+      await searchTable(
+        `SELECT id, name, status FROM clients WHERE name ILIKE $1 AND deleted_at IS NULL /*SCOPE*/ ORDER BY created_at DESC LIMIT 5`,
+        q,
+        'organization_id'
+      )
+    ).map((r) => ({ type: 'client', id: r.id, label: r.name, detail: r.status })),
   project: async (q) =>
     (
-      await query(`SELECT id, name, status FROM projects WHERE name ILIKE $1 ORDER BY created_at DESC LIMIT 5`, [
-        `%${q}%`,
-      ])
-    ).rows.map((r) => ({ type: 'project', id: r.id, label: r.name, detail: r.status })),
+      await searchTable(
+        `SELECT id, name, status FROM projects WHERE name ILIKE $1 AND deleted_at IS NULL /*SCOPE*/ ORDER BY created_at DESC LIMIT 5`,
+        q,
+        'organization_id'
+      )
+    ).map((r) => ({ type: 'project', id: r.id, label: r.name, detail: r.status })),
   deal: async (q) =>
     (
-      await query(`SELECT id, title, value FROM deals WHERE title ILIKE $1 ORDER BY created_at DESC LIMIT 5`, [
-        `%${q}%`,
-      ])
-    ).rows.map((r) => ({ type: 'deal', id: r.id, label: r.title, detail: `₹${Number(r.value).toLocaleString('en-IN')}` })),
+      await searchTable(
+        `SELECT id, title, value FROM deals WHERE title ILIKE $1 AND deleted_at IS NULL /*SCOPE*/ ORDER BY created_at DESC LIMIT 5`,
+        q,
+        'organization_id'
+      )
+    ).map((r) => ({ type: 'deal', id: r.id, label: r.title, detail: `₹${Number(r.value).toLocaleString('en-IN')}` })),
   invoice: async (q) =>
     (
-      await query(
+      await searchTable(
         `SELECT i.id, i.invoice_number, i.total_amount FROM invoices i
          LEFT JOIN clients c ON c.id = i.client_id
-         WHERE i.invoice_number ILIKE $1 OR c.name ILIKE $1
+         WHERE (i.invoice_number ILIKE $1 OR c.name ILIKE $1) AND i.deleted_at IS NULL /*SCOPE*/
          ORDER BY i.created_at DESC LIMIT 5`,
-        [`%${q}%`]
+        q,
+        'i.organization_id'
       )
-    ).rows.map((r) => ({
+    ).map((r) => ({
       type: 'invoice',
       id: r.id,
       label: r.invoice_number,

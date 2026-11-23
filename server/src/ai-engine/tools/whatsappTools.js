@@ -1,6 +1,16 @@
 import { query } from '../../config/db.js';
 import { requestHumanHandoff } from '../../services/humanHandoff.service.js';
 import { advanceDealForBuyingIntent } from '../../services/dealFunnelSync.service.js';
+import { searchKnowledge } from '../../services/knowledge.service.js';
+import { resolveOrgIdFromClient } from '../../services/permissions.service.js';
+
+// Below the similarity threshold, a "match" is really just the least-bad
+// row pgvector could find, not something actually relevant to the
+// question — surfacing it would let the AI confidently answer from
+// noise. Same threshold ai.controller.js's own RAG context already uses
+// for the internal staff AI, kept consistent rather than picking a new
+// number for this second consumer of the same search function.
+const KNOWLEDGE_SIMILARITY_THRESHOLD = 0.5;
 
 // A deliberately small, separate tool list — NOT merged into
 // ai-engine/tools/index.js's ALL_TOOLS, and NOT named *.tools.js like the
@@ -181,7 +191,7 @@ export const whatsappTools = [
   {
     name: 'negotiate_quotation_price',
     description:
-      "Call this the moment the lead pushes back on price after already receiving a quotation — says it's too expensive, asks for a discount, or wants to negotiate. Automatically applies a one-time 2% discount and re-sends the updated quotation PDF. This tool enforces the 2% cap itself — if the lead has already received their one discount, it tells you that instead of applying another, and you should explain the quality/value of the work rather than reducing the price further. Never call request_human_handoff just because a lead is negotiating on price — this tool handles it.",
+      "Call this the moment the lead pushes back on price after already receiving a quotation — says it's too expensive, asks for a discount, or wants to negotiate — INCLUDING every time they push back again after that, not just the first. Automatically applies a one-time 2% discount and re-sends the updated quotation PDF on the first call. This tool enforces the 2% cap itself and tracks how many times the lead has pushed back since — follow its result exactly: it tells you whether to explain value, offer a callback, or hand off. Never call request_human_handoff directly for price pushback yourself — this tool tells you when that's needed.",
     parameters: { type: 'object', properties: {} },
     handler: async (_args, ctx) => {
       const { negotiateQuotationPrice } = await import('../../services/quotationNegotiation.service.js');
@@ -194,6 +204,11 @@ export const whatsappTools = [
           content: `A 2% discount was already applied to this lead's quotation (current total ₹${result.total.toLocaleString('en-IN')}). Do NOT reduce the price further or promise another discount. Instead, explain the quality and value of the work — what's included, the craftsmanship, the support — to justify the price as-is.`,
         };
       }
+      if (result.status === 'escalate_to_human') {
+        return {
+          content: `The lead has pushed back on price a second time since their one discount (current total ₹${result.total.toLocaleString('en-IN')}) — do NOT explain value again and do NOT discount further. Instead, tell the lead your team will personally reach out to discuss, and ask them to share a time that works for a call. Do not call request_human_handoff yet — wait for their reply with a time, then call request_human_handoff with that availability included in the reason (e.g. "Lead wants a pricing callback, available around 5pm today").`,
+        };
+      }
       return {
         content: `Applied a one-time 2% discount and sent the updated quotation PDF to the lead — new total is ₹${result.total.toLocaleString('en-IN')}. Let the lead know the updated quote is on its way with the discount applied.`,
       };
@@ -202,7 +217,7 @@ export const whatsappTools = [
   {
     name: 'confirm_quotation_and_request_payment',
     description:
-      "Call this the moment the lead EXPLICITLY confirms they want to proceed with their quotation — e.g. \"yes let's go ahead\", \"ok I'll pay\", \"sounds good, how do I pay\", \"confirmed\". Do NOT call this for lukewarm interest or a question about the quotation — only a clear go-ahead. Converts the quotation to an invoice (safe to call more than once — it won't create a duplicate) and sends a real Razorpay payment link over WhatsApp. If payment collection isn't connected yet, it notifies a team member instead so the lead's confirmation is never silently dropped — tell the lead a team member will share payment details shortly in that case, don't claim a link was sent when it wasn't.",
+      "Call this the moment the lead EXPLICITLY confirms they want to proceed with their quotation — e.g. \"yes let's go ahead\", \"ok I'll pay\", \"sounds good, how do I pay\", \"confirmed\" — and ALSO call it again any time the lead later asks for the payment link again (\"send it again\", \"didn't get it\", \"resend the link\"). Converts the quotation to an invoice (safe to call more than once — it won't create a duplicate) and sends a real Razorpay payment link over WhatsApp; if a link already exists, it resends that same link instead of creating a new one. If payment collection isn't connected yet, it notifies a team member instead so the lead's confirmation is never silently dropped — tell the lead a team member will share payment details shortly in that case, don't claim a link was sent when it wasn't.",
     parameters: { type: 'object', properties: {} },
     handler: async (_args, ctx) => {
       const { confirmQuotationAndRequestPayment } = await import('../../services/quotationPayment.service.js');
@@ -216,10 +231,34 @@ export const whatsappTools = [
         };
       }
       if (result.status === 'already_sent') {
-        return { content: `A payment link was already sent for this invoice (₹${result.total.toLocaleString('en-IN')}). Remind the lead to check their WhatsApp for it rather than sending a new one.` };
+        return { content: `The existing payment link (₹${result.total.toLocaleString('en-IN')}) has been resent to the lead just now. Let them know it's on its way again — don't tell them to scroll up and find the old one themselves.` };
       }
       return {
         content: `Sent a real Razorpay payment link over WhatsApp for invoice ${result.invoiceNumber}, ₹${result.total.toLocaleString('en-IN')}. Let the lead know it's on its way and that work begins right after payment.`,
+      };
+    },
+  },
+  {
+    name: 'search_business_knowledge',
+    description:
+      "Call this when a lead asks something specific about this business — a policy, an FAQ, pricing detail, process, or any business-specific fact — that ISN'T already covered by the six services listed in your instructions or the standard reel/social pricing tiers. Searches ONLY this organization's own knowledge base (never another organization's). If it returns no relevant result, you MUST say the information isn't available right now rather than guessing or inventing an answer — never hallucinate a policy, price, or fact that wasn't returned.",
+    parameters: {
+      type: 'object',
+      properties: { query: { type: 'string', description: "The lead's question, in their own words" } },
+      required: ['query'],
+    },
+    handler: async (args, ctx) => {
+      const organizationId = await resolveOrgIdFromClient(ctx.clientId);
+      if (!organizationId) {
+        return { content: 'This lead has no organization on file — no knowledge base to search. Answer only from what you already know, and never invent specifics.' };
+      }
+      const results = await searchKnowledge(args.query, organizationId, 3);
+      const relevant = results.filter((r) => r.similarity > KNOWLEDGE_SIMILARITY_THRESHOLD);
+      if (relevant.length === 0) {
+        return { content: "No relevant information found in this organization's knowledge base for that question. Tell the lead you don't have that information handy right now, and offer to have a team member follow up — do NOT guess or make up an answer." };
+      }
+      return {
+        content: `Found in the knowledge base:\n${relevant.map((r) => `- ${r.content}`).join('\n')}\n\nAnswer the lead's question using ONLY the information above — do not add anything not stated here.`,
       };
     },
   },

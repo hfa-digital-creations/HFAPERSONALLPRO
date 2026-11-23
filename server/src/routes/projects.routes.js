@@ -7,10 +7,12 @@ import {
   updateProject,
   deleteProject,
   listTasks,
+  listUnassignedTasks,
   createTask,
   updateTask,
   getTaskDetail,
   deleteTask,
+  retryAnalysisHandler,
   createChecklist,
   addChecklistItem,
   toggleChecklistItem,
@@ -80,7 +82,11 @@ projectsRouter.post('/', requirePermission('projects', 'create'), createProject)
 projectsRouter.get('/:id', requirePermission('projects', 'view'), getProject);
 projectsRouter.patch('/:id', requirePermission('projects', 'edit'), updateProject);
 projectsRouter.delete('/:id', requirePermission('projects', 'delete'), deleteProject);
+projectsRouter.post('/:id/retry-analysis', requirePermission('projects', 'edit'), retryAnalysisHandler);
 
+// Registered before /tasks/:id below — Express matches in order, and
+// "unassigned" would otherwise be swallowed as an :id.
+projectsRouter.get('/tasks/unassigned', requirePermission('tasks', 'view'), listUnassignedTasks);
 projectsRouter.get('/:projectId/tasks', requirePermission('tasks', 'view'), listTasks);
 projectsRouter.post('/:projectId/tasks', requirePermission('tasks', 'create'), createTask);
 projectsRouter.patch('/tasks/:id', requirePermission('tasks', 'edit'), updateTask);

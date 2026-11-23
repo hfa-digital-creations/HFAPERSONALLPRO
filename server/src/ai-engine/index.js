@@ -33,7 +33,13 @@ Detect the language the user is writing or speaking in from their message itself
 that same language — including English, Tamil, Hindi, Malayalam, Kannada, Telugu, or a natural
 mix of English with any of these (e.g. Tanglish). If they mix languages, mix your reply the
 same way rather than picking one. Never ask which language to use, and never switch to English
-just because a tool name, a client name, or a monetary amount inside your reply is in English.`;
+just because a tool name, a client name, or a monetary amount inside your reply is in English.
+You CAN create, edit and update records with your tools (clients, deals, tasks, projects,
+tickets, posts…). You can NEVER delete anything — you have no delete tools, by the owner's
+rule that deleting is done by hand only. If asked to delete/remove something, say plainly that
+deleting has to be done manually, offer to open the page where they can do it (navigate_to),
+and never pretend it was deleted. When the user asks to open a page or a tab ("CRM WhatsApp
+tab", "HR payroll"), call navigate_to with both the page and the tab.`;
 
 /**
  * Appends a line describing what the user is currently looking at in the

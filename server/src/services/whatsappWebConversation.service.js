@@ -4,6 +4,11 @@ import { runWhatsAppOrchestratorTurn } from '../ai-engine/whatsappOrchestrator.j
 import { getWhatsappAutonomyMode, getQuotationSendMode } from './workspaceSettings.service.js';
 import { requestHumanHandoff } from './humanHandoff.service.js';
 import { getIo } from '../sockets/index.js';
+import { getAiProvider } from '../ai-engine/index.js';
+import { getObjectBuffer } from './storage.service.js';
+import { extractUrls, checkUrlSafety } from './linkSafety.service.js';
+import { resolveOrgIdFromClient } from './permissions.service.js';
+import { hasCredits, consumeCredit } from './chatbotCredits.service.js';
 
 // Replaces whatsappConversation.service.js (deleted along with the
 // official Meta Cloud API integration) — same conversation-automation
@@ -19,11 +24,43 @@ const HANDOFF_KEYWORDS = /\b(contract|legal|lawsuit|sue|refund|chargeback|custom
 
 async function getRecentMessages(chatId, limit = 20) {
   const { rows } = await query(
-    `SELECT sender_type, body, direction, created_at FROM whatsapp_web_messages
+    `SELECT sender_type, body, message_type, media_path, direction, created_at FROM whatsapp_web_messages
      WHERE chat_id = $1 ORDER BY created_at DESC LIMIT $2`,
     [chatId, limit]
   );
   return rows.reverse();
+}
+
+// Real WhatsApp voice notes/images arrive with body = null (no caption) —
+// without this, the AI (and the deterministic keyword/link checks below)
+// would see a blank message and have no idea what the lead actually
+// sent. Only transcribes/describes the message this turn is reacting to,
+// not the whole history — a full retroactive re-transcription on every
+// turn would be an unbounded, ever-growing cost for no benefit once a
+// message has already been reacted to once.
+async function resolveEffectiveBody(message) {
+  if (message.body) return message.body; // already has real text (or was already resolved)
+  if (!message.media_path) return message.body;
+
+  const provider = getAiProvider();
+  if (provider.name !== 'gemini' || (message.message_type !== 'audio' && message.message_type !== 'image')) {
+    return message.body;
+  }
+
+  try {
+    const buffer = await getObjectBuffer(message.media_path);
+    const base64 = buffer.toString('base64');
+    const mimeType = message.message_type === 'audio' ? 'audio/ogg' : 'image/jpeg';
+    if (message.message_type === 'audio') {
+      const transcript = await provider.transcribeAudio(base64, mimeType);
+      return transcript ? `[Voice message]: ${transcript}` : '[Voice message — no discernible speech]';
+    }
+    const description = await provider.describeImage(base64, mimeType);
+    return description ? `[Image sent]: ${description}` : '[Image sent]';
+  } catch (err) {
+    console.error(`[whatsapp-web] failed to resolve ${message.message_type} content:`, err.message);
+    return message.message_type === 'audio' ? '[Voice message — could not be processed]' : '[Image — could not be processed]';
+  }
 }
 
 // Shared by the fully_autonomous path here, leadWelcome.service.js, and
@@ -91,12 +128,58 @@ export async function deliverQuotation(chatId, proposal) {
 export async function handleInboundTurn(chat, clientId) {
   if (chat.status !== 'bot_active') return; // pending_human/human_active/closed: AI stays out of it
 
+  // Credit gate (spec section 10) — unlimited by default (see migration
+  // 082); only a Super Admin-metered org with 0 remaining is actually
+  // blocked here. Hands off to a human rather than leaving the lead with
+  // no reply at all, matching this app's existing "notify staff, never
+  // just go silent" stance for every other not-configured/exhausted case.
+  const organizationId = await resolveOrgIdFromClient(clientId);
+  if (!(await hasCredits(organizationId))) {
+    const handedOff = await requestHumanHandoff(chat, clientId, 'this organization has run out of chatbot credits');
+    if (handedOff) {
+      await deliverReply(chat, "Thanks for reaching out — I've looped in a member of our team who'll follow up with you shortly!");
+    }
+    return;
+  }
+
   const history = await getRecentMessages(chat.id);
 
-  // Deterministic pre-check, before any Gemini call. The just-stored
-  // inbound message is always the last item in history (recordInboundMessage
-  // runs before this is called).
-  const lastMessage = history[history.length - 1];
+  // The just-stored inbound message is always the last item in history
+  // (recordInboundMessage runs before this is called). Resolved once
+  // here (audio -> transcript, image -> description) so every check
+  // below, and the AI itself, sees real text instead of a blank body.
+  const lastIndex = history.length - 1;
+  const lastMessage = history[lastIndex];
+  if (lastMessage?.sender_type === 'contact') {
+    lastMessage.body = await resolveEffectiveBody(lastMessage);
+  }
+
+  // Deterministic link-safety pre-check, before any Gemini call — a
+  // malicious/unsafe link gets an automatic warning reply, never a
+  // normal AI turn that might casually engage with it. Silently skipped
+  // (not a false "safe") when Safe Browsing isn't configured — see
+  // linkSafety.service.js's own comment on why this never guesses.
+  if (lastMessage?.sender_type === 'contact') {
+    const urls = extractUrls(lastMessage.body);
+    if (urls.length > 0) {
+      try {
+        const result = await checkUrlSafety(urls);
+        if (result?.unsafe) {
+          await deliverReply(
+            chat,
+            "⚠️ Heads up — the link you sent looks unsafe (it's been flagged for malware/phishing), so I haven't opened it. If you meant to send something else, feel free to resend!"
+          );
+          return; // skip the normal AI turn entirely for this message
+        }
+      } catch (err) {
+        console.error('[whatsapp-web] link safety check failed:', err.message);
+        // Falls through to a normal AI turn — a check-service outage must
+        // never silently block the conversation.
+      }
+    }
+  }
+
+  // Deterministic pre-check, before any Gemini call.
   if (lastMessage?.sender_type === 'contact' && HANDOFF_KEYWORDS.test(lastMessage.body || '')) {
     const handedOff = await requestHumanHandoff(chat, clientId, "the message mentioned pricing/contract/legal terms that need a human's judgment");
     if (handedOff) {
@@ -111,4 +194,10 @@ export async function handleInboundTurn(chat, clientId) {
   // The AI may have called request_human_handoff mid-turn — its closing
   // reply still goes out via the normal path below either way.
   await deliverReply(chat, reply);
+
+  // Only a real Gemini-generated reply consumes a credit — the
+  // deterministic pre-checks above (link safety, handoff keywords) never
+  // reach this line, since they return early with their own canned
+  // reply and never call the AI at all.
+  consumeCredit(organizationId, chat.id).catch((err) => console.error('[whatsapp-web] failed to record credit usage:', err.message));
 }

@@ -5,7 +5,7 @@ import { ApiError } from '../utils/apiError.js';
 import { generateLeadInsights } from '../services/aiLeadInsights.service.js';
 import { fireAutomationEvent } from '../services/automationEvents.service.js';
 import { softDelete } from '../services/trash.service.js';
-import { isSuperAdmin, assertResourceOrgAccess, orgScopeSql } from '../services/permissions.service.js';
+import { isSuperAdmin, assertResourceOrgAccess, orgScopeSql, getEffectiveOrganizationId } from '../services/permissions.service.js';
 
 const clientSchema = z.object({
   name: z.string().min(1).max(150),
@@ -38,7 +38,7 @@ const CLIENT_COLUMN_MAP = {
 };
 
 export const listClients = asyncHandler(async (req, res) => {
-  const scope = orgScopeSql(req.user, 1, 'c.organization_id');
+  const scope = orgScopeSql(req, 1, 'c.organization_id');
   const { rows } = await query(
     `SELECT c.*, u.name AS owner_name
      FROM clients c
@@ -53,7 +53,7 @@ export const listClients = asyncHandler(async (req, res) => {
 export const getClient = asyncHandler(async (req, res) => {
   const { rows: orgCheckRows } = await query('SELECT organization_id FROM clients WHERE id = $1 AND deleted_at IS NULL', [req.params.id]);
   if (!orgCheckRows[0]) throw new ApiError(404, 'Client not found');
-  assertResourceOrgAccess(req.user, orgCheckRows[0].organization_id);
+  assertResourceOrgAccess(req, orgCheckRows[0].organization_id);
 
   const [client, activities, projects, proposals, invoices, meetings] = await Promise.all([
     query(
@@ -101,7 +101,11 @@ export const getClient = asyncHandler(async (req, res) => {
 // explicitly (e.g. when creating a client on an org's behalf).
 function resolveCreateOrgId(req) {
   if (isSuperAdmin(req.user.role)) {
-    const orgId = req.body.organizationId;
+    // "View as Organization" mode (see permissions.service.js) takes
+    // priority over an explicit body field — while viewing as an org, a
+    // super admin creates records IN that org without having to keep
+    // passing its id manually.
+    const orgId = getEffectiveOrganizationId(req) || req.body.organizationId;
     if (!orgId) throw new ApiError(400, 'organizationId is required (super admin has no default organization)');
     return orgId;
   }
@@ -152,7 +156,7 @@ export const createClient = asyncHandler(async (req, res) => {
 async function assertClientOrgAccess(req) {
   const { rows } = await query('SELECT organization_id FROM clients WHERE id = $1 AND deleted_at IS NULL', [req.params.id]);
   if (!rows[0]) throw new ApiError(404, 'Client not found');
-  assertResourceOrgAccess(req.user, rows[0].organization_id);
+  assertResourceOrgAccess(req, rows[0].organization_id);
 }
 
 export const updateClient = asyncHandler(async (req, res) => {

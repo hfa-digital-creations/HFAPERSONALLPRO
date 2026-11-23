@@ -1,7 +1,8 @@
 import { query } from '../config/db.js';
 import { verifyWebhookSignature } from '../services/razorpayPayments.service.js';
 import { markInvoicePaidRecord } from './invoices.controller.js';
-import { getOrCreateChatForClient, sendMessage } from '../services/whatsappWeb.service.js';
+import { getOrCreateChatForClient, sendMessage, sendMessageByPhone, getAutomationDefaultAccount, retryWhatsAppSend } from '../services/whatsappWeb.service.js';
+import { recordSubscriptionCharge } from '../services/revenue.service.js';
 import { notifyUser } from '../services/notification.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 
@@ -15,11 +16,32 @@ async function notifyAdmins(title, body, link) {
 // that a WhatsApp delivery failure must never break webhook processing.
 async function notifyClientOverWhatsApp(clientId, body) {
   if (!clientId) return;
-  try {
+  const doSend = async () => {
     const { chat, account } = await getOrCreateChatForClient(clientId);
     await sendMessage({ accountId: account.id, chatId: chat.id, body, senderType: 'ai' });
+  };
+  try {
+    await doSend();
   } catch (err) {
-    console.error('[razorpay webhook] failed to notify client over WhatsApp:', err.message);
+    console.error('[razorpay webhook] client notification send failed, retrying in background for up to 2 minutes:', err.message);
+    retryWhatsAppSend(doSend, { label: `client notification to ${clientId}` });
+  }
+}
+
+// Organizations aren't CRM clients (no existing chat to reuse), so this
+// goes through sendMessageByPhone instead — same best-effort,
+// never-throws-past-its-boundary stance as notifyClientOverWhatsApp above.
+async function notifyOrgOverWhatsApp(phone, body) {
+  if (!phone) return;
+  const doSend = async () => {
+    const account = await getAutomationDefaultAccount();
+    await sendMessageByPhone({ accountId: account.id, phone, body, senderType: 'ai' });
+  };
+  try {
+    await doSend();
+  } catch (err) {
+    console.error('[razorpay webhook] organization receipt send failed, retrying in background for up to 2 minutes:', err.message);
+    retryWhatsAppSend(doSend, { label: `subscription receipt to ${phone}` });
   }
 }
 
@@ -103,6 +125,68 @@ export const receiveRazorpayWebhook = asyncHandler(async (req, res) => {
           `${clientName || 'A client'}'s payment attempt for invoice ${invoice.invoice_number} (₹${Number(invoice.total_amount).toLocaleString('en-IN')}) failed — ${errorDescription}.`,
           `/documents?tab=invoices`
         );
+      }
+    } else if (eventType.startsWith('subscription.')) {
+      // Real, documented Razorpay Subscriptions webhook shape:
+      // payload.subscription.entity.id/status. This is the ONLY place
+      // organizations.subscription_status is ever authoritatively set to
+      // 'active' — subscriptions.service.js#createSubscriptionCheckout
+      // deliberately never flips it itself, so an org can't unlock a
+      // paid plan's features just by a checkout link existing, only by
+      // Razorpay actually confirming the payment/mandate went through.
+      const subscriptionId = body.payload?.subscription?.entity?.id;
+      if (!subscriptionId) throw new Error('Webhook payload has no subscription entity id to match against an organization.');
+
+      const { rows: orgRows } = await query('SELECT * FROM organizations WHERE razorpay_subscription_id = $1', [subscriptionId]);
+      const org = orgRows[0];
+      if (!org) throw new Error(`No organization found for razorpay_subscription_id ${subscriptionId}.`);
+
+      const STATUS_MAP = {
+        'subscription.activated': 'active',
+        'subscription.charged': 'active',
+        'subscription.completed': 'active',
+        'subscription.pending': 'past_due',
+        'subscription.halted': 'past_due',
+        'subscription.cancelled': 'cancelled',
+        'subscription.paused': 'cancelled',
+        'subscription.expired': 'cancelled',
+      };
+      // Recorded on every real charge, not gated by the status-change
+      // check below — that check only fires once (the first time status
+      // actually changes), but subscription.charged fires on EVERY
+      // renewal cycle, most of which don't change status at all (it's
+      // already 'active'). Revenue would silently stop being tracked
+      // after the very first billing cycle without this being separate.
+      if (eventType === 'subscription.charged') {
+        const amountPaise = body.payload?.payment?.entity?.amount;
+        const paymentId = body.payload?.payment?.entity?.id;
+        if (amountPaise != null) {
+          await recordSubscriptionCharge({
+            organizationId: org.id,
+            planId: org.plan_id,
+            amountRupees: amountPaise / 100,
+            razorpayPaymentId: paymentId,
+          }).catch((err) => console.error('[razorpay webhook] failed to record platform revenue:', err.message));
+        }
+      }
+
+      const newStatus = STATUS_MAP[eventType];
+      if (newStatus && newStatus !== org.subscription_status) {
+        await query(`UPDATE organizations SET subscription_status = $2 WHERE id = $1`, [org.id, newStatus]);
+        await notifyAdmins(
+          `Organization subscription ${newStatus}`,
+          `${org.name}'s subscription is now "${newStatus}" (${eventType}).`,
+          `/organizations/${org.id}`
+        );
+
+        if (newStatus === 'active') {
+          const { rows: planRows } = await query('SELECT name, price, billing_interval FROM plans WHERE id = $1', [org.plan_id]);
+          const plan = planRows[0];
+          await notifyOrgOverWhatsApp(
+            org.billing_whatsapp_phone,
+            `Payment received! Your subscription for ${org.name}${plan ? ` — ${plan.name} (₹${Number(plan.price).toLocaleString('en-IN')}/${plan.billing_interval})` : ''} is now active. Thank you! 🎉`
+          );
+        }
       }
     }
     await query('UPDATE razorpay_webhook_events SET processed = true, processed_at = now() WHERE id = $1', [eventId]);
