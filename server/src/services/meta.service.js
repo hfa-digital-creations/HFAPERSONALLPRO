@@ -26,6 +26,10 @@ const OAUTH_SCOPES = [
   'business_management',
   'ads_read',
   'ads_management',
+  // AI Company content agent: publish posts/reels to the page and its Instagram.
+  'pages_manage_posts',
+  'instagram_basic',
+  'instagram_content_publish',
 ].join(',');
 
 class MetaApiError extends Error {

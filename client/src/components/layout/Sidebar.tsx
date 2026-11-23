@@ -20,6 +20,7 @@ import {
   LifeBuoy,
   ShieldCheck,
   PhoneCall,
+  Bot,
   Lock,
 } from 'lucide-react';
 import { useAuthStore } from '@/store/auth.store';
@@ -30,6 +31,7 @@ import { isSuperAdmin as checkIsSuperAdmin } from '@/lib/rbac';
 // (Dashboard/Settings/Super Admin) — see server/src/config/features.js.
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true, featureKey: null as string | null },
+  { to: '/ai-company', label: 'AI Company', icon: Bot, featureKey: null, adminOnly: true },
   { to: '/crm', label: 'CRM', icon: Users, featureKey: 'crm' },
   { to: '/sales-caller', label: 'Sales Caller', icon: PhoneCall, featureKey: 'crm', adminOnly: true },
   { to: '/support', label: 'Support', icon: LifeBuoy, featureKey: 'support' },

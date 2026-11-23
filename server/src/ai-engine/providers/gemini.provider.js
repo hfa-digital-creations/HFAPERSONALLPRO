@@ -274,6 +274,37 @@ export const geminiProvider = {
     return (response.text || '').trim();
   },
 
+  // Timed subtitles for the AI video editor (aiCompany/agents/video.js):
+  // returns SRT text with short English caption lines.
+  async transcribeToSrt(base64Data, mimeType) {
+    const response = await getClient().models.generateContent({
+      model: env.aiEngine.geminiChatModel,
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { inlineData: { data: base64Data, mimeType } },
+            {
+              text: 'Create subtitles for this audio. Speech may be Tamil, Tanglish or English: write the captions in simple English (translate Tamil), close to what is actually said. Each caption max 6 words and max 2.5 seconds. Return ONLY JSON: [{"start": seconds as a number, "end": seconds as a number, "text": "..."}]. If there is no speech, return [].',
+            },
+          ],
+        },
+      ],
+    });
+    // Gemini's own SRT timestamps are unreliable, so build valid SRT from numeric segments.
+    const m = (response.text || '').match(/\[[\s\S]*\]/);
+    if (!m) return '';
+    const ts = (s) => {
+      const ms = Math.max(0, Math.round(Number(s) * 1000));
+      const p = (n, w = 2) => String(n).padStart(w, '0');
+      return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`;
+    };
+    return JSON.parse(m[0])
+      .filter((c) => c && c.text && Number(c.end) > Number(c.start))
+      .map((c, i) => `${i + 1}\n${ts(c.start)} --> ${ts(c.end)}\n${String(c.text).trim()}`)
+      .join('\n\n');
+  },
+
   // Short factual description of an inbound WhatsApp image — feeds the
   // conversation history as text (see whatsappWebConversation.service.js)
   // so the sales AI can react to what a lead actually sent (a screenshot

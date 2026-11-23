@@ -10,6 +10,7 @@ import { memoryTools } from './memory.tools.js';
 import { crudTools } from './crud.tools.js';
 import { metaAgentTools } from './metaAgent.tools.js';
 import { codeFixTools } from './codeFix.tools.js';
+import { aiCompanyTools } from './aiCompany.tools.js';
 
 // Policy: the AI assistant (chat and voice) can create, edit and update,
 // but it can NEVER delete business data — deleting is manual-only, from the
@@ -34,6 +35,7 @@ const ALL_TOOLS = [
   ...crudTools,
   ...metaAgentTools,
   ...codeFixTools,
+  ...aiCompanyTools,
 ].filter((t) => !ASSISTANT_BLOCKED.has(t.name) && !DELETE_TOOL.test(t.name));
 
 const TOOLS_BY_NAME = new Map(ALL_TOOLS.map((t) => [t.name, t]));

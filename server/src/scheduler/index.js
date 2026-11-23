@@ -68,6 +68,9 @@ export async function startScheduler() {
   const { register: registerWorkflowTick } = await import('./jobs/workflowTick.job.js');
   registerWorkflowTick();
 
+  const { register: registerAiCompanyTick } = await import('./jobs/aiCompanyTick.job.js');
+  registerAiCompanyTick();
+
   for (const { name, cronExpression, task } of registeredJobs) {
     task.start();
     console.log(`[scheduler] started "${name}" (${cronExpression})`);

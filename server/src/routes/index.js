@@ -33,12 +33,27 @@ import { promoCampaignsRouter } from './promoCampaigns.routes.js';
 import { revenueRouter } from './revenue.routes.js';
 import { salesCallerRouter } from './salesCaller.routes.js';
 import { systemHealthRouter } from './systemHealth.routes.js';
+import { aiCompanyRouter } from './aiCompany.routes.js';
 import { requireAuth, requireFeature } from '../middleware/auth.js';
 import { blockSuperAdmin } from '../services/permissions.service.js';
 
 export const apiRouter = Router();
 
 apiRouter.get('/health', (req, res) => res.json({ status: 'ok', time: new Date().toISOString() }));
+
+// Signed, expiring public links to stored media (Instagram fetches post images/videos from here).
+apiRouter.get('/public/media/:token', async (req, res, next) => {
+  try {
+    const { readPublicMediaToken } = await import('../services/publicMedia.service.js');
+    const key = readPublicMediaToken(req.params.token);
+    if (!key) return res.status(404).json({ error: 'Link expired or invalid' });
+    const { streamObjectToResponse } = await import('../services/storage.service.js');
+    const type = /\.mp4$/i.test(key) ? 'video/mp4' : /\.mov$/i.test(key) ? 'video/quicktime' : /\.png$/i.test(key) ? 'image/png' : 'image/jpeg';
+    await streamObjectToResponse(key, res, { contentType: type });
+  } catch (err) {
+    next(err);
+  }
+});
 
 apiRouter.use('/auth', authRouter);
 apiRouter.use('/super-admin', superAdminRouter);
@@ -63,6 +78,7 @@ apiRouter.use('/campaigns', requireAuth, requireFeature('crm'), promoCampaignsRo
 apiRouter.use('/revenue', revenueRouter);
 apiRouter.use('/sales-caller', salesCallerRouter);
 apiRouter.use('/system-health', systemHealthRouter);
+apiRouter.use('/ai-company', aiCompanyRouter);
 apiRouter.use('/whatsapp-web', requireAuth, requireFeature('crm'), whatsappWebRouter);
 apiRouter.use('/projects', requireAuth, requireFeature('projects'), projectsRouter);
 apiRouter.use('/dashboard', dashboardRouter);

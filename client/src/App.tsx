@@ -28,6 +28,7 @@ import { TrashPage } from '@/pages/TrashPage';
 import { SuperAdminPage } from '@/pages/SuperAdminPage';
 import { OrganizationDetailPage } from '@/pages/OrganizationDetailPage';
 import { SalesCallerPage } from '@/pages/SalesCallerPage';
+import { AiCompanyPage } from '@/pages/AiCompanyPage';
 import { CallPage } from '@/pages/CallPage';
 import { CallRecordPage } from '@/pages/CallRecordPage';
 
@@ -46,6 +47,7 @@ export default function App() {
           <Route path="/crm" element={<FeatureRoute featureKey="crm"><CrmPage /></FeatureRoute>} />
           <Route path="/crm/:id" element={<FeatureRoute featureKey="crm"><ClientDetailPage /></FeatureRoute>} />
           <Route path="/sales-caller/records/:id" element={<AdminOnlyRoute><FeatureRoute featureKey="crm"><CallRecordPage /></FeatureRoute></AdminOnlyRoute>} />
+          <Route path="/ai-company" element={<AdminOnlyRoute><AiCompanyPage /></AdminOnlyRoute>} />
           <Route path="/sales-caller" element={<AdminOnlyRoute><FeatureRoute featureKey="crm"><SalesCallerPage /></FeatureRoute></AdminOnlyRoute>} />
           <Route path="/support" element={<FeatureRoute featureKey="support"><SupportPage /></FeatureRoute>} />
           <Route path="/projects" element={<FeatureRoute featureKey="projects"><ProjectsPage /></FeatureRoute>} />

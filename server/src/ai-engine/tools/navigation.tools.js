@@ -23,6 +23,11 @@ const KNOWN_ROUTES = {
   meta_campaign_manager: { path: '/crm?tab=meta&sub=manage', label: 'CRM → Meta Ads → Campaign Manager (create/edit campaigns, budgets, billing)' },
   whatsapp: { path: '/crm?tab=whatsapp-web', label: 'CRM → WhatsApp' },
   sales_caller: { path: '/sales-caller', label: 'Sales Caller', tabs: { calls: 'Calls', records: 'Call records' } },
+  ai_company: {
+    path: '/ai-company',
+    label: 'AI Company (AI CEO and AI employees)',
+    tabs: { overview: 'Overview', tasks: 'Tasks', approvals: 'Approvals', briefs: 'CEO briefs', content: 'Content', video: 'Video studio', settings: 'Settings' },
+  },
   support: { path: '/support', label: 'Support' },
   projects: { path: '/projects', label: 'Projects' },
   finance: { path: '/finance', label: 'Finance' },
