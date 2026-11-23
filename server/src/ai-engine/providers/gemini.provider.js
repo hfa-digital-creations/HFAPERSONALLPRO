@@ -1,9 +1,48 @@
 import { GoogleGenAI } from '@google/genai';
 import { env } from '../../config/env.js';
 
+// Gemini regularly answers "503 high demand" / "429" for a model for a few
+// minutes at a time. Every generateContent / generateContentStream call in
+// the app goes through getClient(), so it retries the requested model once
+// and then falls back to other models that work on this key, instead of
+// showing the raw error to the user. Order is configurable with
+// GEMINI_FALLBACK_MODELS (comma separated).
+const FALLBACK_MODELS = (process.env.GEMINI_FALLBACK_MODELS || 'gemini-3-flash-preview,gemini-flash-lite-latest,gemini-3.1-flash-lite-preview')
+  .split(',')
+  .map((m) => m.trim())
+  .filter(Boolean);
+
+const isBusy = (err) => /\b(503|429|500)\b|UNAVAILABLE|RESOURCE_EXHAUSTED|overloaded|high demand|INTERNAL/i.test(String(err?.message || err));
+
+async function withFallback(method, params) {
+  const models = [params.model, params.model, ...FALLBACK_MODELS.filter((m) => m !== params.model)];
+  let lastErr;
+  for (let i = 0; i < models.length; i++) {
+    try {
+      return await method({ ...params, model: models[i] });
+    } catch (err) {
+      lastErr = err;
+      if (!isBusy(err)) throw err;
+      console.warn(`[gemini] ${models[i]} busy (${String(err.message).slice(0, 80)}) — ${i + 1 < models.length ? `trying ${models[i + 1]}` : 'giving up'}`);
+      if (i === 0) await new Promise((r) => setTimeout(r, 1500));
+    }
+  }
+  throw new Error('The AI service (Google Gemini) is very busy right now. Please try again in a minute.', { cause: lastErr });
+}
+
 let client = null;
 function getClient() {
-  if (!client) client = new GoogleGenAI({ apiKey: env.aiEngine.geminiApiKey });
+  if (!client) {
+    const raw = new GoogleGenAI({ apiKey: env.aiEngine.geminiApiKey });
+    const models = raw.models;
+    client = {
+      models: {
+        generateContent: (params) => withFallback((p) => models.generateContent(p), params),
+        generateContentStream: (params) => withFallback((p) => models.generateContentStream(p), params),
+        embedContent: (params) => models.embedContent(params),
+      },
+    };
+  }
   return client;
 }
 

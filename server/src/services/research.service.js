@@ -120,19 +120,119 @@ function formatAuditFindings(lighthouseResult) {
   ].join('\n');
 }
 
+/**
+ * Built-in on-page SEO check, used when PageSpeed Insights is unavailable
+ * (no API key and the shared free quota is used up, or Google is down).
+ * Reads the page and its robots.txt/sitemap directly; it can't measure
+ * Core Web Vitals, and the report says so.
+ */
+async function basicSeoAudit(url, reason) {
+  const started = Date.now();
+  const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(25000), headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HFA-OS-SEO-Audit/1.0)' } });
+  const ms = Date.now() - started;
+  const html = await res.text();
+  const finalUrl = new URL(res.url || url);
+  const kb = Math.round(Buffer.byteLength(html) / 1024);
+  const pick = (re) => (html.match(re) || [])[1]?.replace(/\s+/g, ' ').trim() || '';
+  // Attributes of every <tag ...>, handling double, single and unquoted values (minified HTML).
+  const tags = (name) =>
+    (html.match(new RegExp(`<${name}\\b[^>]*>`, 'gi')) || []).map((t) =>
+      Object.fromEntries([...t.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g)].map((m) => [m[1].toLowerCase(), (m[2] ?? m[3] ?? m[4] ?? '').trim()]))
+    );
+  const metas = tags('meta');
+  const meta = (name) => metas.find((m) => (m.name || m.property || '').toLowerCase() === name)?.content || '';
+  const title = pick(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const description = meta('description');
+  const h1s = (html.match(/<h1[\s>]/gi) || []).length;
+  const imgAttrs = tags('img');
+  const imgs = imgAttrs;
+  const noAlt = imgAttrs.filter((a) => !a.alt).length;
+  const viewport = !!meta('viewport');
+  const canonical = tags('link').some((l) => (l.rel || '').toLowerCase().split(/\s+/).includes('canonical'));
+  const lang = !!tags('html')[0]?.lang;
+  const noindex = /noindex/i.test(meta('robots'));
+  const schema = /application\/ld\+json/i.test(html);
+  const og = !!meta('og:title') && !!meta('og:image');
+  const scripts = (html.match(/<script\b/gi) || []).length;
+  const origin = finalUrl.origin;
+  const [robots, sitemap] = await Promise.all(
+    ['/robots.txt', '/sitemap.xml'].map((p) =>
+      fetch(origin + p, { signal: AbortSignal.timeout(10000) })
+        .then((r) => r.ok)
+        .catch(() => false)
+    )
+  );
+
+  const checks = [
+    [res.ok, `Page returns an error (HTTP ${res.status})`],
+    [finalUrl.protocol === 'https:', 'Site is not on HTTPS'],
+    [!!title, 'Missing <title> tag'],
+    [!title || (title.length >= 15 && title.length <= 65), `Title length is ${title.length} characters (aim for 15–65)`],
+    [!!description, 'Missing meta description'],
+    [!description || (description.length >= 70 && description.length <= 160), `Meta description is ${description.length} characters (aim for 70–160)`],
+    [h1s === 1, h1s === 0 ? 'No <h1> heading' : `${h1s} <h1> headings (use exactly one)`],
+    [noAlt === 0, `${noAlt} of ${imgs.length} images have no alt text`],
+    [viewport, 'No mobile viewport meta tag (page may not be mobile-friendly)'],
+    [canonical, 'No canonical link tag'],
+    [lang, 'No lang attribute on <html>'],
+    [!noindex, 'Page is set to NOINDEX — Google will not show it'],
+    [schema, 'No structured data (JSON-LD schema) found'],
+    [og, 'Missing Open Graph title/image (poor previews on WhatsApp/Facebook)'],
+    [robots, 'No robots.txt found'],
+    [sitemap, 'No sitemap.xml found'],
+    [ms < 2500, `Slow server response: ${(ms / 1000).toFixed(1)}s to load the HTML`],
+    [kb < 500, `Large HTML page: ${kb} KB`],
+  ];
+  const issues = checks.filter(([ok]) => !ok).map(([, msg]) => `- ${msg}`);
+  const score = Math.round(((checks.length - issues.length) / checks.length) * 100);
+  return [
+    `SEO audit for ${finalUrl.href} (built-in check — ${reason})`,
+    '',
+    'Scores:',
+    `On-page SEO: ${score}/100`,
+    'Performance / Accessibility / Best practices: not measured (needs PageSpeed Insights)',
+    '',
+    `Page facts: title "${title.slice(0, 80) || '—'}", ${imgs.length} images, ${scripts} scripts, ${kb} KB HTML, ${(ms / 1000).toFixed(1)}s response.`,
+    '',
+    issues.length ? 'Top issues found:' : 'No significant on-page issues found.',
+    ...issues,
+  ].join('\n');
+}
+
 export async function runSeoAudit(url, userId, organizationId = null) {
   const params = new URLSearchParams({ url, strategy: 'mobile' });
   PAGESPEED_CATEGORIES.forEach((c) => params.append('category', c));
   if (env.seo.pagespeedApiKey) params.set('key', env.seo.pagespeedApiKey);
 
-  const res = await fetch(`https://www.googleapis.com/pagespeedonline/v5/runPagespeed?${params.toString()}`);
-  if (!res.ok) {
+  let summary;
+  let sources;
+  const res = await fetch(`https://www.googleapis.com/pagespeedonline/v5/runPagespeed?${params.toString()}`, { signal: AbortSignal.timeout(90000) }).catch((err) => ({
+    ok: false,
+    status: 0,
+    text: async () => err.message,
+  }));
+  if (res.ok) {
+    const data = await res.json();
+    summary = formatAuditFindings(data.lighthouseResult);
+    sources = [{ title: 'Google PageSpeed Insights', url: `https://pagespeed.web.dev/analysis?url=${encodeURIComponent(url)}`, snippet: 'Automated audit' }];
+  } else {
     const body = await res.text();
-    throw new Error(`PageSpeed Insights request failed: ${res.status} ${body.slice(0, 300)}`);
+    console.warn(`[seo] PageSpeed unavailable (${res.status}): ${body.slice(0, 160)}`);
+    // Quota/outage → still give the user a real on-page audit instead of an error.
+    if (![0, 429, 500, 502, 503, 504].includes(res.status)) throw new Error(`PageSpeed Insights request failed: ${res.status} ${body.slice(0, 300)}`);
+    const reason =
+      res.status === 429
+        ? env.seo.pagespeedApiKey
+          ? 'PageSpeed daily quota used up'
+          : 'PageSpeed free quota used up — add PAGESPEED_API_KEY for full audits'
+        : 'PageSpeed Insights is unavailable right now';
+    try {
+      summary = await basicSeoAudit(url, reason);
+    } catch (err) {
+      throw new Error(`Could not open ${url}: ${err.message}`);
+    }
+    sources = [{ title: 'HFA OS built-in SEO check', url, snippet: reason }];
   }
-  const data = await res.json();
-  const summary = formatAuditFindings(data.lighthouseResult);
-  const sources = [{ title: 'Google PageSpeed Insights', url: `https://pagespeed.web.dev/analysis?url=${encodeURIComponent(url)}`, snippet: 'Automated audit' }];
 
   const { rows } = await query(
     `INSERT INTO research_reports (topic, summary, sources, created_by, organization_id) VALUES ($1, $2, $3, $4, $5) RETURNING *`,

@@ -27,7 +27,7 @@ function formatUptime(seconds: number) {
 
 export function WebsitePage() {
   const { data, isLoading } = useQuery<SystemHealth>({
-    queryKey: ['system-health'],
+    queryKey: ['server-health'],
     queryFn: async () => (await api.get('/system/health')).data,
     refetchInterval: 15000,
   });
