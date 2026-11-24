@@ -536,7 +536,7 @@ export async function sendCallLinkToClient(organizationId, clientId, { objective
   const settings = await getSalesCallerSettings(organizationId);
   const { rows } = await query('SELECT name FROM clients WHERE id = $1', [clientId]);
   const first = String(rows[0]?.name || '').split(' ')[0];
-  const text = `Vanakkam${first ? ` ${first}` : ''}! ${settings.agent_name || 'Our team'} from our team would love to understand your requirement. Tap this link to talk now — free, right from your phone's browser, no app needed:\n${link}`;
+  const text = callLinkMessage(first, settings.agent_name, link);
   try {
     const wa = await import('./whatsappWeb.service.js');
     const { chat, account } = await wa.getOrCreateChatForClient(clientId);
@@ -564,4 +564,11 @@ export async function requestCallLinkApproval({ organizationId, clientId, reason
   const { notifyOwners } = await import('./aiCompany/helpers.js');
   await notifyOwners(organizationId, 'Send a call link?', `${who}: ${reason}`, '/ai-company?tab=approvals');
   return { requested: true };
+}
+
+
+/** The WhatsApp text that carries a call link (also shown as the approval preview). */
+export function callLinkMessage(firstName, agentName, link) {
+  return `Vanakkam${firstName ? ` ${firstName}` : ''}! ${agentName || 'Our team'} from our team would love to understand your requirement. Tap this link to talk now — free, right from your phone's browser, no app needed:
+${link}`;
 }

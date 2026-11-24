@@ -87,6 +87,15 @@ interface Approval {
   status: 'pending' | 'approved' | 'rejected';
   created_at: string;
   decided_by_name: string | null;
+  preview?: {
+    title?: string;
+    error?: string;
+    facts?: [string, string][];
+    message?: string | null;
+    editable?: { prospectId: string };
+    conversation?: { from: string; text: string; at: string }[];
+    steps?: { n: number; label: string; detail: string }[];
+  };
 }
 
 interface ContentItem {
@@ -279,9 +288,67 @@ function TasksTab() {
   );
 }
 
+const APPROVAL_KIND: Record<string, string> = {"lead_outreach":"First WhatsApp message","call_link":"Sales-call link","automation_create":"New automation","ads_budget":"Ad budget","task":"AI job"};
+
+/** What approving will actually do — message text, recipient, steps, recent chat. */
+function ApprovalPreview({ preview }: { preview: NonNullable<Approval['preview']> }) {
+  if (preview.error) return <p className="text-xs text-amber-300">Preview unavailable: {preview.error}</p>;
+  return (
+    <div className="space-y-3">
+      {preview.facts && (
+        <div className="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-[150px_1fr]">
+          {preview.facts.map(([k, v]) => (
+            <div key={k} className="contents">
+              <div className="text-slate-500">{k}</div>
+              <div className="break-words text-slate-200">{v}</div>
+            </div>
+          ))}
+        </div>
+      )}
+      {preview.conversation && preview.conversation.length > 0 && (
+        <div className="space-y-1 rounded-lg bg-surface p-2.5">
+          <div className="text-[11px] uppercase tracking-wider text-slate-500">Recent WhatsApp chat</div>
+          {preview.conversation.map((m, i) => (
+            <div key={i} className={clsx('max-w-[85%] rounded-lg px-2.5 py-1.5 text-xs', m.from === 'Lead' ? 'bg-surface-raised text-slate-200' : 'ml-auto bg-emerald-600/20 text-emerald-100')}>
+              <span className="text-[10px] text-slate-500">{m.from} · </span>
+              {m.text}
+            </div>
+          ))}
+        </div>
+      )}
+      {preview.editable ? (
+        <DraftEditor prospectId={preview.editable.prospectId} text={preview.message || ''} />
+      ) : (
+        preview.message && (
+          <div className="rounded-lg bg-surface p-3">
+            <div className="mb-1 text-[11px] uppercase tracking-wider text-slate-500">Message that will be sent</div>
+            <div className="whitespace-pre-wrap text-sm text-slate-200">{preview.message}</div>
+          </div>
+        )
+      )}
+      {preview.steps && (
+        <div className="rounded-lg bg-surface p-3">
+          <div className="mb-1.5 text-[11px] uppercase tracking-wider text-slate-500">Steps it will run</div>
+          <ol className="space-y-1.5">
+            {preview.steps.map((st) => (
+              <li key={st.n} className="text-xs">
+                <span className="text-slate-100">
+                  {st.n}. {st.label}
+                </span>
+                {st.detail && <div className="mt-0.5 whitespace-pre-wrap pl-4 text-slate-400">{st.detail}</div>}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ApprovalsTab() {
   const qc = useQueryClient();
-  const { data } = useQuery<{ approvals: Approval[] }>({ queryKey: ['ai-company', 'approvals'], queryFn: async () => (await api.get('/ai-company/approvals?status=all')).data });
+  const [showHistory, setShowHistory] = useState(false);
+  const { data, isLoading } = useQuery<{ approvals: Approval[] }>({ queryKey: ['ai-company', 'approvals'], queryFn: async () => (await api.get('/ai-company/approvals?status=all')).data });
   const decide = useMutation({
     mutationFn: async ({ id, approve }: { id: string; approve: boolean }) => (await api.post(`/ai-company/approvals/${id}/${approve ? 'approve' : 'reject'}`)).data,
     onSuccess: (d) => {
@@ -290,21 +357,23 @@ function ApprovalsTab() {
     },
     onError: (e: any) => toast.error(e?.response?.data?.error || 'Could not carry it out'),
   });
+  if (isLoading) return <Card className="p-5 text-sm text-slate-400">Loading…</Card>;
   const list = data?.approvals ?? [];
-  if (!list.length)
-    return <Card className="p-5 text-sm text-slate-400">Nothing needs your approval. The AI asks here only when something is above the limits you set in Settings.</Card>;
+  const pending = list.filter((a) => a.status === 'pending');
+  const decided = list.filter((a) => a.status !== 'pending');
   return (
     <div className="space-y-3">
-      {list.map((a) => (
-        <Card key={a.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
-          <div>
-            <div className="text-sm text-slate-100">{a.summary}</div>
-            <div className="text-xs text-slate-500">
-              {a.agent} · {when(a.created_at)}
-              {a.status !== 'pending' && ` · ${a.status}${a.decided_by_name ? ` by ${a.decided_by_name}` : ''}`}
+      {!pending.length && <Card className="p-5 text-sm text-slate-400">Nothing needs your approval right now.</Card>}
+      {pending.map((a) => (
+        <Card key={a.id} className="space-y-3 border-amber-500/30 p-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-300">{APPROVAL_KIND[a.kind] || a.kind}</span>
+              <div className="mt-1.5 text-sm font-medium text-slate-100">{a.preview?.title || a.summary}</div>
+              <div className="text-xs text-slate-500">
+                asked by {a.agent.replace(/_/g, ' ')} · {when(a.created_at)}
+              </div>
             </div>
-          </div>
-          {a.status === 'pending' && (
             <div className="flex gap-2">
               <Button variant="outline" onClick={() => decide.mutate({ id: a.id, approve: false })} disabled={decide.isPending}>
                 <X size={15} /> Reject
@@ -313,9 +382,30 @@ function ApprovalsTab() {
                 <Check size={15} /> Approve
               </Button>
             </div>
-          )}
+          </div>
+          {a.preview ? <ApprovalPreview preview={a.preview} /> : <p className="text-sm text-slate-300">{a.summary}</p>}
         </Card>
       ))}
+      {decided.length > 0 && (
+        <div>
+          <button onClick={() => setShowHistory((v) => !v)} className="text-xs text-slate-400 underline">
+            {showHistory ? 'Hide' : 'Show'} decided ({decided.length})
+          </button>
+          {showHistory && (
+            <div className="mt-2 space-y-2">
+              {decided.map((a) => (
+                <Card key={a.id} className="p-3">
+                  <div className="text-sm text-slate-300">{a.preview?.title || a.summary}</div>
+                  <div className="text-xs text-slate-500">
+                    {APPROVAL_KIND[a.kind] || a.kind} · {a.status}
+                    {a.decided_by_name ? ` by ${a.decided_by_name}` : ''} · {when(a.created_at)}
+                  </div>
+                </Card>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

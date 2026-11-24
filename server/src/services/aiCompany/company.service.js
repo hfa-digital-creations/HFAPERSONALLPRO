@@ -55,13 +55,130 @@ export async function listBriefs(organizationId, limit = 30) {
   return rows;
 }
 
-export async function listApprovals(organizationId, status = 'pending') {
+export async function listApprovals(organizationId, status = 'pending', { withPreview = false } = {}) {
   const { rows } = await query(
     `SELECT a.*, u.name AS decided_by_name FROM ai_approvals a LEFT JOIN users u ON u.id = a.decided_by
      WHERE a.organization_id = $1 AND ($2::text IS NULL OR a.status = $2) ORDER BY a.created_at DESC LIMIT 100`,
     [organizationId, status || null]
   );
+  if (!withPreview) return rows;
+  for (const a of rows) a.preview = await approvalPreview(a).catch((err) => ({ error: err.message }));
   return rows;
+}
+
+/**
+ * Exactly what approving will do — shown before the owner decides.
+ * Returns { title, facts: [[label, value]], message?, steps?, conversation? }.
+ */
+async function approvalPreview(a) {
+  const p = a.payload || {};
+  if (a.kind === 'lead_outreach') {
+    const { rows } = await query(`SELECT * FROM lead_prospects WHERE id = $1`, [p.prospectId]);
+    const x = rows[0];
+    if (!x) return { title: 'This prospect no longer exists.' };
+    const account = await whatsappSender();
+    return {
+      title: `First WhatsApp message to ${x.business_name}`,
+      facts: [
+        ['Business', `${x.business_name} — ${x.category || ''}, ${x.city || ''}`],
+        ['Sent to', x.phone ? `+91 ${x.phone}` : 'no phone number'],
+        ['Sent from', account],
+        ['Prospect score', `${x.score ?? '-'}/100`],
+        ['What we found', x.gaps || '-'],
+        ['Website / Instagram', [x.website, x.instagram].filter(Boolean).join(' · ') || 'none found'],
+        ['Found via', x.source_url || 'web search'],
+      ],
+      message: x.outreach_text,
+      editable: { prospectId: x.id },
+    };
+  }
+  if (a.kind === 'call_link') {
+    const { rows } = await query(`SELECT name, company, phone, city, source, qualification_grade, qualification_reason, budget FROM clients WHERE id = $1`, [p.clientId]);
+    const c = rows[0];
+    if (!c) return { title: 'This lead no longer exists.' };
+    const { callLinkMessage, getSalesCallerSettings } = await import('../salesCaller.service.js');
+    const settings = await getSalesCallerSettings(a.organization_id);
+    const { rows: chat } = await query(
+      `SELECT m.direction, m.body, m.created_at FROM whatsapp_web_messages m JOIN whatsapp_web_chats ch ON ch.id = m.chat_id JOIN whatsapp_web_contacts ct ON ct.id = ch.contact_id
+       WHERE ct.client_id = $1 AND m.body IS NOT NULL AND m.body <> '' ORDER BY m.created_at DESC LIMIT 6`,
+      [p.clientId]
+    );
+    return {
+      title: `AI sales-call link for ${c.name}`,
+      facts: [
+        ['Lead', `${c.name}${c.company && c.company !== c.name ? ` (${c.company})` : ''}${c.city ? `, ${c.city}` : ''}`],
+        ['Sent to', c.phone || 'no phone number — cannot be sent'],
+        ['Sent from', await whatsappSender()],
+        ['Why now', p.objective || '-'],
+        ['Grade', c.qualification_grade ? `${c.qualification_grade.toUpperCase()} — ${c.qualification_reason || ''}` : 'not graded yet'],
+        ['Budget', c.budget || 'not known'],
+        ['Call agent', settings.agent_name || 'AI agent'],
+      ],
+      message: callLinkMessage(String(c.name || '').split(' ')[0], settings.agent_name, '(a personal call link is created when you approve)'),
+      conversation: chat.reverse().map((m) => ({ from: m.direction === 'inbound' ? 'Lead' : 'Us', text: m.body, at: m.created_at })),
+    };
+  }
+  if (a.kind === 'automation_create') {
+    const d = p.draft || {};
+    const { TRIGGER_EVENTS, STEP_TYPES } = await import('../workflowEngine.service.js');
+    const when =
+      d.trigger_type === 'event'
+        ? `When: ${TRIGGER_EVENTS[d.trigger_event]?.label || d.trigger_event}`
+        : d.trigger_type === 'schedule'
+          ? `Runs ${d.schedule?.frequency || ''}${d.schedule?.time ? ` at ${d.schedule.time}` : ''}`
+          : 'Runs only when started by hand';
+    return {
+      title: `New automation: ${d.name || 'Untitled'}`,
+      facts: [
+        ['What it does', d.description || '-'],
+        ['Trigger', when],
+        ['Only if', (d.conditions || []).map((c) => `${c.field} ${c.op.replace(/_/g, ' ')} ${c.value ?? ''}`).join('; ') || 'always'],
+        ['Turned on', 'immediately after you approve (you can switch it off any time)'],
+      ],
+      steps: (d.steps || []).map((st, i) => {
+        const c = st.config || {};
+        const detail = c.message || c.body || c.content || c.prompt || c.title || (st.type === 'delay' ? `${c.amount} ${c.unit}` : '') || '';
+        // Who receives it — so an internal note can't silently go to a client.
+        const to =
+          st.type === 'send_whatsapp'
+            ? c.to === 'phone'
+              ? /^\+?\d[\d\s-]{8,}$/.test(String(c.phone || '').trim()) || /\{\{.+\}\}/.test(String(c.phone || ''))
+                ? `To: ${c.phone}`
+                : `To: "${c.phone || ''}" ⚠ not a valid phone number — this step would fail`
+              : 'To: the CLIENT'
+            : st.type === 'send_email'
+              ? `To: ${c.to === 'client' || !c.to ? 'the CLIENT' : c.to}`
+              : st.type === 'notify'
+                ? `To: ${({ admins: 'admins', client_owner: "the client's owner", assignee: 'the assignee', creator: 'the creator' })[c.recipients] || c.recipients || 'admins'} (in-app)`
+                : '';
+        return { n: i + 1, label: `${STEP_TYPES[st.type]?.label || st.type}${to ? ` — ${to}` : ''}`, detail: String(detail).slice(0, 600) };
+      }),
+    };
+  }
+  if (a.kind === 'ads_budget') {
+    const { rows } = await query(`SELECT c.name, a.name AS account FROM meta_ad_sets s JOIN meta_campaigns c ON c.id = s.campaign_id LEFT JOIN meta_ad_accounts a ON a.id = c.ad_account_id WHERE s.ad_set_id = $1`, [p.objectId]).catch(() => ({ rows: [] }));
+    return {
+      title: 'Raise a Meta ad budget',
+      facts: [
+        ['Campaign', rows[0]?.name || p.objectId],
+        ['Ad account', rows[0]?.account || '-'],
+        ['New daily budget', `₹${Number(p.daily).toLocaleString('en-IN')}`],
+        ['Why', a.summary],
+      ],
+    };
+  }
+  if (a.kind === 'task') return { title: 'Start an AI job', facts: [['Job', `${p.agent} → ${p.type}`], ['Title', p.title || '-']] };
+  return { title: a.summary };
+}
+
+async function whatsappSender() {
+  try {
+    const { getAutomationDefaultAccount } = await import('../whatsappWeb.service.js');
+    const acc = await getAutomationDefaultAccount();
+    return acc?.phone_number ? `your connected WhatsApp (+${acc.phone_number})` : 'your connected WhatsApp';
+  } catch {
+    return 'WhatsApp is not connected — it would fail';
+  }
 }
 
 /** What approving each kind of request actually does. */

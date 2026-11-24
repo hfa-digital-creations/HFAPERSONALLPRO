@@ -60,7 +60,7 @@ aiCompanyRouter.post('/tasks/:id/retry', asyncHandler(async (req, res) => res.js
 
 aiCompanyRouter.get('/briefs', asyncHandler(async (req, res) => res.json({ briefs: await listBriefs(org(req)) })));
 
-aiCompanyRouter.get('/approvals', asyncHandler(async (req, res) => res.json({ approvals: await listApprovals(org(req), req.query.status === 'all' ? null : req.query.status || 'pending') })));
+aiCompanyRouter.get('/approvals', asyncHandler(async (req, res) => res.json({ approvals: await listApprovals(org(req), req.query.status === 'all' ? null : req.query.status || 'pending', { withPreview: true }) })));
 
 aiCompanyRouter.post(
   '/approvals/:id/:decision(approve|reject)',

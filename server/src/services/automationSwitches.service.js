@@ -27,6 +27,7 @@ export const JOB_SWITCHES = {
   'meta-campaign-auto-sync': 'meta_campaign_sync',
   'auto-checkout': 'hr_auto_checkout',
   'workflow tick': 'native_workflows',
+  'whatsapp-reply-sweep': 'whatsapp_auto_reply',
 };
 
 const agentKey = (agent, type) => `agent:${agent}/${type}`;

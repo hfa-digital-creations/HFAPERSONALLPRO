@@ -125,7 +125,40 @@ export async function deliverQuotation(chatId, proposal) {
 // is linked to a real CRM client (never for family/wrong-number/
 // unlinked chats — same scoping Phase 62 already applied to CRM linking,
 // now also gating AI auto-reply).
+//
+// One turn per chat at a time: the inbound webhook and the reply sweeper
+// (jobs/whatsappReplySweep.job.js) both come through here, so a chat can
+// never get two replies to the same message. A message that arrives while
+// a turn is running is answered by one follow-up turn right after it.
+const turnsInFlight = new Map(); // chatId -> { again: boolean }
+
+export function isTurnInFlight(chatId) {
+  return turnsInFlight.has(chatId);
+}
+
 export async function handleInboundTurn(chat, clientId) {
+  const running = turnsInFlight.get(chat.id);
+  if (running) {
+    running.again = true;
+    return;
+  }
+  const state = { again: false };
+  turnsInFlight.set(chat.id, state);
+  try {
+    await runInboundTurn(chat, clientId);
+    while (state.again) {
+      state.again = false;
+      const fresh = (await query(`SELECT * FROM whatsapp_web_chats WHERE id = $1`, [chat.id])).rows[0];
+      const last = (await getRecentMessages(chat.id, 1)).at(-1);
+      if (!fresh || last?.sender_type !== 'contact') break;
+      await runInboundTurn(fresh, clientId);
+    }
+  } finally {
+    turnsInFlight.delete(chat.id);
+  }
+}
+
+async function runInboundTurn(chat, clientId) {
   if (chat.status !== 'bot_active') return; // pending_human/human_active/closed: AI stays out of it
 
   // Credit gate (spec section 10) — unlimited by default (see migration
