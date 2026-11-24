@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.js';
-import { getSettings, updateSettings, listCalls, createCall, getCall, getPublicCall, getCallRecording } from '../controllers/salesCaller.controller.js';
+import { getSettings, updateSettings, listCalls, createCall, getCall, getPublicCall, getCallRecording, sendCallLink } from '../controllers/salesCaller.controller.js';
 
 export const salesCallerRouter = Router();
 
@@ -14,3 +14,4 @@ salesCallerRouter.get('/calls', listCalls);
 salesCallerRouter.post('/calls', createCall);
 salesCallerRouter.get('/calls/:id', getCall);
 salesCallerRouter.get('/calls/:id/recording', getCallRecording);
+salesCallerRouter.post('/calls/:id/send-whatsapp', sendCallLink);

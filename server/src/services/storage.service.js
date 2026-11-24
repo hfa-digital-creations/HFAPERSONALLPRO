@@ -59,6 +59,20 @@ export async function getObjectBuffer(objectKey) {
  * behind our own auth middleware instead of handing out presigned MinIO
  * URLs, and lets us set a friendly Content-Disposition filename.
  */
+/**
+ * For media the app plays inside the page (call recordings, reels, ad
+ * creatives) — NOT for real downloads. Download managers such as IDM
+ * intercept any audio/video response in the browser (answering "204
+ * Intercepted by the IDM Advanced Integration"), which silently broke the
+ * players. Sent as plain binary with no download header they leave it alone;
+ * the page reads the real type from X-Media-Type and builds the blob itself.
+ */
+export async function streamMediaForPlayback(objectKey, res, mediaType) {
+  res.set('X-Media-Type', mediaType);
+  res.set('Cache-Control', 'private, no-store');
+  return streamObjectToResponse(objectKey, res, { contentType: 'application/octet-stream' });
+}
+
 export async function streamObjectToResponse(objectKey, res, { filename, contentType } = {}) {
   let stream;
   try {

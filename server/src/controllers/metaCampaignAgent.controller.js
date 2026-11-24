@@ -3,7 +3,7 @@ import multer from 'multer';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 import { getEffectiveOrganizationId } from '../services/permissions.service.js';
-import { streamObjectToResponse } from '../services/storage.service.js';
+import { streamMediaForPlayback } from '../services/storage.service.js';
 import { startDraft, listDrafts, getDraft, submitAnswers, publishDraft, replaceCreative } from '../services/metaCampaignAgent.service.js';
 
 // Images (JPG/PNG) and videos (MP4/MOV, up to 200 MB) for the ads.
@@ -70,7 +70,7 @@ export const creative = asyncHandler(async (req, res) => {
   const c = (draft.creatives || []).find((x) => String(x.variant) === req.params.variant);
   if (!c) throw new ApiError(404, 'Not found');
   res.set('Cache-Control', 'private, max-age=3600');
-  await streamObjectToResponse(c.key, res, { contentType: c.mime || 'image/png' });
+  await streamMediaForPlayback(c.key, res, c.mime || 'image/png');
 });
 
 export const replaceMedia = asyncHandler(async (req, res) => {

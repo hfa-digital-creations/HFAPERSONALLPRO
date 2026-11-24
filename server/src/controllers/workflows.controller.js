@@ -201,6 +201,11 @@ export const cancelRun = asyncHandler(async (req, res) => {
 export const draftWithAi = asyncHandler(async (req, res) => {
   requireOrg(req);
   const { description } = z.object({ description: z.string().trim().min(5).max(2000) }).parse(req.body);
+  res.json({ draft: await draftWorkflow(description) });
+});
+
+/** Shared by the builder, the AI Automation agent and voice: plain words → a validated workflow draft. */
+export async function draftWorkflow(description) {
   const { getAiProvider } = await import('../ai-engine/index.js');
   const prompt = `You design business automation workflows for a digital agency's CRM. Convert the user's request (may be Tamil, Tanglish or English) into ONE workflow JSON.
 
@@ -238,5 +243,15 @@ REQUEST: ${description}`;
   if (!result.success) {
     throw new ApiError(422, `The AI draft wasn't valid (${result.error.issues[0]?.message}). Try rephrasing.`);
   }
-  res.json({ draft: result.data });
-});
+  return result.data;
+}
+
+/** Saves a workflow (used by the AI Automation agent and Approvals). */
+export async function saveWorkflow(orgId, w, userId, isActive = true) {
+  const { rows } = await query(
+    `INSERT INTO workflows (organization_id, name, description, trigger_type, trigger_event, schedule, conditions, steps, is_active, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
+    [orgId, w.name, w.description || null, w.trigger_type, w.trigger_type === 'event' ? w.trigger_event : null, w.trigger_type === 'schedule' ? JSON.stringify(w.schedule) : null, JSON.stringify(w.conditions || []), JSON.stringify(w.steps), isActive, userId]
+  );
+  return rows[0];
+}

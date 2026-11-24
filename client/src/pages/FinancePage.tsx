@@ -8,6 +8,7 @@ import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { StatCard } from '@/components/dashboard/StatCard';
+import { AiFinancePanel } from '@/components/finance/AiFinancePanel';
 
 interface Expense {
   id: string;
@@ -124,11 +125,8 @@ export function FinancePage() {
         <p className="text-sm text-slate-500">Revenue, expenses, and profit — all from real payments and expense entries.</p>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <StatCard label="Revenue" value={money(summary?.revenue ?? 0)} icon={TrendingUp} />
-        <StatCard label="Expenses" value={money(summary?.expenses ?? 0)} icon={TrendingDown} />
-        <StatCard label="Profit" value={money(summary?.profit ?? 0)} icon={Wallet} />
-      </div>
+      <AiFinancePanel />
+
 
       {chartData.length > 0 && (
         <Card>

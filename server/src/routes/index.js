@@ -55,6 +55,18 @@ apiRouter.get('/public/media/:token', async (req, res, next) => {
   }
 });
 
+// Free mini-audit page sent to Lead Gen prospects (public, unguessable token).
+apiRouter.get('/public/audit/:token', async (req, res, next) => {
+  try {
+    const { renderPublicAudit } = await import('../services/aiCompany/publicAudit.js');
+    const html = await renderPublicAudit(req.params.token);
+    if (!html) return res.status(404).type('html').send('<p style="font-family:sans-serif">This audit link has expired.</p>');
+    res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:").type('html').send(html);
+  } catch (err) {
+    next(err);
+  }
+});
+
 apiRouter.use('/auth', authRouter);
 apiRouter.use('/super-admin', superAdminRouter);
 apiRouter.use('/organizations', organizationsRouter);

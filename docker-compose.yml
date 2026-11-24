@@ -98,7 +98,8 @@ services:
     volumes:
       - hfa_whatsapp_web_sessions:/app/sessions
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- --header=\"x-api-key: ${WHATSAPP_WEB_SERVICE_API_KEY}\" http://localhost:3100/health || exit 1"]
+      # node, not wget: the node:20-bookworm-slim image has no wget, so the old check failed forever and showed "unhealthy" while the service was fine.
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3100/health',{headers:{'x-api-key':process.env.WHATSAPP_WEB_SERVICE_API_KEY||''}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s
       timeout: 5s
       retries: 10

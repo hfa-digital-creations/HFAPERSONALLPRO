@@ -1,6 +1,7 @@
 import { Server } from 'socket.io';
 import { verifyAccessToken } from '../services/token.service.js';
 import { env } from '../config/env.js';
+import { publicBaseUrl } from '../services/publicMedia.service.js';
 import { CEO_AGENT_SYSTEM_PROMPT, buildSystemPrompt } from '../ai-engine/index.js';
 import { createLiveVoiceSession, buildLiveSystemPrompt } from '../ai-engine/liveVoice.service.js';
 import { query } from '../config/db.js';
@@ -18,6 +19,8 @@ import {
   appendCallTranscript,
   finishSalesCall,
   saveCallRecording,
+  checkpointRecording,
+  recoverInterruptedCalls,
 } from '../services/salesCaller.service.js';
 import { createCallRecorder } from '../services/callRecorder.service.js';
 
@@ -53,6 +56,11 @@ export function getIo() {
 
 export function initSockets(httpServer) {
   const allowedOrigins = [env.clientUrl];
+  // The app served on the public address (call links opened on clients'
+  // phones) connects from that origin — without it every live call from a
+  // phone was refused at the WebSocket handshake.
+  const publicOrigin = publicBaseUrl();
+  if (publicOrigin) allowedOrigins.push(publicOrigin);
   if (env.nodeEnv === 'development') {
     allowedOrigins.push('http://localhost:5173', 'http://localhost:5174', 'http://localhost:5175');
   }
@@ -214,6 +222,8 @@ const activeCallTokens = new Set();
 
 function initSalesCallNamespace(io) {
   const nsp = io.of('/sales-call');
+  // Calls cut off by a restart: save their recording + close them properly.
+  setTimeout(() => recoverInterruptedCalls().catch((err) => console.error('[sales-call] recovery failed:', err.message)), 5000);
 
   nsp.use(async (socket, next) => {
     try {
@@ -233,12 +243,15 @@ function initSalesCallNamespace(io) {
     let finished = false;
     let maxTimer = null;
     const toolsUsed = [];
-    // Both voices, mixed into one recording (see callRecorder.service.js).
+    // Both voices in one stereo recording — client left, AI agent right (see callRecorder.service.js).
     let recorder = null;
+    let checkpointTimer = null;
 
     async function end() {
       if (maxTimer) clearTimeout(maxTimer);
       maxTimer = null;
+      if (checkpointTimer) clearInterval(checkpointTimer);
+      checkpointTimer = null;
       session?.close();
       session = null;
       activeCallTokens.delete(call.link_token);
@@ -285,6 +298,9 @@ function initSalesCallNamespace(io) {
         const clientContext = call.client_id
           ? await getClientContextText(call.client_id)
           : 'Nothing yet — this is a new prospect. Find out their name, business, city and need.';
+        // Created BEFORE connecting: the agent starts its greeting the moment the
+        // session opens, and those first words must be in the recording too.
+        recorder = createCallRecorder();
         session = await createLiveVoiceSession({
           userId: call.created_by,
           systemPrompt: buildSalesCallerPrompt({
@@ -326,8 +342,9 @@ function initSalesCallNamespace(io) {
           },
         });
         socket.data.started = true;
-        recorder = createCallRecorder();
         await markCallStarted(call.id);
+        // Safety net: the recording so far is written to disk every 15 s (recovered on restart).
+        checkpointTimer = setInterval(() => recorder && checkpointRecording(call.id, recorder), 15000);
         maxTimer = setTimeout(() => {
           socket.emit('voice:session-ended');
           void end();
@@ -336,6 +353,7 @@ function initSalesCallNamespace(io) {
         console.log(`[sales-call] ${call.mode} call ${call.id} ready in ${Date.now() - startedAt}ms`);
       } catch (err) {
         activeCallTokens.delete(call.link_token);
+        recorder = null;
         console.error('[sales-call] failed to start:', err.message);
         socket.emit('voice:error', 'Could not start the call. Please try again.');
       } finally {

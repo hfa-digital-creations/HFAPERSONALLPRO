@@ -126,6 +126,24 @@ async function ceoClock() {
     if (weekday === 'Mon' && hhmm >= limits.ceoDailyTime && !(await taskExistsToday(orgId, 'ceo', 'weekly_review'))) {
       await createTask({ organizationId: orgId, agent: 'ceo', type: 'weekly_review', title: 'Weekly business review', priority: 2, createdBy: 'schedule' });
     }
+    // Lead qualification runs all day, every 15 minutes (only when there's something to look at).
+    const { rows: q } = await query(
+      `SELECT 1 FROM agent_tasks WHERE organization_id = $1 AND agent = 'qualifier' AND type = 'qualify_leads'
+         AND (status IN ('queued', 'running') OR created_at > now() - interval '15 minutes') LIMIT 1`,
+      [orgId]
+    );
+    if (!q.length) {
+      const { rows: due } = await query(
+        `SELECT 1 FROM clients c WHERE c.organization_id = $1 AND c.deleted_at IS NULL AND c.status = 'lead' AND NOT c.qualification_override
+           AND (c.qualified_at IS NULL OR c.requalify_after <= current_date OR c.updated_at > c.qualified_at + interval '1 minute'
+                OR EXISTS (SELECT 1 FROM whatsapp_web_messages m JOIN whatsapp_web_chats ch ON ch.id = m.chat_id JOIN whatsapp_web_contacts ct ON ct.id = ch.contact_id
+                           WHERE ct.client_id = c.id AND m.direction = 'inbound' AND m.created_at > c.qualified_at))
+           AND NOT EXISTS (SELECT 1 FROM lead_prospects lp WHERE lp.client_id = c.id AND lp.status IN ('qualified', 'skipped'))
+         LIMIT 1`,
+        [orgId]
+      );
+      if (due.length) await createTask({ organizationId: orgId, agent: 'qualifier', type: 'qualify_leads', title: 'Qualify new and active leads', priority: 2, createdBy: 'schedule' });
+    }
   }
 }
 

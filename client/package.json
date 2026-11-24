@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build:public": "vite build --mode public --outDir dist-public"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.51.1",

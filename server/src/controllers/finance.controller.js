@@ -39,19 +39,33 @@ export const deleteExpense = asyncHandler(async (req, res) => {
 });
 
 export const financeSummary = asyncHandler(async (req, res) => {
+  // Scoped to the caller's organization: payments through their invoice or
+  // client, expenses through the user who recorded them. (This used to sum
+  // every payment in the database, mixing organizations and orphaned demo
+  // payments into one "Revenue".) A super admin with no organization picked
+  // keeps the unscoped, platform-wide view.
+  const { getEffectiveOrganizationId } = await import('../services/permissions.service.js');
+  const orgId = getEffectiveOrganizationId(req);
+  const p = orgId ? [orgId] : [];
+  const payScope = orgId
+    ? `AND COALESCE(i.organization_id, c.organization_id) = $1 AND (i.id IS NULL OR i.deleted_at IS NULL)`
+    : '';
+  const expScope = orgId ? 'AND e.organization_id = $1' : ''; // expenses carry their own organization (migration 100)
+  const PAY = `FROM payments p LEFT JOIN invoices i ON i.id = p.invoice_id LEFT JOIN clients c ON c.id = p.client_id WHERE p.status = 'paid' ${payScope}`;
   const [revenueRows, expenseRows, monthlyRevenue, monthlyExpenses, byCategory] = await Promise.all([
-    query(`SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE status = 'paid'`),
-    query(`SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE deleted_at IS NULL`),
-    query(`
-      SELECT to_char(date_trunc('month', paid_at), 'YYYY-MM') AS month, SUM(amount) AS total
-      FROM payments WHERE status = 'paid' AND paid_at IS NOT NULL
-      GROUP BY 1 ORDER BY 1 DESC LIMIT 6
-    `),
-    query(`
-      SELECT to_char(date_trunc('month', spent_on), 'YYYY-MM') AS month, SUM(amount) AS total
-      FROM expenses WHERE deleted_at IS NULL GROUP BY 1 ORDER BY 1 DESC LIMIT 6
-    `),
-    query(`SELECT category, COALESCE(SUM(amount), 0) AS total FROM expenses WHERE deleted_at IS NULL GROUP BY category ORDER BY total DESC`),
+    query(`SELECT COALESCE(SUM(p.amount), 0) AS total ${PAY}`, p),
+    query(`SELECT COALESCE(SUM(e.amount), 0) AS total FROM expenses e WHERE e.deleted_at IS NULL ${expScope}`, p),
+    query(
+      `SELECT to_char(date_trunc('month', p.paid_at), 'YYYY-MM') AS month, SUM(p.amount) AS total
+       ${PAY} AND p.paid_at IS NOT NULL GROUP BY 1 ORDER BY 1 DESC LIMIT 6`,
+      p
+    ),
+    query(
+      `SELECT to_char(date_trunc('month', e.spent_on), 'YYYY-MM') AS month, SUM(e.amount) AS total
+       FROM expenses e WHERE e.deleted_at IS NULL ${expScope} GROUP BY 1 ORDER BY 1 DESC LIMIT 6`,
+      p
+    ),
+    query(`SELECT e.category, COALESCE(SUM(e.amount), 0) AS total FROM expenses e WHERE e.deleted_at IS NULL ${expScope} GROUP BY e.category ORDER BY total DESC`, p),
   ]);
 
   const revenue = Number(revenueRows.rows[0].total);

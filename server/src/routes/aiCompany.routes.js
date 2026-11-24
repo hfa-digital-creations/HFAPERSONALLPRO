@@ -8,7 +8,20 @@ import { ApiError } from '../utils/apiError.js';
 import { getEffectiveOrganizationId } from '../services/permissions.service.js';
 import { getSettings, saveSettings } from '../services/aiCompany/settings.js';
 import { createTask } from '../services/aiCompany/runtime.js';
-import { overview, listTasks, getTask, listBriefs, listApprovals, decideApproval, runNow, retryTask } from '../services/aiCompany/company.service.js';
+import {
+  overview,
+  listTasks,
+  getTask,
+  listBriefs,
+  listApprovals,
+  decideApproval,
+  runNow,
+  retryTask,
+  listProspects,
+  setProspectStatus,
+  listQualification,
+  overrideGrade,
+} from '../services/aiCompany/company.service.js';
 
 // The AI Company page: the CEO, the AI employees, their tasks, approvals and limits. Admins only.
 export const aiCompanyRouter = Router();
@@ -72,8 +85,38 @@ const limitsSchema = z
     autoFixCode: z.boolean(),
     maxCodeFixesPerDay: z.number().int().min(0).max(20),
     ownerWhatsapp: z.string().max(20),
+    leadGenEnabled: z.boolean(),
+    leadGenCities: z.array(z.string().trim().min(1).max(60)).max(20),
+    leadGenNiches: z.array(z.string().trim().min(1).max(60)).max(30),
+    prospectsPerDay: z.number().int().min(0).max(100),
+    leadGenMinScore: z.number().int().min(0).max(100),
+    outreachPerDay: z.number().int().min(0).max(50),
+    leadGenAutoOutreach: z.boolean(),
+    qualMinBudget: z.number().min(0).max(10000000),
+    qualAutoCallLink: z.boolean(),
+    qualMaxAttempts: z.number().int().min(0).max(10),
   })
   .partial();
+
+// ---- Lead Gen ----
+aiCompanyRouter.get('/prospects', asyncHandler(async (req, res) => res.json(await listProspects(org(req), { status: req.query.status }))));
+aiCompanyRouter.post(
+  '/prospects/:id/status',
+  asyncHandler(async (req, res) => {
+    const { status } = z.object({ status: z.enum(['skipped', 'qualified', 'do_not_contact']) }).parse(req.body);
+    res.json({ prospect: await setProspectStatus(org(req), req.params.id, status) });
+  })
+);
+
+// ---- Qualification ----
+aiCompanyRouter.get('/qualification', asyncHandler(async (req, res) => res.json({ leads: await listQualification(org(req)) })));
+aiCompanyRouter.post(
+  '/qualification/:clientId/grade',
+  asyncHandler(async (req, res) => {
+    const { grade } = z.object({ grade: z.enum(['hot', 'warm', 'cold', 'unfit']).nullable() }).parse(req.body);
+    res.json({ lead: await overrideGrade(org(req), req.params.clientId, grade, req.user.email) });
+  })
+);
 
 aiCompanyRouter.put(
   '/settings',
@@ -127,8 +170,8 @@ aiCompanyRouter.get(
   asyncHandler(async (req, res) => {
     const key = String(req.query.key || '');
     if (!/^ai-company\//.test(key) || key.includes('..')) throw new ApiError(400, 'Invalid media key');
-    const { streamObjectToResponse } = await import('../services/storage.service.js');
-    await streamObjectToResponse(key, res, { contentType: /\.mp4$/i.test(key) ? 'video/mp4' : /\.png$/i.test(key) ? 'image/png' : 'application/octet-stream' });
+    const { streamMediaForPlayback } = await import('../services/storage.service.js');
+    await streamMediaForPlayback(key, res, /\.mp4$/i.test(key) ? 'video/mp4' : /\.png$/i.test(key) ? 'image/png' : 'application/octet-stream');
   })
 );
 

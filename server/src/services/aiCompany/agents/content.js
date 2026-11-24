@@ -20,12 +20,13 @@ async function dueItems(orgId, max) {
   return rows;
 }
 
-async function writePost(item, company, brandKit) {
+async function writePost(item, company, brandKit, learnings = '') {
   return ai(
     `You are the content creator at ${company}, a digital marketing agency in Salem, Tamil Nadu.
 Create an Instagram post. Topic: ${item.topic}. Hook / first line: ${item.hook || '(write one)'}. Format: ${item.format || 'post'}. Notes: ${item.caption || ''}
 ${brandKit ? `BRAND: ${JSON.stringify(brandKit)}` : 'Brand: HFA Digital Creations — bold, friendly, local, purple #8206bc.'}
-Rules: Tanglish + simple English; useful and honest; no fake offers, discounts, numbers or guarantees; a soft call to action to message us on WhatsApp.
+${learnings ? `WHAT WORKS ON OUR ACCOUNT (from real results — follow it): ${learnings}
+` : ''}Rules: Tanglish + simple English; useful and honest; no fake offers, discounts, numbers or guarantees; a soft call to action to message us on WhatsApp.
 Return ONLY JSON: {"caption": "the full caption, 3-8 lines, with emojis used sparingly", "hashtags": "8-12 relevant hashtags incl. #Salem", "poster": {"layout": "bold|split|offer", "headline": "max 7 words", "subline": "max 14 words", "bullets": ["up to 3 short points"], "cta": "2-4 words", "badge": "optional, max 3 words, never a fake price or discount"}}`,
     { json: true }
   );
@@ -43,7 +44,7 @@ async function publishToday(_input, ctx) {
   for (const item of items) {
     let brandKit = null;
     if (item.client_id) brandKit = (await query('SELECT brand_kit FROM clients WHERE id = $1', [item.client_id])).rows[0]?.brand_kit || null;
-    const post = await writePost(item, company, brandKit);
+    const post = await writePost(item, company, brandKit, item.client_id ? '' : limits.marketingLearnings);
     let caption = String(post.caption || '').trim();
     const hashtags = String(post.hashtags || '').trim();
 

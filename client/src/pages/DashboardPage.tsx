@@ -27,6 +27,7 @@ import { useAuthStore } from '@/store/auth.store';
 import { toast } from '@/store/toast.store';
 import { useViewAsOrgStore } from '@/store/viewAsOrg.store';
 import { isSuperAdmin, isAdmin } from '@/lib/rbac';
+import { LiveDashboard } from '@/components/dashboard/LiveDashboard';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { AttentionItem } from '@/components/dashboard/AttentionItem';
 import { Card } from '@/components/ui/Card';
@@ -632,8 +633,22 @@ export function DashboardPage() {
   // for that specific org's own dashboard — the same one its real admin
   // would land on, consistent with the sidebar/CRM/Finance/etc. also
   // switching to that org's data while this mode is active.
-  if (isSuperAdmin(user) && viewAsOrgId) return <AdminDashboard organizationId={viewAsOrgId} />;
+  // Admins (and a super admin viewing an organization) get the live command
+  // centre first, with the team / tasks / activity view underneath.
+  if (isSuperAdmin(user) && viewAsOrgId)
+    return (
+      <div className="space-y-8">
+        <LiveDashboard />
+        <AdminDashboard organizationId={viewAsOrgId} showHeading={false} />
+      </div>
+    );
   if (isSuperAdmin(user)) return <SystemDashboard />;
-  if (isAdmin(user)) return <AdminDashboard />;
+  if (isAdmin(user))
+    return (
+      <div className="space-y-8">
+        <LiveDashboard />
+        <AdminDashboard showHeading={false} />
+      </div>
+    );
   return <EmployeeDashboard />;
 }

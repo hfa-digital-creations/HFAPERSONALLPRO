@@ -69,7 +69,7 @@ export function LiveCallScreen({
     setEnded(false);
     setSeconds(0);
     setConnectError(null);
-    const socket = io(`${import.meta.env.VITE_SOCKET_URL}/sales-call`, {
+    const socket = io(`${import.meta.env.VITE_SOCKET_URL || window.location.origin}/sales-call`, {
       auth: { callToken },
       transports: ['websocket'],
     });

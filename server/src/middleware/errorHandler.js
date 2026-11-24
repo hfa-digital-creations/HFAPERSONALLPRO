@@ -35,6 +35,23 @@ export function errorHandler(err, req, res, next) {
     return res.status(502).json({ error: `Meta rejected the request: ${err.message}` });
   }
 
+  // Database rule violations are the user's input, not a server bug: answer
+  // with a clear message instead of "Internal server error" (and don't log
+  // them as app errors). 23505 = duplicate, 23503 = still linked / missing
+  // reference, 22P02 = malformed value such as a bad id.
+  if (err?.code === '23505') {
+    const field = /Key \(([^)]+)\)/.exec(err.detail || '')?.[1]?.replace(/_/g, ' ');
+    return res.status(409).json({ error: `This already exists${field ? ` (same ${field})` : ''}.` });
+  }
+  if (err?.code === '23503') {
+    return res.status(409).json({
+      error: /is still referenced/.test(err.detail || '')
+        ? 'This is still linked to other records, so it can’t be removed yet.'
+        : 'A linked record this refers to doesn’t exist.',
+    });
+  }
+  if (err?.code === '22P02') return res.status(400).json({ error: 'Invalid value in the request (for example a malformed id).' });
+
   console.error('[error]', err);
   // Recorded for Settings → System health and the voice assistant's
   // "any errors?" check (and AI code-fix on request).

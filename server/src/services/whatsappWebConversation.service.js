@@ -154,6 +154,17 @@ export async function handleInboundTurn(chat, clientId) {
     lastMessage.body = await resolveEffectiveBody(lastMessage);
   }
 
+  // Opt-out: "STOP" (or "don't message me") ends all AI messaging to this
+  // number — do-not-contact list, lead marked unfit, chat closed — after
+  // one short confirmation. A prospect replying at all is recorded for Lead Gen.
+  if (lastMessage?.sender_type === 'contact') {
+    const { handleProspectReply } = await import('./aiCompany/optOut.js');
+    if (await handleProspectReply({ organizationId, clientId, chat, text: lastMessage.body })) {
+      await deliverReply(chat, 'Okay, we won’t message you again. Sorry for the disturbance 🙏');
+      return;
+    }
+  }
+
   // Deterministic link-safety pre-check, before any Gemini call — a
   // malicious/unsafe link gets an automatic warning reply, never a
   // normal AI turn that might casually engage with it. Silently skipped

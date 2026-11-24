@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { env } from './env.js';
+import { currentDbOrg, TOUCHES_ISOLATED } from './dbContext.js';
 
 const { Pool } = pg;
 
@@ -17,14 +18,43 @@ pool.on('error', (err) => {
   console.error('[db] unexpected error on idle client', err);
 });
 
+/**
+ * Inside the current transaction: act as the restricted role hfa_app with the
+ * request's organization, so row-level security (migration 100) only exposes
+ * that organization's rows of the isolated tables. Both settings are LOCAL —
+ * they end with the transaction and never leak to the next user of the
+ * pooled connection.
+ */
+async function scopeTransaction(client, orgId) {
+  await client.query('SET LOCAL ROLE hfa_app');
+  await client.query("SELECT set_config('app.org_id', $1, true)", [orgId]);
+}
+
 export async function query(text, params) {
-  return pool.query(text, params);
+  const orgId = currentDbOrg();
+  // Fast path: no organization, or the query doesn't touch an isolated table.
+  if (!orgId || !TOUCHES_ISOLATED.test(text)) return pool.query(text, params);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await scopeTransaction(client, orgId);
+    const result = await client.query(text, params);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 export async function withTransaction(fn) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const orgId = currentDbOrg();
+    if (orgId) await scopeTransaction(client, orgId);
     const result = await fn(client);
     await client.query('COMMIT');
     return result;

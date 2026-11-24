@@ -126,7 +126,7 @@ function formatAuditFindings(lighthouseResult) {
  * Reads the page and its robots.txt/sitemap directly; it can't measure
  * Core Web Vitals, and the report says so.
  */
-async function basicSeoAudit(url, reason) {
+export async function basicSeoAudit(url, reason) {
   const started = Date.now();
   const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(25000), headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HFA-OS-SEO-Audit/1.0)' } });
   const ms = Date.now() - started;

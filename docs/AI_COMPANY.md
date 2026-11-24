@@ -35,6 +35,61 @@ The owner gets every brief in three ways:
 | AI Engineer | check_errors | Has Claude Code fix the top app error (backup, checks, auto-rollback, Undo) | 3 fixes / day, development only |
 | AI Video Editor | edit_reel | Raw upload (Video studio tab) → 9:16 reel, English captions from Tamil/English speech, branded end card, caption, scheduled for publishing | ≤ 3 min video |
 
+### Lead Generation and Sales Qualification (added 24 Nov 2026)
+
+```
+Lead Gen (daily) ─► prospects ─► good fit (score ≥ 55, reachable) ─► CRM lead + first message → Approvals
+                                                                          │ you approve
+                                                                          ▼
+Meta forms / WhatsApp / Lead Gen replies ─► Sales Qualifier (every 15 min, BANT + fit)
+      HOT   → AI call link + deal + draft proposal + alert to you
+      WARM  → AI Sales Executive nurtures; the WhatsApp AI is told what is still unknown
+      COLD  → one polite message, re-checked in 90 days
+      UNFIT → closed, never messaged again
+```
+
+| Agent | Task(s) | What it does |
+|---|---|---|
+| AI Lead Generator | find_prospects (daily, from the CEO plan), lead_gen_report (Mondays) | Rotates through your cities × business types and runs Tavily web searches. For each business it: <br>• runs one more search to find its own website, Instagram and phone <br>• audits its website <br>• scores it 0–100 (a business we can't contact can never pass) <br>• adds good fits to the CRM <br>• drafts an honest first message that links to a free mini-audit page |
+| AI Sales Qualifier | qualify_leads (every 15 min), calibrate_qualification (Mondays) | Grades each lead on Budget, Authority, Need, Timeline and Fit, using the CRM record, WhatsApp chat and sales calls. It routes the lead by grade, asks one missing question when a chat has gone quiet (at most 3 times), and learns weekly from leads won or lost |
+
+- **Opt-out:** a reply of "STOP", "don't message me" or "message anupatheenga" adds the number to the do-not-contact list, marks the lead unfit and closes the chat. No AI agent can message that number again.
+- **Mini-audit page:** `/api/public/audit/<token>`, public, served through ngrok.
+- **Tavily usage:** each prospect costs about 1–2 searches, plus 3 per city/niche pair. The default is 15 prospects a day, which keeps the agent within Tavily's free 1,000 searches a month.
+- **Files:**
+  - migration `096_lead_gen_qualification.sql`
+  - agents `leadGen.js` and `qualifier.js`
+  - `optOut.js` and `publicAudit.js`
+  - tabs Lead Gen and Qualification
+  - voice tools `find_prospects`, `show_prospects`, `show_qualified_leads` and `set_lead_grade`
+
+### Department agents and menus (added 24 Nov 2026)
+
+| Agent / menu | Runs | What it does by itself |
+|---|---|---|
+| AI Finance Manager (Finance) | daily, plus a weekly report on Mondays and a monthly report on the 1st | Marks overdue invoices, reconciles payments to invoices, categorises "other" expenses, takes a cash snapshot. Alerts you on negative cash forecast, money owed 60+ days, unusual spend or one client making up most revenue. The CFO report covers profit and loss, GST collected, receivables aging, a 30-day forecast, the pipeline and actions. It never moves money. |
+| AI Project Manager (Projects) | daily, plus on demand | Turns a plain-language brief into a project: phases, tasks with dates inside the deadline and estimates, assigned by workload. Daily it assigns unassigned tasks, checks progress against time used (on track / at risk / late) and flags overdue and stalled tasks. |
+| AI Marketing Manager (Growth Hub → Marketing) | Mondays, plus on demand | Reads real Instagram likes and comments, the content pipeline and ads, then saves lessons ("reels get about 8× the engagement of images") that the Content agent follows in every post. Makes sure every active client has the next month planned. |
+| AI CRM Manager (CRM, default tab) | daily | Closes deals as won when the client pays (the client becomes active and onboarding starts) or lost when the lead opts out, is unfit or has been silent 60+ days. Gives hot and warm leads a deal and every lead an owner. Flags stalled deals and duplicate contacts. |
+| AI Automation Engineer (Automation, default tab; the n8n tab is removed) | daily, plus weekly suggestions | Builds automations from plain words. Closes stuck runs, explains failures in plain words, retries temporary failures and pauses automations that keep failing. Suggests new automations through Approvals. |
+| Growth Hub | — | Marketing, Research, Analytics and Knowledge in one menu (`/growth?section=…`). Old links redirect there. |
+| Live Dashboard | refreshes every 30 s | Real calculated numbers from all of the above, plus a "Needs your attention" list. |
+
+### Sales Caller (updated 24 Nov 2026)
+
+- **Sending:** client call links are sent automatically from the CRM's connected WhatsApp (with a Resend button). There is no `wa.me` link any more.
+- **Public link:** the link uses the public address. The server serves the app there (`client/dist-public`, built with `npm run build:public` in `client/`), so it opens on the client's phone. Re-run `npm run build:public` after changing client code.
+- **Recording:** every call is recorded in stereo (client left, AI agent right). It is checkpointed to disk every 15 seconds; if the server restarts mid-call, the recording and the call are recovered on startup. Summaries that fail because Gemini is busy are retried automatically.
+
+### Organization isolation for HR, recruitment, assets and expenses (24 Nov 2026)
+
+Migration `100_hr_tenant_isolation.sql` covers 29 tables. Each table now has `organization_id`, filled automatically on insert, and Postgres row-level security policies. Isolation is enforced by the database, not by individual queries:
+- `config/dbContext.js` holds the organization each request acts for. `requireAuth` sets it, and so does the assistant's `runWithToolContext`.
+- `config/db.js` runs queries that touch those tables inside a transaction as the restricted role `hfa_app`, with `app.org_id` set. Other queries run unchanged.
+- Built-in defaults (employment types, leave types, salary components, shifts) are shared: every organization can read them, none can change them.
+- Requests with no organization (the super admin platform view, background jobs) see everything, as before.
+- Tested with a second organization: 24 of 24 checks passed.
+
 ## Safety rules
 
 - **Master switch** and **Dry run** are in AI Company → Settings. In dry run the AI drafts everything but sends, posts and spends nothing.

@@ -15,6 +15,8 @@ async function staleLeads(orgId, days) {
             EXISTS (SELECT 1 FROM sales_calls s WHERE s.client_id = c.id) AS had_call
      FROM clients c
      WHERE c.organization_id = $1 AND c.deleted_at IS NULL AND c.status = 'lead' AND c.phone IS NOT NULL AND c.phone <> ''
+       AND COALESCE(c.qualification_grade, 'warm') NOT IN ('cold', 'unfit')
+       AND NOT EXISTS (SELECT 1 FROM lead_prospects lp WHERE lp.client_id = c.id AND lp.status IN ('qualified', 'skipped'))
        AND COALESCE((SELECT max(created_at) FROM client_activities a WHERE a.client_id = c.id), c.created_at) < now() - ($2 || ' days')::interval
      ORDER BY last_touch ASC LIMIT 25`,
     [orgId, String(days)]
@@ -32,13 +34,13 @@ async function nurtureLeads(_input, ctx) {
   for (const lead of leads) {
     const daysQuiet = Math.floor((Date.now() - new Date(lead.last_touch).getTime()) / 86400e3);
     // A call link only works for the lead if the app is on a public address.
-    const publicApp = !/localhost|127\.0\.0\.1/.test(env.clientUrl);
+    const publicApp = (await import('../../salesCaller.service.js')).callLinkBase().isPublic;
     const offerCall = publicApp && daysQuiet >= limits.callLinkAfterDays && !lead.had_call;
     let callLink = null;
     if (offerCall && !ctx.dryRun) {
       const { createSalesCall } = await import('../../salesCaller.service.js');
       const call = await createSalesCall({ organizationId, clientId: lead.id, createdBy: null, mode: 'web_link', objective: 'Follow up a quiet lead and book a meeting' });
-      callLink = `${env.clientUrl.replace(/\/$/, '')}/call/${call.link_token}`;
+      callLink = (await import('../../salesCaller.service.js')).callLinkFor(call.link_token);
     } else if (offerCall) callLink = '[call link]';
 
     const text = await ai(

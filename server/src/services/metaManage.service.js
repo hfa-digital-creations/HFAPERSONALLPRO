@@ -20,11 +20,26 @@ export async function graph(path, { method = 'GET', params = {}, token }) {
   }
   body.set('access_token', token);
   const url = method === 'GET' ? `${GRAPH()}${path}${path.includes('?') ? '&' : '?'}${body}` : `${GRAPH()}${path}`;
-  const res = await fetch(url, {
-    method,
-    ...(method === 'GET' ? {} : { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body }),
-    signal: AbortSignal.timeout(30000),
-  });
+  // A dropped connection ("fetch failed") is retried once for reads; writes are
+  // never retried (they might have reached Meta). Either way the user gets a
+  // clear message instead of "Internal server error".
+  let res;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      res = await fetch(url, {
+        method,
+        ...(method === 'GET' ? {} : { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body }),
+        signal: AbortSignal.timeout(30000),
+      });
+      break;
+    } catch (err) {
+      if (method === 'GET' && attempt < 2) {
+        await new Promise((r) => setTimeout(r, 1500));
+        continue;
+      }
+      throw new MetaApiError(`could not reach Meta (${err.name === 'TimeoutError' ? 'timed out' : 'internet connection problem'}) — please try again.`, {});
+    }
+  }
   const data = await res.json();
   if (!res.ok || data.error) {
     const e = data.error || {};

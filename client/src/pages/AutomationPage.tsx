@@ -9,7 +9,7 @@ import { confirmAction } from '@/store/confirm.store';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { WorkflowEditor, fieldCls, type Catalog, type WorkflowDraft } from '@/components/automation/WorkflowEditor';
-import { N8nAutomationTab } from '@/components/automation/N8nAutomationTab';
+import { AiAutomationPanel } from '@/components/automation/AiAutomationPanel';
 
 interface Workflow extends WorkflowDraft {
   id: string;
@@ -32,9 +32,9 @@ interface Run {
 }
 
 const TABS = [
+  { key: 'ai', label: 'AI Automation Engineer' },
   { key: 'workflows', label: 'Workflows' },
   { key: 'runs', label: 'Run history' },
-  { key: 'n8n', label: 'n8n (advanced)' },
 ] as const;
 
 const EMPTY: WorkflowDraft = { name: '', trigger_type: 'event', trigger_event: 'lead.created', conditions: [], steps: [] };
@@ -309,7 +309,7 @@ function RunsTab() {
 
 export function AutomationPage() {
   const qc = useQueryClient();
-  const [tab, setTab] = useUrlTab<(typeof TABS)[number]['key']>(TABS.map((t) => t.key), 'workflows');
+  const [tab, setTab] = useUrlTab<(typeof TABS)[number]['key']>(TABS.map((t) => t.key), 'ai');
   const [editing, setEditing] = useState<WorkflowDraft | null>(null);
   const { data: catalog, error } = useQuery<Catalog>({
     queryKey: ['automation-catalog'],
@@ -337,8 +337,8 @@ export function AutomationPage() {
         ))}
       </div>
 
-      {tab === 'n8n' ? (
-        <N8nAutomationTab />
+      {tab === 'ai' ? (
+        <AiAutomationPanel onCreated={() => qc.invalidateQueries({ queryKey: ['workflows'] })} />
       ) : error ? (
         <Card className="p-5 text-sm text-slate-400">Workflows are available to admins. Pick an organization first if you're a super admin.</Card>
       ) : !catalog ? (

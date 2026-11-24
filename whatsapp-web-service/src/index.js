@@ -49,15 +49,41 @@ const sessionState = new Map(); // accountId -> 'initializing' | 'qr_pending' | 
 const sessionPhoneNumber = new Map(); // accountId -> phoneNumber | undefined
 const STARTUP_TIMEOUT_MS = 90_000;
 
+// Confirmed live: while the main server restarts (a deploy, or node --watch
+// in development) every forwarded event failed with "fetch failed" and the
+// inbound client message was simply lost. Now retried with back-off for up
+// to ~2 minutes when the main server is unreachable or answers 5xx. Safe to
+// retry: inbound messages are de-duplicated on wa_message_id server-side.
+const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000, 30000, 60000];
+
 async function callMainApi(path, body) {
-  const res = await fetch(`${MAIN_API_URL}/internal/whatsapp-web${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-api-key': SERVICE_API_KEY },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    console.error(`[whatsapp-web-service] main API call ${path} failed (${res.status}):`, text);
+  for (let attempt = 0; ; attempt++) {
+    let res;
+    try {
+      res = await fetch(`${MAIN_API_URL}/internal/whatsapp-web${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': SERVICE_API_KEY },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(60000),
+      });
+    } catch (err) {
+      res = null;
+      if (attempt >= RETRY_DELAYS_MS.length) throw err;
+    }
+    if (res && res.ok) {
+      if (attempt > 0) console.log(`[whatsapp-web-service] main API call ${path} delivered after ${attempt} retr${attempt === 1 ? 'y' : 'ies'}`);
+      return;
+    }
+    if (res && res.status < 500) {
+      const text = await res.text().catch(() => '');
+      console.error(`[whatsapp-web-service] main API call ${path} failed (${res.status}):`, text);
+      return; // a 4xx won't fix itself by retrying
+    }
+    if (attempt >= RETRY_DELAYS_MS.length) {
+      console.error(`[whatsapp-web-service] main API call ${path} failed after ${attempt} retries (${res ? res.status : 'unreachable'})`);
+      return;
+    }
+    await new Promise((r) => setTimeout(r, RETRY_DELAYS_MS[attempt]));
   }
 }
 

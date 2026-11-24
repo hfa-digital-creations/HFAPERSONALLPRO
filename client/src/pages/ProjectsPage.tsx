@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { Plus, Trash2 } from 'lucide-react';
 import { api } from '@/lib/api';
+import { AiProjectPanel } from '@/components/projects/AiProjectPanel';
 import { confirmAction } from '@/store/confirm.store';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -136,6 +137,8 @@ export function ProjectsPage() {
           <Plus size={16} /> New Project
         </Button>
       </div>
+
+      <AiProjectPanel clients={clientsData?.clients ?? []} />
 
       {showForm && (
         <Card>

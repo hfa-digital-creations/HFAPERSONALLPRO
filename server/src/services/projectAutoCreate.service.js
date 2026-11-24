@@ -245,10 +245,17 @@ export async function createProjectFromPaidInvoice(invoice) {
   if (deliverables.length > 0) descriptionParts.push(`What's included:\n${deliverables.map((d) => `- ${d}`).join('\n')}`);
 
   const { rows: projectRows } = await query(
-    `INSERT INTO projects (client_id, name, description, status, budget, start_date)
-     VALUES ($1, $2, $3, 'active', $4, CURRENT_DATE)
+    // organization_id: without it the project was invisible on the (organization-scoped) Projects page.
+    `INSERT INTO projects (organization_id, client_id, name, description, status, budget, start_date, ai_analysis_status)
+     VALUES ($5, $1, $2, $3, 'active', $4, CURRENT_DATE, 'processing')
      RETURNING *`,
-    [invoice.client_id, `${clientName ? `${clientName} — ` : ''}${invoice.invoice_number}`, descriptionParts.join('\n\n'), invoice.total_amount]
+    [
+      invoice.client_id,
+      `${clientName ? `${clientName} — ` : ''}${invoice.invoice_number}`,
+      descriptionParts.join('\n\n'),
+      invoice.total_amount,
+      invoice.organization_id || (await resolveInvoiceOrg(invoice)),
+    ]
   );
   const project = projectRows[0];
 
@@ -263,6 +270,21 @@ export async function createProjectFromPaidInvoice(invoice) {
     sprintIds.push(rows[0].id);
   }
 
+  // Linked straight away; the AI task planning (can take minutes when the AI
+  // service is busy) runs in the background so marking an invoice paid is instant.
+  await query(`UPDATE invoices SET project_id = $2, updated_at = now() WHERE id = $1`, [invoice.id, project.id]);
+  planProjectInBackground({ invoice, project, clientName, deliverables, sprintPlans, sprintIds, totalWeeks }).catch((err) =>
+    console.error('[project-auto-create] background planning failed:', err.message)
+  );
+  return project;
+}
+
+async function resolveInvoiceOrg(invoice) {
+  const { rows } = await query('SELECT organization_id FROM clients WHERE id = $1', [invoice.client_id]);
+  return rows[0]?.organization_id || null;
+}
+
+async function planProjectInBackground({ invoice, project, clientName, deliverables, sprintPlans, sprintIds, totalWeeks }) {
   const items = Array.isArray(invoice.items) ? invoice.items : [];
   const { epics, dailyTaskCount, error } = await createEpicsAndDailyPlan({
     projectId: project.id,
@@ -284,9 +306,11 @@ export async function createProjectFromPaidInvoice(invoice) {
     analysisStatus === 'failed' ? error : null,
   ]);
 
-  await query(`UPDATE invoices SET project_id = $2, updated_at = now() WHERE id = $1`, [invoice.id, project.id]);
-
-  const { rows: ownerRows } = await query(`SELECT id FROM users WHERE role IN ('super_admin', 'owner', 'admin') AND is_active = true`);
+  // Only this organization's admins (plus platform super admins).
+  const { rows: ownerRows } = await query(
+    `SELECT id FROM users WHERE is_active = true AND (role IN ('super_admin', 'owner') OR (role = 'admin' AND organization_id = $1))`,
+    [project.organization_id]
+  );
   await Promise.all(
     ownerRows.map((u) =>
       notifyUser(u.id, {
@@ -299,8 +323,6 @@ export async function createProjectFromPaidInvoice(invoice) {
       })
     )
   );
-
-  return project;
 }
 
 // Retries ONLY the AI day-by-day task planning step — never recreates

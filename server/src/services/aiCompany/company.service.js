@@ -72,6 +72,16 @@ async function execute(approval) {
     await setBudget(p.adAccountId, p.objectId, { daily: p.daily });
     return `Daily budget set to ₹${p.daily}.`;
   }
+  if (approval.kind === 'lead_outreach') {
+    const { sendOutreach } = await import('./agents/leadGen.js');
+    return sendOutreach(approval.organization_id, p.prospectId);
+  }
+  if (approval.kind === 'automation_create') {
+    const { saveWorkflow } = await import('../../controllers/workflows.controller.js');
+    const { ownerUserId } = await import('./helpers.js');
+    const wf = await saveWorkflow(approval.organization_id, p.draft, await ownerUserId(approval.organization_id), true);
+    return `Automation "${wf.name}" created and switched on.`;
+  }
   if (approval.kind === 'task') {
     await createTask({ organizationId: approval.organization_id, ...p, createdBy: 'owner' });
     return 'Task queued.';
@@ -105,5 +115,60 @@ export async function retryTask(organizationId, id) {
     [id, organizationId]
   );
   if (!rows[0]) throw new ApiError(409, 'Only a failed or skipped task can be retried.');
+  return rows[0];
+}
+
+// ---------- Lead Gen + Qualification ----------
+
+export async function listProspects(organizationId, { status } = {}) {
+  const { rows } = await query(
+    `SELECT p.id, p.business_name, p.category, p.city, p.website, p.instagram, p.phone, p.source_url, p.audit, p.gaps, p.services, p.score,
+            p.status, p.client_id, p.outreach_text, p.public_token, p.contacted_at, p.created_at,
+            (SELECT a.id FROM ai_approvals a WHERE a.kind = 'lead_outreach' AND a.status = 'pending' AND a.payload->>'prospectId' = p.id::text LIMIT 1) AS approval_id
+     FROM lead_prospects p WHERE p.organization_id = $1 AND ($2::text IS NULL OR p.status = $2)
+     ORDER BY p.created_at DESC, p.score DESC LIMIT 200`,
+    [organizationId, status || null]
+  );
+  const { rows: stats } = await query(
+    `SELECT count(*)::int AS total, count(*) FILTER (WHERE status <> 'skipped')::int AS qualified, count(*) FILTER (WHERE contacted_at IS NOT NULL)::int AS contacted,
+            count(*) FILTER (WHERE status IN ('replied', 'converted'))::int AS replied, count(*) FILTER (WHERE created_at > now() - interval '1 day')::int AS today
+     FROM lead_prospects WHERE organization_id = $1`,
+    [organizationId]
+  );
+  return { prospects: rows, stats: stats[0] };
+}
+
+export async function setProspectStatus(organizationId, id, status) {
+  if (!['skipped', 'qualified', 'do_not_contact'].includes(status)) throw new ApiError(400, 'Invalid status');
+  const { rows } = await query(`UPDATE lead_prospects SET status = $3 WHERE id = $1 AND organization_id = $2 RETURNING *`, [id, organizationId, status]);
+  if (!rows[0]) throw new ApiError(404, 'Prospect not found');
+  if (status !== 'qualified') await query(`UPDATE ai_approvals SET status = 'rejected', decided_at = now() WHERE status = 'pending' AND kind = 'lead_outreach' AND payload->>'prospectId' = $1`, [id]);
+  if (status === 'do_not_contact' && rows[0].phone)
+    await query(`INSERT INTO do_not_contact (organization_id, phone, reason) VALUES ($1, $2, 'Marked by owner')`, [organizationId, rows[0].phone]);
+  return rows[0];
+}
+
+export async function listQualification(organizationId) {
+  const { rows } = await query(
+    `SELECT c.id, c.name, c.company, c.phone, c.city, c.source, c.budget, c.qualification, c.qualification_grade AS grade, c.qualification_score AS score,
+            c.qualification_reason AS reason, c.qualification_attempts AS attempts, c.qualification_override AS override, c.qualified_at, c.created_at
+     FROM clients c WHERE c.organization_id = $1 AND c.deleted_at IS NULL AND c.status = 'lead'
+     ORDER BY CASE c.qualification_grade WHEN 'hot' THEN 0 WHEN 'warm' THEN 1 WHEN 'cold' THEN 2 WHEN 'unfit' THEN 3 ELSE 4 END, c.qualification_score DESC NULLS LAST, c.created_at DESC
+     LIMIT 300`,
+    [organizationId]
+  );
+  return rows;
+}
+
+/** Owner override: fixes the grade (the AI won't change it again). null = let the AI decide again. */
+export async function overrideGrade(organizationId, clientId, grade, userName) {
+  if (grade !== null && !['hot', 'warm', 'cold', 'unfit'].includes(grade)) throw new ApiError(400, 'Invalid grade');
+  const { rows } = await query(
+    `UPDATE clients SET qualification_grade = COALESCE($3, qualification_grade), qualification_override = ($3 IS NOT NULL),
+            qualification_reason = CASE WHEN $3 IS NULL THEN qualification_reason ELSE 'Set by ' || $4 END, qualified_at = CASE WHEN $3 IS NULL THEN NULL ELSE now() END
+     WHERE id = $1 AND organization_id = $2 RETURNING id, qualification_grade`,
+    [clientId, organizationId, grade, userName || 'owner']
+  );
+  if (!rows[0]) throw new ApiError(404, 'Lead not found');
   return rows[0];
 }

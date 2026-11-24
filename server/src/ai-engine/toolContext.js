@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { query } from '../config/db.js';
+import { runWithDbOrg } from '../config/dbContext.js';
 
 // Which organization an AI tool call is acting for. Set once around every
 // tool invocation (chat orchestrator + live voice) from the calling user,
@@ -17,7 +18,7 @@ export async function runWithToolContext(userId, fn) {
     // (same as the REST API's unscoped default).
     unscoped: !user?.organization_id && ['super_admin', 'owner'].includes(user?.role),
   };
-  return storage.run(ctx, fn);
+  return storage.run(ctx, () => runWithDbOrg(ctx.organizationId, fn));
 }
 
 export function currentOrgId() {

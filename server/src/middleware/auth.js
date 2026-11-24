@@ -1,6 +1,7 @@
 import { verifyAccessToken } from '../services/token.service.js';
 import { isFeatureEnabledForUser } from '../services/featureAccess.service.js';
 import { ApiError } from '../utils/apiError.js';
+import { runWithDbOrg } from '../config/dbContext.js';
 
 export function requireAuth(req, res, next) {
   const header = req.headers.authorization;
@@ -12,7 +13,11 @@ export function requireAuth(req, res, next) {
   try {
     const payload = verifyAccessToken(token);
     req.user = { id: payload.sub, role: payload.role, email: payload.email, organizationId: payload.organizationId ?? null };
-    next();
+    // The organization this request acts for — the database enforces it on the
+    // organization-isolated tables (see config/dbContext.js, migration 100).
+    // A super admin acts for an organization only while "viewing as" it.
+    const orgId = ['super_admin', 'owner'].includes(payload.role) ? req.headers['x-view-as-organization'] || null : req.user.organizationId; // same rule as getEffectiveOrganizationId()
+    runWithDbOrg(orgId, () => next());
   } catch {
     next(new ApiError(401, 'Access token is invalid or expired'));
   }

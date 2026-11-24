@@ -1,4 +1,10 @@
 import crypto from 'node:crypto';
+import path from 'node:path';
+import os from 'node:os';
+import fs, { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { env } from '../config/env.js';
+import { publicBaseUrl } from './publicMedia.service.js';
 import { query } from '../config/db.js';
 import { notifyUser } from './notification.service.js';
 import { searchKnowledge } from './knowledge.service.js';
@@ -240,12 +246,12 @@ async function requestCallHandoff(call, reason) {
 const OUTCOMES = ['converted', 'quotation_sent', 'interested', 'callback', 'not_interested', 'no_conversation'];
 
 /** After a call session ends: duration, an AI summary/outcome, CRM note, and a heads-up to whoever set it up. */
-export async function finishSalesCall(callId, { toolsUsed = [] } = {}) {
+export async function finishSalesCall(callId, { toolsUsed = [], durationSeconds = null, attempt = 1 } = {}) {
   const { rows } = await query('SELECT * FROM sales_calls WHERE id = $1', [callId]);
   const call = rows[0];
   if (!call) return;
   const transcript = Array.isArray(call.transcript) ? call.transcript : [];
-  const duration = call.started_at ? Math.round((Date.now() - new Date(call.started_at).getTime()) / 1000) : 0;
+  const duration = durationSeconds ?? (call.started_at ? Math.round((Date.now() - new Date(call.started_at).getTime()) / 1000) : 0);
 
   let analysis = { summary: 'No conversation took place.', outcome: 'no_conversation', interestScore: 0, nextStep: null };
   const clientSpoke = transcript.some((t) => t.role === 'client' && t.text.trim().length > 2);
@@ -277,8 +283,10 @@ ${text}`,
         commitments: Array.isArray(parsed.commitments) ? parsed.commitments.map(String).slice(0, 20) : [],
       };
     } catch (err) {
-      console.error('[sales-call] summary failed:', err.message);
-      analysis = { summary: 'Call finished — automatic summary failed; see the transcript.', outcome: 'interested', interestScore: null, nextStep: null };
+      console.error(`[sales-call] summary failed (attempt ${attempt}):`, err.message);
+      analysis = { summary: SUMMARY_FAILED, outcome: 'interested', interestScore: null, nextStep: null };
+      // Usually the AI service being busy — try again a few minutes later (recording/transcript are already safe).
+      if (attempt < 4) setTimeout(() => finishSalesCall(callId, { toolsUsed, durationSeconds: duration, attempt: attempt + 1 }).catch(() => {}), attempt * 120000);
     }
   }
 
@@ -328,15 +336,75 @@ ${text}`,
 // ---------- Recording + call document ----------
 
 /** Uploads the mixed call recording (callRecorder.service.js) and links it to the call. */
+// ---------- Recording safety net ----------
+// The recording lives in memory during a call. Every 15 s it's also written
+// to disk, so a server restart / crash mid-call can't lose it: on startup
+// recoverInterruptedCalls() uploads what was captured and closes the call
+// properly (summary + call document from the transcript saved turn by turn).
+const CHECKPOINT_DIR = path.join(os.tmpdir(), 'hfa-call-recordings');
+
+export function checkpointRecording(callId, recorder) {
+  try {
+    const r = recorder?.finish();
+    if (!r) return;
+    fs.mkdirSync(CHECKPOINT_DIR, { recursive: true });
+    fs.writeFileSync(path.join(CHECKPOINT_DIR, `${callId}.wav`), r.wav);
+    fs.writeFileSync(path.join(CHECKPOINT_DIR, `${callId}.json`), JSON.stringify({ seconds: r.seconds, clientSeconds: r.clientSeconds, agentSeconds: r.agentSeconds }));
+  } catch (err) {
+    console.warn('[sales-call] checkpoint failed:', err.message);
+  }
+}
+
+export function clearCheckpoint(callId) {
+  for (const ext of ['wav', 'json']) fs.rmSync(path.join(CHECKPOINT_DIR, `${callId}.${ext}`), { force: true });
+}
+
+/** On startup: any call still "in progress" was cut off by a restart — save what was recorded and close it. */
+export async function recoverInterruptedCalls() {
+  // Summaries that failed (AI busy) and whose retry was lost in a restart: try again.
+  const { rows: unsummarised } = await query(`SELECT id, duration_seconds FROM sales_calls WHERE status = 'completed' AND summary LIKE 'Call finished — automatic summary failed%' AND ended_at > now() - interval '7 days'`);
+  for (const c of unsummarised) await finishSalesCall(c.id, { durationSeconds: c.duration_seconds, attempt: 3 }).catch(() => {});
+  const { rows } = await query(`SELECT id FROM sales_calls WHERE status = 'in_progress'`);
+  for (const { id } of rows) {
+    let seconds = null;
+    try {
+      const wavPath = path.join(CHECKPOINT_DIR, `${id}.wav`);
+      if (fs.existsSync(wavPath)) {
+        const meta = JSON.parse(fs.readFileSync(path.join(CHECKPOINT_DIR, `${id}.json`), 'utf8'));
+        const saved = await storeRecording(id, { wav: fs.readFileSync(wavPath), ...meta });
+        seconds = saved?.seconds ?? null;
+      }
+      await finishSalesCall(id, { durationSeconds: seconds });
+      await query(`UPDATE sales_calls SET summary = COALESCE(summary, '') || $2 WHERE id = $1`, [id, ' (The call was cut off by a server restart; everything up to that point was saved.)']);
+      clearCheckpoint(id);
+      console.log(`[sales-call] recovered interrupted call ${id}${seconds ? ` with ${seconds}s of recording` : ' (no recording captured)'}`);
+    } catch (err) {
+      console.error(`[sales-call] could not recover call ${id}:`, err.message);
+    }
+  }
+}
+
 export async function saveCallRecording(callId, recorder) {
   const result = recorder.finish();
+  const saved = await storeRecording(callId, result);
+  if (saved) clearCheckpoint(callId);
+  return saved;
+}
+
+async function storeRecording(callId, result) {
   if (!result || result.seconds < 1) return null;
   const { uploadBuffer } = await import('./storage.service.js');
   const key = `sales-calls/${callId}-${Date.now()}.wav`;
   await uploadBuffer(key, result.wav, 'audio/wav');
   // A call link can be used more than once; keep the newest recording.
   const { rows } = await query('SELECT recording_key FROM sales_calls WHERE id = $1', [callId]);
-  await query('UPDATE sales_calls SET recording_key = $2, recording_seconds = $3 WHERE id = $1', [callId, key, result.seconds]);
+  await query('UPDATE sales_calls SET recording_key = $2, recording_seconds = $3, recording_client_seconds = $4, recording_agent_seconds = $5 WHERE id = $1', [
+    callId,
+    key,
+    result.seconds,
+    result.clientSeconds ?? null,
+    result.agentSeconds ?? null,
+  ]);
   const previous = rows[0]?.recording_key;
   if (previous && previous !== key) {
     const { deleteObject } = await import('./storage.service.js');
@@ -344,6 +412,8 @@ export async function saveCallRecording(callId, recorder) {
   }
   return { key, seconds: result.seconds };
 }
+
+const SUMMARY_FAILED = 'Call finished — automatic summary failed; see the transcript.';
 
 const OUTCOME_LABEL = {
   converted: 'Converted',
@@ -415,7 +485,7 @@ ${transcript || '_No transcript._'}
       clientId: call.client_id,
       createdBy: call.created_by,
       organizationId: call.organization_id,
-      category: 'sales_call',
+      category: 'other', // the documents table only allows its fixed categories; the title says "Sales call"
       // The embedding covers the summary + key points; the full transcript lives on the call page.
       content: doc.split('## Full transcript')[0].slice(0, 6000),
     }).catch((err) => {
@@ -425,4 +495,21 @@ ${transcript || '_No transcript._'}
     documentId = document?.id || null;
   }
   await query('UPDATE sales_calls SET call_document = $2, document_id = $3 WHERE id = $1', [callId, doc, documentId]);
+}
+
+/**
+ * The link a client opens to talk to the AI sales caller. Uses the public
+ * address (ngrok / real domain) whenever the server is serving the app there,
+ * so it opens on the client's phone; otherwise the local app URL.
+ */
+export function callLinkFor(token) {
+  return `${callLinkBase().base}/call/${token}`;
+}
+
+export function callLinkBase() {
+  const base = publicBaseUrl();
+  const built = existsSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../client/dist-public/index.html'));
+  if (base && built) return { base, isPublic: true };
+  const local = env.clientUrl.replace(/\/$/, '');
+  return { base: local, isPublic: !/localhost|127\.0\.0\.1/.test(local) };
 }

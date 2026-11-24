@@ -6,6 +6,7 @@ import remarkGfm from 'remark-gfm';
 import { AlertTriangle, Bot, CheckCircle2, ImagePlus, Loader2, RefreshCw, Rocket, Sparkles, Wand2 } from 'lucide-react';
 import clsx from 'clsx';
 import { api } from '@/lib/api';
+import { fetchMediaBlob } from '@/lib/mediaBlob';
 import { toast } from '@/store/toast.store';
 import { confirmAction } from '@/store/confirm.store';
 import { Card } from '@/components/ui/Card';
@@ -54,11 +55,10 @@ function AuthMedia({ src, alt, className }: { src: string; alt: string; classNam
   const [media, setMedia] = useState<{ url: string; video: boolean } | null>(null);
   useEffect(() => {
     let u: string | null = null;
-    api
-      .get(src, { responseType: 'blob' })
-      .then((r) => {
-        u = URL.createObjectURL(r.data);
-        setMedia({ url: u, video: String(r.data.type).startsWith('video/') });
+    fetchMediaBlob(src)
+      .then((blob) => {
+        u = URL.createObjectURL(blob);
+        setMedia({ url: u, video: blob.type.startsWith('video/') });
       })
       .catch(() => setMedia(null));
     return () => {

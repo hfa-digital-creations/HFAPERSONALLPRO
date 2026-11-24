@@ -1,0 +1,28 @@
+# DNS records of hfadigitalcreations.com BEFORE moving to Cloudflare (2026-11-24T14:35:07.628Z)
+# After adding the domain to Cloudflare, check every line below exists there.
+A     hfadigitalcreations.com                       147.79.69.213
+A     hfadigitalcreations.com                       91.108.106.7
+AAAA  hfadigitalcreations.com                       2a02:4780:84:7cc7:ba2b:748b:7346:3d3f
+AAAA  hfadigitalcreations.com                       2a02:4780:84:49af:e853:669d:5606:be84
+MX    hfadigitalcreations.com                       10 mx2.hostinger.com
+MX    hfadigitalcreations.com                       5 mx1.hostinger.com
+TXT   hfadigitalcreations.com                       v=spf1 include:_spf.mail.hostinger.com ~all
+CNAME www.hfadigitalcreations.com                   www.hfadigitalcreations.com.cdn.hstgr.net
+A     www.hfadigitalcreations.com                   88.222.222.159
+A     www.hfadigitalcreations.com                   84.32.84.215
+AAAA  www.hfadigitalcreations.com                   2a02:4780:3d:3c71:3a96:c3bc:417c:8433
+AAAA  www.hfadigitalcreations.com                   2a02:4780:20:c180:1a13:155c:9d31:19fa
+A     ftp.hfadigitalcreations.com                   82.180.143.176
+CNAME autodiscover.hfadigitalcreations.com          autodiscover.mail.hostinger.com
+A     autodiscover.hfadigitalcreations.com          34.120.251.119
+AAAA  autodiscover.hfadigitalcreations.com          2600:1901:0:510c::
+CNAME autoconfig.hfadigitalcreations.com            autoconfig.mail.hostinger.com
+A     autoconfig.hfadigitalcreations.com            34.120.251.119
+AAAA  autoconfig.hfadigitalcreations.com            2600:1901:0:510c::
+TXT   _dmarc.hfadigitalcreations.com                v=DMARC1; p=none
+CNAME hostingermail-a._domainkey.hfadigitalcreations.comhostingermail-a.dkim.mail.hostinger.com
+TXT   hostingermail-a._domainkey.hfadigitalcreations.comv=DKIM1;k=rsa;p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAs+RijpkYCOFcf5HdHXcwSJJdaqCIf9jyybiM8GFNhzhQMYKXmKGefVdmAIaqcKstjtkCMktZRl6uqrd+gnAsslRoEOtfBbWuqtL/1NRovLakhLngQQChKrJQ1EIgbBBtQyJVN3+m/d6Bzq/xSJKqZjyX2LYwJArwZSpp3JoKp0X7JrzYSXCH312/WSv8htE/cHZ+K7PYJYRmu2CzeNUhh/pJr7liC6nrvWmJCfRAov5g8lAJPR9dKH/EvtCBiMk+sC8fv8395CEmQaOHMj54XCH9fYYHx9qxK4IfsbnvN3jYv+Rel6nSgluaapSwEll0Rl+YBY71bieyV0ZY2lrJ2wIDAQAB
+CNAME hostingermail-b._domainkey.hfadigitalcreations.comhostingermail-b.dkim.mail.hostinger.com
+TXT   hostingermail-b._domainkey.hfadigitalcreations.comv=DKIM1;p=
+CNAME hostingermail-c._domainkey.hfadigitalcreations.comhostingermail-c.dkim.mail.hostinger.com
+TXT   hostingermail-c._domainkey.hfadigitalcreations.comv=DKIM1;p=

@@ -1,5 +1,7 @@
 /**
- * Records one AI sales call as a single mono 16 kHz WAV with both voices.
+ * Records one AI sales call — BOTH sides — as a 16 kHz stereo WAV:
+ * left channel = the client, right channel = the AI agent. Played normally
+ * you hear the whole conversation; each side can also be checked on its own.
  *
  * - Client mic audio (PCM16 16 kHz) arrives in real time, so each chunk is
  *   placed at its arrival time.
@@ -32,7 +34,7 @@ function resample24to16(input) {
   return out;
 }
 
-function wavFromInt16(samples, rate = RATE) {
+function wavFromInt16(samples, rate = RATE, channels = 1) {
   const header = Buffer.alloc(44);
   const dataBytes = samples.length * 2;
   header.write('RIFF', 0);
@@ -41,10 +43,10 @@ function wavFromInt16(samples, rate = RATE) {
   header.write('fmt ', 12);
   header.writeUInt32LE(16, 16);
   header.writeUInt16LE(1, 20); // PCM
-  header.writeUInt16LE(1, 22); // mono
+  header.writeUInt16LE(channels, 22);
   header.writeUInt32LE(rate, 24);
-  header.writeUInt32LE(rate * 2, 28);
-  header.writeUInt16LE(2, 32);
+  header.writeUInt32LE(rate * 2 * channels, 28); // byte rate
+  header.writeUInt16LE(2 * channels, 32); // block align
   header.writeUInt16LE(16, 34);
   header.write('data', 36);
   header.writeUInt32LE(dataBytes, 40);
@@ -80,19 +82,32 @@ export function createCallRecorder() {
         .map((s) => (s.at + s.pcm.length > n ? { at: s.at, pcm: s.pcm.subarray(0, n - s.at) } : s));
       agentCursor = n;
     },
-    /** Mixed WAV of the whole call, or null if nothing was captured. */
+    /** How much of each side was captured (seconds), for checks and the call record. */
+    stats() {
+      const secs = (segs) => Math.round(segs.reduce((n, s) => n + s.pcm.length, 0) / RATE);
+      return { clientSeconds: secs(clientSegs), agentSeconds: secs(agentSegs) };
+    },
+    /** Stereo WAV of the whole call (L = client, R = AI agent), or null if nothing was captured. */
     finish() {
       const segs = [...clientSegs, ...agentSegs];
       if (!segs.length) return null;
-      const total = Math.min(MAX_SECONDS * RATE, Math.max(...segs.map((s) => s.at + s.pcm.length)));
-      const mix = new Int32Array(total);
-      for (const s of segs) {
-        const end = Math.min(total, s.at + s.pcm.length);
-        for (let i = s.at; i < end; i++) mix[i] += s.pcm[i - s.at];
-      }
-      const out = new Int16Array(total);
-      for (let i = 0; i < total; i++) out[i] = Math.max(-32768, Math.min(32767, mix[i]));
-      return { wav: wavFromInt16(out), seconds: Math.round(total / RATE) };
+      // Skip the silence while the AI was still connecting (keep 0.3 s of lead-in).
+      const start = Math.max(0, Math.min(...segs.map((s) => s.at)) - Math.round(0.3 * RATE));
+      const total = Math.min(MAX_SECONDS * RATE, Math.max(...segs.map((s) => s.at + s.pcm.length)) - start);
+      const out = new Int16Array(total * 2);
+      const lay = (list, channel) => {
+        for (const s of list) {
+          const from = s.at - start;
+          const end = Math.min(total, from + s.pcm.length);
+          for (let i = Math.max(0, from); i < end; i++) {
+            const k = i * 2 + channel;
+            out[k] = Math.max(-32768, Math.min(32767, out[k] + s.pcm[i - from]));
+          }
+        }
+      };
+      lay(clientSegs, 0);
+      lay(agentSegs, 1);
+      return { wav: wavFromInt16(out, RATE, 2), seconds: Math.round(total / RATE), ...this.stats() };
     },
   };
 }

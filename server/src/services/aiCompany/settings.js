@@ -25,6 +25,21 @@ export const DEFAULT_LIMITS = {
   // Engineering
   autoFixCode: true,
   maxCodeFixesPerDay: 3,
+  // Lead generation
+  leadGenEnabled: true,
+  leadGenCities: ['Salem', 'Erode', 'Namakkal'],
+  leadGenNiches: ['bakery', 'clinic', 'textile shop', 'real estate', 'restaurant'],
+  prospectsPerDay: 15, // each prospect costs ~1-2 Tavily searches (free plan: 1,000/month)
+  leadGenMinScore: 55, // prospects at/above this become CRM leads
+  outreachPerDay: 10,
+  leadGenAutoOutreach: false, // false = every first message waits in Approvals
+  // Sales qualification
+  qualMinBudget: 8000, // ₹/month a lead must be able to spend to be "hot"
+  qualAutoCallLink: true, // send hot leads the AI sales-call link automatically
+  qualMaxAttempts: 3, // qualifying questions the AI may send to a quiet lead
+  qualLearnings: '', // written by the weekly calibration
+  // Marketing
+  marketingLearnings: '', // written by the weekly marketing review; the content creator follows them
   // Owner
   ownerWhatsapp: '', // CEO brief also goes here on WhatsApp, if set
 };

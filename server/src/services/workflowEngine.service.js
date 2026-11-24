@@ -302,7 +302,7 @@ async function executeStep(step, ctx, workflow, { dry }) {
         mode: 'web_link',
         objective: r(c.objective) || null,
       });
-      const link = `${env.clientUrl.replace(/\/$/, '')}/call/${call.link_token}`;
+      const link = (await import('./salesCaller.service.js')).callLinkFor(call.link_token);
       ctx.call = { link };
       const message = render(c.message || 'Hi {{client.name}}, tap to talk to us now: {{call.link}}', ctx);
       const wa = await import('./whatsappWeb.service.js');

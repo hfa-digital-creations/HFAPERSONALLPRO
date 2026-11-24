@@ -229,7 +229,7 @@ export function ClientDetailPage() {
 
   return (
     <div className="space-y-6">
-      <Link to="/crm" className="flex items-center gap-1 text-sm text-slate-500 hover:text-slate-300">
+      <Link to="/crm?tab=contacts" className="flex items-center gap-1 text-sm text-slate-500 hover:text-slate-300">
         <ArrowLeft size={14} /> Back to CRM
       </Link>
 

@@ -6,6 +6,15 @@ import cookieParser from 'cookie-parser';
 import { env } from './config/env.js';
 import { apiRouter } from './routes/index.js';
 import { notFoundHandler, errorHandler } from './middleware/errorHandler.js';
+import path from 'node:path';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { publicBaseUrl } from './services/publicMedia.service.js';
+
+// The app build the server itself serves on its public address (ngrok / a
+// real domain), so links sent to clients — e.g. AI sales-call links — open on
+// their phones. Built by `npm run build:public` in client/ (same-origin API).
+const PUBLIC_APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../client/dist-public');
 
 // Created once and passed in (not built inside createApp()) — index.js
 // needs this exact same instance to wire server.on('upgrade', ...) on
@@ -33,9 +42,30 @@ export function createApp(n8nProxyMiddleware) {
     next();
   });
 
-  app.use(helmet());
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          // blob: — the call screen loads its microphone AudioWorklet from a blob URL.
+          scriptSrc: ["'self'", 'blob:'],
+          styleSrc: ["'self'", 'https:', "'unsafe-inline'"],
+          fontSrc: ["'self'", 'https:', 'data:'],
+          imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+          mediaSrc: ["'self'", 'blob:', 'data:'],
+          connectSrc: ["'self'", 'ws:', 'wss:'],
+          workerSrc: ["'self'", 'blob:'],
+          objectSrc: ["'none'"],
+          frameAncestors: ["'self'"],
+        },
+      },
+    })
+  );
 
   const allowedOrigins = [env.clientUrl];
+  // The app served on the public address calls the API from that origin.
+  const publicOrigin = publicBaseUrl();
+  if (publicOrigin) allowedOrigins.push(publicOrigin);
   if (env.nodeEnv === 'development') {
     allowedOrigins.push('http://localhost:5173', 'http://localhost:5174', 'http://localhost:5175');
   }
@@ -50,6 +80,9 @@ export function createApp(n8nProxyMiddleware) {
         }
       },
       credentials: true,
+      // In-page media (call recordings, reels) is sent as plain binary so
+      // download managers like IDM don't hijack it; the real type rides here.
+      exposedHeaders: ['X-Media-Type'],
     })
   );
   // `verify` stashes the exact raw bytes onto req.rawBody alongside the
@@ -61,6 +94,12 @@ export function createApp(n8nProxyMiddleware) {
   app.use(morgan(env.nodeEnv === 'development' ? 'dev' : 'combined'));
 
   app.use('/api', apiRouter);
+
+  // Public app (see PUBLIC_APP_DIR): static files, then any other page path → index.html.
+  if (existsSync(path.join(PUBLIC_APP_DIR, 'index.html'))) {
+    app.use(express.static(PUBLIC_APP_DIR, { index: false, maxAge: '1h' }));
+    app.get(/^\/(?!api\/|socket\.io\/).*/, (req, res) => res.sendFile(path.join(PUBLIC_APP_DIR, 'index.html')));
+  }
 
   app.use(notFoundHandler);
   app.use(errorHandler);

@@ -100,7 +100,7 @@ export const growthTools = [
       const client = await findClient(args.clientName);
       const { createSalesCall } = await import('../../services/salesCaller.service.js');
       const call = await createSalesCall({ organizationId, clientId: client.id, createdBy: ctx.userId, mode: 'web_link', objective: args.objective || null });
-      const link = `${env.clientUrl.replace(/\/$/, '')}/call/${call.link_token}`;
+      const link = (await import('../../services/salesCaller.service.js')).callLinkFor(call.link_token);
       return {
         content: `Call link for ${client.name} is ready (valid 7 days). Send it from the Sales Caller page — there's a one-tap WhatsApp button.`,
         meta: { navigate: '/sales-caller', link },

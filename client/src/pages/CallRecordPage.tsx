@@ -5,6 +5,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { ArrowLeft, Download, FileText, Loader2, Printer } from 'lucide-react';
 import { api } from '@/lib/api';
+import { fetchMediaBlob } from '@/lib/mediaBlob';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 
@@ -15,6 +16,8 @@ interface CallDetail {
   client_name: string | null;
   recording_key: string | null;
   recording_seconds: number | null;
+  recording_client_seconds?: number | null;
+  recording_agent_seconds?: number | null;
   call_document: string | null;
   summary: string | null;
   created_at: string;
@@ -45,11 +48,10 @@ export function CallRecordPage() {
   useEffect(() => {
     if (!call?.recording_key) return;
     let url: string | null = null;
-    api
-      .get(`/sales-caller/calls/${id}/recording`, { responseType: 'blob' })
-      .then((res) => {
-        setAudioBlob(res.data);
-        url = URL.createObjectURL(res.data);
+    fetchMediaBlob(`/sales-caller/calls/${id}/recording`)
+      .then((blob) => {
+        setAudioBlob(blob);
+        url = URL.createObjectURL(blob);
         setAudioUrl(url);
       })
       .catch(() => setAudioUrl(null));
@@ -96,7 +98,16 @@ export function CallRecordPage() {
                 Call recording{call.recording_seconds ? ` · ${Math.floor(call.recording_seconds / 60)}:${String(call.recording_seconds % 60).padStart(2, '0')}` : ''}
               </p>
               {audioUrl ? (
-                <audio controls src={audioUrl} className="w-full" preload="metadata" />
+                <>
+                  <audio controls src={audioUrl} className="w-full" preload="metadata" />
+                  {call.recording_client_seconds != null && (
+                    <p className="text-xs text-slate-500">
+                      Both sides recorded in stereo — <span className="text-slate-300">left: client</span> ({call.recording_client_seconds}s of audio),{' '}
+                      <span className="text-slate-300">right: AI agent</span> ({call.recording_agent_seconds ?? 0}s).
+                      {call.recording_client_seconds === 0 && <span className="text-amber-300"> The client’s microphone sent no audio on this call.</span>}
+                    </p>
+                  )}
+                </>
               ) : (
                 <p className="flex items-center gap-2 text-sm text-slate-400">
                   <Loader2 size={14} className="animate-spin" /> Loading recording…

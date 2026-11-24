@@ -14,13 +14,9 @@ import { ClientDetailPage } from '@/pages/ClientDetailPage';
 import { ProjectsPage } from '@/pages/ProjectsPage';
 import { ProjectDetailPage } from '@/pages/ProjectDetailPage';
 import { DocumentsPage } from '@/pages/DocumentsPage';
-import { KnowledgePage } from '@/pages/KnowledgePage';
-import { MarketingPage } from '@/pages/MarketingPage';
-import { ResearchPage } from '@/pages/ResearchPage';
 import { AutomationPage } from '@/pages/AutomationPage';
 import { FinancePage } from '@/pages/FinancePage';
 import { HrPage } from '@/pages/HrPage';
-import { AnalyticsPage } from '@/pages/AnalyticsPage';
 import { WebsitePage } from '@/pages/WebsitePage';
 import { PlaceholderPage } from '@/pages/PlaceholderPage';
 import { SettingsPage } from '@/pages/SettingsPage';
@@ -29,6 +25,8 @@ import { SuperAdminPage } from '@/pages/SuperAdminPage';
 import { OrganizationDetailPage } from '@/pages/OrganizationDetailPage';
 import { SalesCallerPage } from '@/pages/SalesCallerPage';
 import { AiCompanyPage } from '@/pages/AiCompanyPage';
+import { GrowthHubPage } from '@/pages/GrowthHubPage';
+import { GrowthRedirect } from '@/routes/GrowthRedirect';
 import { CallPage } from '@/pages/CallPage';
 import { CallRecordPage } from '@/pages/CallRecordPage';
 
@@ -54,11 +52,12 @@ export default function App() {
           <Route path="/projects/:id" element={<FeatureRoute featureKey="projects"><ProjectDetailPage /></FeatureRoute>} />
           <Route path="/finance" element={<NotSuperAdminRoute><FeatureRoute featureKey="finance"><FinancePage /></FeatureRoute></NotSuperAdminRoute>} />
           <Route path="/hr" element={<FeatureRoute featureKey="hr"><HrPage /></FeatureRoute>} />
-          <Route path="/marketing" element={<FeatureRoute featureKey="marketing"><MarketingPage /></FeatureRoute>} />
-          <Route path="/research" element={<FeatureRoute featureKey="research"><ResearchPage /></FeatureRoute>} />
+          <Route path="/growth" element={<GrowthHubPage />} />
+          <Route path="/marketing" element={<GrowthRedirect section="marketing" />} />
+          <Route path="/research" element={<GrowthRedirect section="research" />} />
           <Route path="/website" element={<FeatureRoute featureKey="website"><WebsitePage /></FeatureRoute>} />
-          <Route path="/analytics" element={<NotSuperAdminRoute><FeatureRoute featureKey="analytics"><AnalyticsPage /></FeatureRoute></NotSuperAdminRoute>} />
-          <Route path="/knowledge" element={<FeatureRoute featureKey="knowledge"><KnowledgePage /></FeatureRoute>} />
+          <Route path="/analytics" element={<GrowthRedirect section="analytics" />} />
+          <Route path="/knowledge" element={<GrowthRedirect section="knowledge" />} />
           <Route path="/documents" element={<FeatureRoute featureKey="documents"><DocumentsPage /></FeatureRoute>} />
           <Route path="/automation" element={<FeatureRoute featureKey="automation"><AutomationPage /></FeatureRoute>} />
           <Route path="/settings" element={<SettingsPage />} />

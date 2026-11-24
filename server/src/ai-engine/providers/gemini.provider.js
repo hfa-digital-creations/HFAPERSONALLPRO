@@ -14,14 +14,45 @@ const FALLBACK_MODELS = (process.env.GEMINI_FALLBACK_MODELS || 'gemini-3-flash-p
 
 const isBusy = (err) => /\b(503|429|500)\b|UNAVAILABLE|RESOURCE_EXHAUSTED|overloaded|high demand|INTERNAL/i.test(String(err?.message || err));
 
+// Thinking models (e.g. gemini-3-flash-preview) reject earlier tool-call turns
+// that carry no thought signature — which is exactly what tool calls made by a
+// different model look like when a tool loop switches models mid-conversation.
+// Google's documented placeholder for calls that came from elsewhere:
+const FOREIGN_CALL_SIGNATURE = 'skip_thought_signature_validator';
+
+function signForeignCalls(contents) {
+  if (!Array.isArray(contents)) return contents;
+  return contents.map((c) =>
+    Array.isArray(c?.parts) && c.parts.some((p) => p.functionCall)
+      ? { ...c, parts: c.parts.map((p) => (p.functionCall ? { ...p, thoughtSignature: FOREIGN_CALL_SIGNATURE } : p)) }
+      : c
+  );
+}
+
 async function withFallback(method, params) {
   const models = [params.model, params.model, ...FALLBACK_MODELS.filter((m) => m !== params.model)];
   let lastErr;
   for (let i = 0; i < models.length; i++) {
     try {
-      return await method({ ...params, model: models[i] });
+      const { _signed, ...req } = params;
+      const switched = models[i] !== params.model;
+      // A model that hangs during a demand spike (instead of answering 503)
+      // used to block a request for minutes; after 60 s the next one takes over.
+      let timer;
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`503 UNAVAILABLE: ${models[i]} did not answer within 60s`)), 60000);
+      });
+      try {
+        return await Promise.race([method({ ...req, model: models[i], ...(switched ? { contents: signForeignCalls(req.contents) } : {}) }), timeout]);
+      } finally {
+        clearTimeout(timer);
+      }
     } catch (err) {
       lastErr = err;
+      // A signature this model won't accept (e.g. made by another model): retry once with placeholders.
+      if (/thought_signature|thoughtSignature/i.test(String(err.message)) && !params._signed) {
+        return withFallback(method, { ...params, contents: signForeignCalls(params.contents), _signed: true });
+      }
       if (!isBusy(err)) throw err;
       console.warn(`[gemini] ${models[i]} busy (${String(err.message).slice(0, 80)}) — ${i + 1 < models.length ? `trying ${models[i + 1]}` : 'giving up'}`);
       if (i === 0) await new Promise((r) => setTimeout(r, 1500));

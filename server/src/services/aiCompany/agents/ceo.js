@@ -43,7 +43,14 @@ export async function gatherState(orgId) {
     ),
     one(`SELECT count(*) FILTER (WHERE status = 'ACTIVE')::int AS active_campaigns FROM meta_campaigns`, []),
     one(`SELECT count(*)::int AS open_errors FROM app_errors WHERE status = 'open'`, []),
-    one(`SELECT count(*)::int AS pending FROM ai_approvals WHERE organization_id = $1 AND status = 'pending'`, p),
+    one(
+      `SELECT (SELECT count(*)::int FROM ai_approvals WHERE organization_id = $1 AND status = 'pending') AS pending,
+              (SELECT count(*)::int FROM lead_prospects WHERE organization_id = $1 AND created_at > now() - interval '1 day') AS prospects_found_24h,
+              (SELECT count(*)::int FROM lead_prospects WHERE organization_id = $1 AND status = 'replied') AS prospects_replied,
+              (SELECT count(*)::int FROM clients WHERE organization_id = $1 AND deleted_at IS NULL AND status = 'lead' AND qualification_grade = 'hot') AS hot_leads,
+              (SELECT count(*)::int FROM clients WHERE organization_id = $1 AND deleted_at IS NULL AND status = 'lead' AND qualification_grade = 'warm') AS warm_leads`,
+      p
+    ),
     one(
       `SELECT count(*) FILTER (WHERE status = 'done')::int AS done, count(*) FILTER (WHERE status = 'failed')::int AS failed
        FROM agent_tasks WHERE organization_id = $1 AND created_at > now() - interval '1 day'`,
@@ -61,7 +68,7 @@ export async function gatherState(orgId) {
   } catch {
     /* Meta not connected */
   }
-  return { leads, clients, money, content, ads: { ...ads, billing }, engineering: errors, approvals, last24h: yesterday };
+  return { leads, clients, money, content, ads: { ...ads, billing }, engineering: errors, pipeline: approvals, last24h: yesterday };
 }
 
 /** The work every morning plan includes when the state calls for it. */
@@ -75,6 +82,20 @@ function basePlan(state, limits, weekday) {
   if (state.money.overdue_count > 0) t.push({ agent: 'accountant', type: 'chase_invoices', title: `Chase ${state.money.overdue_count} overdue invoice(s)`, priority: 2 });
   if (state.engineering.open_errors > 0) t.push({ agent: 'engineer', type: 'check_errors', title: `Look at ${state.engineering.open_errors} app error(s)`, priority: 4 });
   if (weekday === 'Mon' && state.clients.active_clients > 0) t.push({ agent: 'account_manager', type: 'weekly_reports', title: 'Send weekly reports to clients', priority: 3 });
+  t.push({ agent: 'automation', type: 'automation_daily', title: 'Check automations: stuck / failing runs', priority: 4 });
+  if (weekday === 'Mon') t.push({ agent: 'automation', type: 'suggest_automations', title: 'Suggest useful new automations', priority: 5 });
+  t.push({ agent: 'crm', type: 'crm_daily', title: 'Tidy the CRM: close won/lost deals, assign owners, flag stalled deals', priority: 2 });
+  t.push({ agent: 'project_manager', type: 'projects_daily', title: 'Assign tasks, check deadlines and project health', priority: 3 });
+  t.push({ agent: 'finance', type: 'finance_daily', title: 'Check the books, reconcile payments, cash outlook', priority: 3 });
+  if (weekday === 'Mon') t.push({ agent: 'finance', type: 'finance_report', title: 'Weekly finance report', priority: 4, input: { kind: 'weekly' } });
+  if (new Date(Date.now() + 5.5 * 3600e3).getUTCDate() === 1) t.push({ agent: 'finance', type: 'finance_report', title: 'Monthly finance report (last month)', priority: 4, input: { kind: 'monthly' } });
+  if (weekday === 'Mon') t.push({ agent: 'marketing', type: 'marketing_review', title: 'Weekly marketing review — what worked, lessons for content', priority: 4 });
+  if (new Date(Date.now() + 5.5 * 3600e3).getUTCDate() === 1 || weekday === 'Mon') t.push({ agent: 'marketing', type: 'plan_client_content', title: 'Make sure every client has next month planned', priority: 4 });
+  if (limits.leadGenEnabled) t.push({ agent: 'lead_gen', type: 'find_prospects', title: `Find up to ${limits.prospectsPerDay} new prospects`, priority: 3 });
+  if (weekday === 'Mon') {
+    t.push({ agent: 'lead_gen', type: 'lead_gen_report', title: 'Lead Gen weekly numbers', priority: 5 });
+    t.push({ agent: 'qualifier', type: 'calibrate_qualification', title: 'Check qualification accuracy against results', priority: 5 });
+  }
   return t;
 }
 

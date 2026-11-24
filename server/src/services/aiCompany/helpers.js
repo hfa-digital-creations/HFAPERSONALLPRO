@@ -52,12 +52,19 @@ async function messagesToday(clientId) {
  * Respects the per-client daily cap and dry-run. Returns what happened.
  */
 export async function whatsappClient(ctx, clientId, text) {
+  const { isBlocked } = await import('./optOut.js');
+  if (await isBlocked(clientId)) return { sent: false, reason: 'opted out / marked unfit — never messaged' };
   if ((await messagesToday(clientId)) >= ctx.limits.maxMessagesPerClientPerDay) return { sent: false, reason: 'daily message limit reached' };
   if (ctx.dryRun) return { sent: false, simulated: true, text };
-  const wa = await import('../whatsappWeb.service.js');
-  const { chat, account } = await wa.getOrCreateChatForClient(clientId);
-  await wa.sendMessage({ accountId: account.id, chatId: chat.id, body: text, senderType: 'ai' });
-  return { sent: true };
+  // One unreachable client (no phone, not on WhatsApp) must not fail the agent's whole batch.
+  try {
+    const wa = await import('../whatsappWeb.service.js');
+    const { chat, account } = await wa.getOrCreateChatForClient(clientId);
+    await wa.sendMessage({ accountId: account.id, chatId: chat.id, body: text, senderType: 'ai' });
+    return { sent: true };
+  } catch (err) {
+    return { sent: false, reason: err.message.slice(0, 200) };
+  }
 }
 
 /** WhatsApp to the owner's own number (CEO brief), if they set one. */

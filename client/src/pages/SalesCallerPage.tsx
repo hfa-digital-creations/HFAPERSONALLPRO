@@ -139,6 +139,7 @@ function StartCallCard({ agentName }: { agentName: string }) {
   const [clientId, setClientId] = useState('');
   const [practiceToken, setPracticeToken] = useState<string | null>(null);
   const [created, setCreated] = useState<SalesCall | null>(null);
+  const [sentInfo, setSentInfo] = useState<{ sent: boolean; error?: string } | null>(null);
 
   const { data: clientsData } = useQuery<{ clients: { id: string; name: string; phone: string | null; company: string | null }[] }>({
     queryKey: ['clients'],
@@ -148,23 +149,32 @@ function StartCallCard({ agentName }: { agentName: string }) {
 
   const create = useMutation({
     mutationFn: async (mode: 'practice' | 'web_link') =>
-      (await api.post('/sales-caller/calls', { mode, objective: objective || undefined, clientId: mode === 'web_link' ? clientId : undefined })).data
-        .call as SalesCall,
-    onSuccess: (call) => {
+      (await api.post('/sales-caller/calls', { mode, objective: objective || undefined, clientId: mode === 'web_link' ? clientId : undefined })).data as {
+        call: SalesCall;
+        whatsapp: { sent: boolean; error?: string } | null;
+      },
+    onSuccess: ({ call, whatsapp }) => {
       if (call.mode === 'practice') setPracticeToken(call.link_token || null);
-      else setCreated(call);
+      else {
+        setCreated(call);
+        setSentInfo(whatsapp);
+        if (whatsapp?.sent) toast.success('Call link sent to the client from your connected WhatsApp');
+        else if (whatsapp) toast.error(`Link created, but WhatsApp couldn't send it: ${whatsapp.error}`);
+      }
       qc.invalidateQueries({ queryKey: ['sales-calls'] });
     },
     onError: () => toast.error('Could not create the call'),
   });
 
+  const resend = useMutation({
+    mutationFn: async () => (await api.post(`/sales-caller/calls/${created!.id}/send-whatsapp`)).data,
+    onSuccess: () => {
+      setSentInfo({ sent: true });
+      toast.success('Sent again from your connected WhatsApp');
+    },
+    onError: (e: any) => toast.error(e?.response?.data?.error || 'WhatsApp could not send it'),
+  });
   const selectedClient = clientsData?.clients.find((c) => c.id === clientId);
-  const waLink =
-    created?.link && selectedClient?.phone
-      ? `https://wa.me/${selectedClient.phone.replace(/\D/g, '').replace(/^(\d{10})$/, '91$1')}?text=${encodeURIComponent(
-          `Hi ${selectedClient.name}, ${agentName} from our team would love to talk about your requirement. Tap to talk now (free, from your browser): ${created.link}`
-        )}`
-      : null;
 
   if (practiceToken) {
     return (
@@ -251,18 +261,19 @@ function StartCallCard({ agentName }: { agentName: string }) {
             >
               <Copy size={14} /> Copy link
             </Button>
-            {waLink && (
-              <a href={waLink} target="_blank" rel="noreferrer">
-                <Button variant="outline">
-                  <MessageCircle size={14} /> Send on WhatsApp
-                </Button>
-              </a>
-            )}
+            <Button variant="outline" onClick={() => resend.mutate()} disabled={resend.isPending || !selectedClient?.phone}>
+              <MessageCircle size={14} /> {sentInfo?.sent ? 'Resend on WhatsApp' : 'Send on WhatsApp'}
+            </Button>
           </div>
+          {sentInfo?.sent ? (
+            <p className="text-xs text-emerald-300">✓ Sent to {selectedClient?.name}{selectedClient?.phone ? ` (${selectedClient.phone})` : ''} from your connected CRM WhatsApp.</p>
+          ) : sentInfo ? (
+            <p className="text-xs text-amber-300">Not sent: {sentInfo.error || 'WhatsApp is not connected'}. Check CRM → WhatsApp, then press Send.</p>
+          ) : null}
         </div>
       ) : (
         <Button className="w-full" onClick={() => create.mutate('web_link')} disabled={create.isPending || !clientId}>
-          <PhoneCall size={15} /> Create call link
+          <PhoneCall size={15} /> Create call link &amp; send on WhatsApp
         </Button>
       )}
 
