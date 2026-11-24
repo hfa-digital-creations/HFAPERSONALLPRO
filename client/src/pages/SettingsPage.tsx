@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/Button';
 import { ServiceRateCardsSection } from '@/components/settings/ServiceRateCardsSection';
 import { AssistantMemorySection } from '@/components/settings/AssistantMemorySection';
 import { SystemHealthSection } from '@/components/settings/SystemHealthSection';
+import { AutomationSwitchesSection } from '@/components/settings/AutomationSwitchesSection';
 import { DEFAULT_WAKE_WORD } from '@/lib/voiceText';
 import { getVoiceLanguage, setVoiceLanguage } from '@/lib/voicePrefs';
 import type { VoiceLanguage } from '@/hooks/useGeminiLiveVoice';
@@ -250,6 +251,8 @@ export function SettingsPage() {
           you.
         </p>
       </Card>
+
+      {isAdmin && <AutomationSwitchesSection />}
 
       {isAdmin && (
         <Card>

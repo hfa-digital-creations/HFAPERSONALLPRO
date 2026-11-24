@@ -134,15 +134,13 @@ async function routeHot(ctx, lead, q, company) {
       done.push('draft proposal ready for review');
     }
   }
-  // 3) AI sales-call link to the lead (only if the app is publicly reachable).
-  const publicApp = (await import('../../salesCaller.service.js')).callLinkBase().isPublic;
+  // 3) AI sales-call link — NEVER sent by the AI itself: it asks the owner
+  //    (Approval Inbox); approving sends it from the connected WhatsApp.
   const hadCall = await query(`SELECT 1 FROM sales_calls WHERE client_id = $1 LIMIT 1`, [lead.id]);
-  if (ctx.limits.qualAutoCallLink && publicApp && !hadCall.rows.length) {
-    const { createSalesCall } = await import('../../salesCaller.service.js');
-    const call = await createSalesCall({ organizationId, clientId: lead.id, createdBy: null, mode: 'web_link', objective: 'Hot lead — confirm scope and close' });
-    const link = (await import('../../salesCaller.service.js')).callLinkFor(call.link_token);
-    const sent = await whatsappClient(ctx, lead.id, `Thanks ${lead.name?.split(' ')[0] || ''}! Unga requirement-ah detail-a pesi plan panna, oru quick call pannalama? Ungaluku convenient time-la intha link click panni pesalam: ${link}`);
-    if (sent.sent) done.push('AI call link sent');
+  if (ctx.limits.qualAutoCallLink && !hadCall.rows.length) {
+    const { requestCallLinkApproval } = await import('../../salesCaller.service.js');
+    const r = await requestCallLinkApproval({ organizationId, clientId: lead.id, reason: `Hot lead — ${q.reason}`, agent: 'qualifier', taskId: ctx.task?.id || null });
+    if (r.requested) done.push('call link waiting for your approval');
   }
   // 4) Tell the owner now.
   const msg = `🔥 HOT lead: ${lead.name}${lead.company ? ` (${lead.company})` : ''} — ${q.reason}. ${done.join(', ')}.`;
@@ -161,7 +159,15 @@ async function qualifyLeads(_input, ctx) {
 
   for (const lead of leads) {
     const ev = await evidence(lead.id);
-    const q = await assess(lead, ev, limits, company, rates);
+    // One lead the AI can't grade right now (AI service busy) mustn't stop the
+    // rest of the batch — it stays ungraded and is picked up next round.
+    let q;
+    try {
+      q = await assess(lead, ev, limits, company, rates);
+    } catch (err) {
+      out.push({ lead: lead.name, grade: null, skipped: `not graded this round: ${err.message.slice(0, 80)}`, actions: [] });
+      continue;
+    }
     const grade = GRADES.includes(q.grade) ? q.grade : 'warm';
     const score = Math.max(0, Math.min(100, Math.round(Number(q.score) || 0)));
     const prev = lead.qualification_grade;
@@ -202,7 +208,7 @@ async function qualifyLeads(_input, ctx) {
   }
   const counts = Object.fromEntries(GRADES.map((g) => [g, out.filter((o) => o.grade === g).length]));
   return {
-    summary: `${dryRun ? 'Dry run: ' : ''}Qualified ${out.length} lead(s): ${GRADES.filter((g) => counts[g]).map((g) => `${counts[g]} ${g}`).join(', ')}.`,
+    summary: `${dryRun ? 'Dry run: ' : ''}Qualified ${out.filter((o) => o.grade).length} lead(s): ${GRADES.filter((g) => counts[g]).map((g) => `${counts[g]} ${g}`).join(', ') || 'none'}${out.some((o) => o.skipped) ? `; ${out.filter((o) => o.skipped).length} left for next round (AI busy)` : ''}.`,
     output: { results: out },
   };
 }

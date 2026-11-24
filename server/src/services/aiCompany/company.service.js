@@ -72,6 +72,12 @@ async function execute(approval) {
     await setBudget(p.adAccountId, p.objectId, { daily: p.daily });
     return `Daily budget set to ₹${p.daily}.`;
   }
+  if (approval.kind === 'call_link') {
+    const { sendCallLinkToClient } = await import('../salesCaller.service.js');
+    const r = await sendCallLinkToClient(approval.organization_id, p.clientId, { objective: p.objective || null });
+    if (!r.sent) throw new ApiError(502, `Call link created but WhatsApp could not send it: ${r.error}`);
+    return 'Call link sent on WhatsApp from your connected number.';
+  }
   if (approval.kind === 'lead_outreach') {
     const { sendOutreach } = await import('./agents/leadGen.js');
     return sendOutreach(approval.organization_id, p.prospectId);
@@ -171,4 +177,21 @@ export async function overrideGrade(organizationId, clientId, grade, userName) {
   );
   if (!rows[0]) throw new ApiError(404, 'Lead not found');
   return rows[0];
+}
+
+/** The owner edits a first message before approving it — this exact text is what gets sent. */
+export async function updateProspectMessage(organizationId, id, text) {
+  const body = String(text || '').trim();
+  if (body.length < 10) throw new ApiError(400, 'The message is too short.');
+  const { rows } = await query(
+    `UPDATE lead_prospects SET outreach_text = $3 WHERE id = $1 AND organization_id = $2 AND contacted_at IS NULL RETURNING id, business_name, category, city, score`,
+    [id, organizationId, body.slice(0, 2000)]
+  );
+  if (!rows[0]) throw new ApiError(409, 'This message was already sent (or the prospect is gone), so it can’t be changed.');
+  const p = rows[0];
+  await query(
+    `UPDATE ai_approvals SET summary = $2 WHERE status = 'pending' AND kind = 'lead_outreach' AND payload->>'prospectId' = $1`,
+    [id, `Send first WhatsApp to ${p.business_name} (${p.category}, ${p.city}, score ${p.score})? "${body.replace(/\s+/g, ' ').slice(0, 160)}…"`]
+  );
+  return { ok: true };
 }

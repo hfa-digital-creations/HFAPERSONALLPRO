@@ -47,7 +47,7 @@ export const STEP_TYPES = {
   delay: { label: 'Wait', fields: ['amount', 'unit (minutes|hours|days)'] },
   filter: { label: 'Only continue if…', fields: ['conditions'] },
   webhook: { label: 'Call webhook (n8n, Zapier, any URL)', fields: ['url'] },
-  send_call_link: { label: 'Send AI sales call link (WhatsApp)', fields: ['objective', 'message (use {{call.link}})'] },
+  send_call_link: { label: 'Offer AI sales call link (asks your approval first)', fields: ['objective'] },
 };
 
 export const CONDITION_OPS = ['equals', 'not_equals', 'contains', 'not_contains', 'greater_than', 'less_than', 'is_empty', 'is_not_empty'];
@@ -293,22 +293,16 @@ async function executeStep(step, ctx, workflow, { dry }) {
         const preview = render(c.message || 'Hi {{client.name}}, tap to talk to us now: {{call.link}}', { ...ctx, call: { link: 'https://…/call/<link>' } });
         return { summary: `Would create an AI sales call link and WhatsApp it: "${preview}"` };
       }
-      const { createSalesCall } = await import('./salesCaller.service.js');
-      const { env } = await import('../config/env.js');
-      const call = await createSalesCall({
+      // Owner's rule: a sales-call link never goes out without their approval —
+      // the automation puts it in the Approval Inbox; approving sends it.
+      const { requestCallLinkApproval } = await import('./salesCaller.service.js');
+      const reqd = await requestCallLinkApproval({
         organizationId: ctx.client.organization_id,
         clientId: ctx.client.id,
-        createdBy: workflow.created_by,
-        mode: 'web_link',
-        objective: r(c.objective) || null,
+        reason: `Automation "${workflow.name}"${r(c.objective) ? ` — ${r(c.objective)}` : ''}`,
+        agent: 'automation',
       });
-      const link = (await import('./salesCaller.service.js')).callLinkFor(call.link_token);
-      ctx.call = { link };
-      const message = render(c.message || 'Hi {{client.name}}, tap to talk to us now: {{call.link}}', ctx);
-      const wa = await import('./whatsappWeb.service.js');
-      const { chat, account } = await wa.getOrCreateChatForClient(ctx.client.id);
-      await wa.sendMessage({ accountId: account.id, chatId: chat.id, body: message, senderType: 'ai' });
-      return { output: link, summary: `Sent AI call link to ${ctx.client.name}` };
+      return { summary: reqd.requested ? `Call link for ${ctx.client.name} is waiting for your approval` : `A call-link approval for ${ctx.client.name} is already waiting` };
     }
 
     default:
@@ -410,6 +404,9 @@ export async function handleWorkflowEvent(eventType, data) {
   if (!candidates.length) return;
   const ctx = await buildContext(eventType, data);
   const orgId = resolveOrgId(ctx);
+  // Settings → Automations master switch for "Your automations".
+  const { isAutomationOn } = await import('./automationSwitches.service.js');
+  if (orgId && !(await isAutomationOn(orgId, 'native_workflows'))) return;
   for (const wf of candidates) {
     // An org's workflows only see that org's events.
     if (wf.organization_id && orgId && wf.organization_id !== orgId) continue;

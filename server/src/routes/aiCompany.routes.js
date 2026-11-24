@@ -21,6 +21,7 @@ import {
   setProspectStatus,
   listQualification,
   overrideGrade,
+  updateProspectMessage,
 } from '../services/aiCompany/company.service.js';
 
 // The AI Company page: the CEO, the AI employees, their tasks, approvals and limits. Admins only.
@@ -68,6 +69,28 @@ aiCompanyRouter.post(
 
 aiCompanyRouter.get('/settings', asyncHandler(async (req, res) => res.json({ settings: await getSettings(org(req)) })));
 
+// Settings → Automations: every automatic behaviour, each with an on/off switch.
+aiCompanyRouter.get(
+  '/automations',
+  asyncHandler(async (req, res) => {
+    const { listSwitches } = await import('../services/automationSwitches.service.js');
+    const settings = await getSettings(org(req));
+    res.json({ automations: await listSwitches(org(req)), aiCompanyEnabled: settings.enabled });
+  })
+);
+aiCompanyRouter.put(
+  '/automations',
+  asyncHandler(async (req, res) => {
+    const { key, enabled } = z.object({ key: z.string().min(1).max(120), enabled: z.boolean() }).parse(req.body);
+    const { setSwitch } = await import('../services/automationSwitches.service.js');
+    try {
+      res.json(await setSwitch(org(req), key, enabled));
+    } catch (err) {
+      throw new ApiError(err.statusCode || 500, err.message);
+    }
+  })
+);
+
 const limitsSchema = z
   .object({
     ceoDailyTime: z.string().regex(/^\d{2}:\d{2}$/),
@@ -92,6 +115,7 @@ const limitsSchema = z
     leadGenMinScore: z.number().int().min(0).max(100),
     outreachPerDay: z.number().int().min(0).max(50),
     leadGenAutoOutreach: z.boolean(),
+    leadGenMessageTemplate: z.string().max(2000),
     qualMinBudget: z.number().min(0).max(10000000),
     qualAutoCallLink: z.boolean(),
     qualMaxAttempts: z.number().int().min(0).max(10),
@@ -105,6 +129,14 @@ aiCompanyRouter.post(
   asyncHandler(async (req, res) => {
     const { status } = z.object({ status: z.enum(['skipped', 'qualified', 'do_not_contact']) }).parse(req.body);
     res.json({ prospect: await setProspectStatus(org(req), req.params.id, status) });
+  })
+);
+
+aiCompanyRouter.put(
+  '/prospects/:id/message',
+  asyncHandler(async (req, res) => {
+    const { text } = z.object({ text: z.string().max(2000) }).parse(req.body);
+    res.json(await updateProspectMessage(org(req), req.params.id, text));
   })
 );
 

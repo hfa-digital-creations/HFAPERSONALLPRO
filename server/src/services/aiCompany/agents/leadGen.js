@@ -128,14 +128,46 @@ Return ONLY JSON: {"score": 0-100, "gaps": "...", "services": "the 1-3 services 
   );
 }
 
-async function draftOutreach(p, company, auditUrl) {
+/**
+ * The first message. With the owner's template (Settings → Lead Gen message)
+ * the AI writes ONLY the {observation} line and everything else is their
+ * exact words; with no template the AI writes the whole message.
+ */
+export async function draftOutreach(p, company, auditUrl, template = '') {
+  if (String(template || '').trim()) {
+    const observation = template.includes('{observation}')
+      ? (
+          await ai(
+            `Write ONE short, friendly sentence (max 30 words) for a WhatsApp message to the owner of "${p.business_name}" (${p.category}, ${p.city}), saying the one most useful thing we noticed about their online presence.
+Facts: ${p.gaps}
+Honesty: if we "couldn't find" something, say "we couldn't find…" — never "you don't have…". No greeting and do not start with their name — the message already greets them; start straight with the observation, e.g. "We couldn’t find a website for your bakery online…". No offers, no flattery, no claims of being their customer. Simple English (a little Tanglish is fine). Return only the sentence.`
+          ).catch(() => firstSentence(p.gaps)) // AI busy: the research note's own first sentence (already honest)
+        )
+          .trim()
+          .replace(/^"|"$/g, '')
+      : '';
+    const fill = { business: p.business_name, category: p.category || '', city: p.city || '', company, observation, audit_link: auditUrl || '' };
+    // No audit page available (no public address) → drop the line that would show an empty link.
+    const usable = auditUrl ? template : template.split('\n').filter((line) => !line.includes('{audit_link}')).join('\n');
+    let text = usable.replace(/\{(business|category|city|company|observation|audit_link)\}/g, (_, k) => fill[k]);
+    return stripLinks(text);
+  }
   return ai(
     `Write the FIRST WhatsApp message from ${company} (digital marketing agency, Salem) to the owner of "${p.business_name}" (${p.category}, ${p.city}). We have never spoken.
 What we noticed (facts only): ${p.gaps}
 Keep the same honesty as these notes: if we "couldn't find" something, say "we couldn't find…" — never "you don't have…".
-Rules: Tanglish + simple English; 3-5 short lines; warm and respectful, not salesy; mention ONE specific thing we noticed; ${auditUrl ? `offer the free mini audit we made for them: ${auditUrl}` : 'offer a free 10-minute review of their online presence'}; end with an easy yes/no question; add "Reply STOP if you don't want messages." No fake offers, discounts or guarantees, and no fake familiarity — never claim to be their customer, a fan, or to have visited/tasted/used anything. Introduce us honestly as a digital marketing agency in Salem.
+Rules: Tanglish + simple English; 3-5 short lines; warm, confident and persuasive (a real person, not a bot); mention ONE specific thing we noticed and the result we could get them; offer a free 10-minute chat and invite them to reply; end with an easy question that makes them want to answer. Do not mention unsubscribing or "STOP". NEVER include any link, URL or website address. No fake offers, discounts or guarantees, and no fake familiarity — never claim to be their customer, a fan, or to have visited/tasted/used anything. Introduce us honestly as a digital marketing agency in Salem.
 Return only the message.`
-  );
+  ).then(stripLinks);
+}
+
+/** The first message must never carry a link (owner's rule) — remove any that slip in. */
+function stripLinks(text) {
+  return String(text || '')
+    .replace(/(https?:\/\/|www\.)\S+/gi, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 async function findProspects(input, ctx) {
@@ -250,7 +282,8 @@ async function queueOutreach(ctx, company, base) {
   let drafted = 0;
   for (const p of ready) {
     const auditUrl = base && p.public_token ? `${base}/api/public/audit/${p.public_token}` : null;
-    const text = await draftOutreach(p, company, auditUrl);
+    // First contact is a plain enquiry — never a link (owner's rule). Replies are handled by the WhatsApp auto-reply AI.
+    const text = await draftOutreach(p, company, null, limits.leadGenMessageTemplate);
     await query('UPDATE lead_prospects SET outreach_text = $2 WHERE id = $1', [p.id, text]);
     if (limits.leadGenAutoOutreach) await sendOutreach(organizationId, p.id);
     else
@@ -299,3 +332,8 @@ export const leadGen = {
   role: 'Finds local businesses that need marketing, audits them, adds them as leads, drafts first messages',
   tasks: { find_prospects: findProspects, lead_gen_report: leadGenReport },
 };
+
+function firstSentence(text) {
+  const t = String(text || '').trim();
+  return (t.match(/^[^.!?]*[.!?]/) || [t])[0].trim() || 'We had a quick look at your online presence.';
+}

@@ -266,6 +266,25 @@ export const whatsappTools = [
     },
   },
   {
+    name: 'suggest_sales_call',
+    description:
+      'Call this when the lead is clearly interested and a short voice call would help — they want to discuss their needs in detail, ask how it works, or say they would like to talk. It does NOT send anything: it asks the business owner to approve sending a call link. Never share any link yourself.',
+    parameters: {
+      type: 'object',
+      properties: { reason: { type: 'string', description: 'One line: what the lead is interested in and why a call helps' } },
+    },
+    handler: async (args, ctx) => {
+      const organizationId = await resolveOrgIdFromClient(ctx.clientId);
+      const { requestCallLinkApproval } = await import('../../services/salesCaller.service.js');
+      const r = await requestCallLinkApproval({ organizationId, clientId: ctx.clientId, reason: args.reason || 'Interested on WhatsApp', agent: 'whatsapp' });
+      return {
+        content: r.alreadyPending
+          ? 'A call has already been requested for this lead and is waiting for the team. Keep helping them by text; do not mention links.'
+          : 'The team has been asked to set up a quick call. Tell the lead warmly that our team will share a call link with them shortly, and keep helping them by text meanwhile. Do not send or invent any link, and do not promise an exact time.',
+      };
+    },
+  },
+  {
     name: 'request_human_handoff',
     description:
       'Call this when the conversation requires a legal commitment, custom pricing outside standard offerings, a contract, refund, or legal matter, or any other high-risk decision you should not make on your own. Hands the conversation off to a human team member — do not continue negotiating after calling this.',

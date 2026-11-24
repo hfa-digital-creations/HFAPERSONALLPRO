@@ -62,6 +62,7 @@ interface Limits {
   qualMinBudget: number;
   qualAutoCallLink: boolean;
   qualMaxAttempts: number;
+  leadGenMessageTemplate: string;
 }
 
 interface CompanySettings {
@@ -443,7 +444,7 @@ const BOOL_FIELDS: [keyof Limits, string][] = [
   ['autoFixCode', 'Let the AI fix app errors (development only)'],
   ['leadGenEnabled', 'Lead Gen: search for new prospects every day'],
   ['leadGenAutoOutreach', 'Lead Gen: send first messages WITHOUT my approval (not recommended)'],
-  ['qualAutoCallLink', 'Qualification: send HOT leads the AI sales-call link automatically'],
+  ['qualAutoCallLink', 'Qualification: suggest the AI sales-call link for HOT leads (it waits for your approval — never sent automatically)'],
 ];
 const LIST_FIELDS: [keyof Limits, string][] = [
   ['leadGenCities', 'Lead Gen: cities to search (comma separated)'],
@@ -499,6 +500,21 @@ function SettingsTab({ initial }: { initial: CompanySettings }) {
             <Input type="number" min={0} value={s.limits[k] as number} onChange={(e) => setLimit(k, Number(e.target.value) as never)} />
           </label>
         ))}
+        <label className="text-xs text-slate-400 sm:col-span-2">
+          Lead Gen: first WhatsApp message — your own words
+          <textarea
+            value={s.limits.leadGenMessageTemplate ?? ''}
+            onChange={(e) => setLimit('leadGenMessageTemplate', e.target.value)}
+            maxLength={2000}
+            className="mt-1 min-h-[170px] w-full rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-sm leading-relaxed text-slate-100 focus:outline-none focus:ring-2 focus:ring-accent"
+          />
+          <span className="mt-1 block text-[11px] leading-relaxed text-slate-500">
+            Fill-ins: <code>{'{business}'}</code> name · <code>{'{category}'}</code> · <code>{'{city}'}</code> · <code>{'{company}'}</code> your agency ·{' '}
+            <code>{'{observation}'}</code> one honest line the AI writes about what it noticed. Everything else is sent exactly as you write it. The first message
+            never contains a link (any link is removed). When they reply, the WhatsApp AI continues by text; a sales-call link is only sent after you approve
+            it. Clear the box to let the AI write the whole message.
+          </span>
+        </label>
         {LIST_FIELDS.map(([k, label]) => (
           <label key={k} className="text-xs text-slate-400 sm:col-span-2">
             {label}
@@ -561,6 +577,43 @@ const PROSPECT_STYLE: Record<string, string> = {
   do_not_contact: 'bg-red-500/15 text-red-300',
   new: 'bg-slate-500/20 text-slate-300',
 };
+
+/** A first message you can reword before pressing Send — the saved text is exactly what goes out. */
+function DraftEditor({ prospectId, text }: { prospectId: string; text: string }) {
+  const qc = useQueryClient();
+  const [value, setValue] = useState(text);
+  useEffect(() => setValue(text), [text]);
+  const save = useMutation({
+    mutationFn: async () => api.put(`/ai-company/prospects/${prospectId}/message`, { text: value }),
+    onSuccess: () => {
+      toast.success('Message updated — this exact text will be sent');
+      qc.invalidateQueries({ queryKey: ['ai-company'] });
+    },
+    onError: (e: any) => toast.error(e?.response?.data?.error || 'Could not save'),
+  });
+  const changed = value.trim() !== text.trim();
+  return (
+    <div className="space-y-1.5 rounded-lg bg-surface-raised p-3">
+      <div className="text-xs text-slate-500">First message (draft) — edit any words before sending</div>
+      <textarea
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        maxLength={2000}
+        className="min-h-[140px] w-full rounded-md border border-surface-border bg-surface px-2.5 py-2 text-xs leading-relaxed text-slate-200 focus:outline-none focus:ring-2 focus:ring-accent"
+      />
+      {changed && (
+        <div className="flex gap-2">
+          <Button onClick={() => save.mutate()} disabled={save.isPending || value.trim().length < 10}>
+            <Save size={14} /> Save message
+          </Button>
+          <Button variant="outline" onClick={() => setValue(text)}>
+            Undo changes
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function LeadGenTab() {
   const qc = useQueryClient();
@@ -656,12 +709,15 @@ function LeadGenTab() {
                   </a>
                 )}
               </div>
-              {p.outreach_text && (
-                <div className="whitespace-pre-wrap rounded-lg bg-surface-raised p-3 text-xs text-slate-300">
-                  <div className="mb-1 text-slate-500">{p.contacted_at ? `Sent ${when(p.contacted_at)}` : 'First message (draft)'}</div>
-                  {p.outreach_text}
-                </div>
-              )}
+              {p.outreach_text &&
+                (p.contacted_at ? (
+                  <div className="whitespace-pre-wrap rounded-lg bg-surface-raised p-3 text-xs text-slate-300">
+                    <div className="mb-1 text-slate-500">Sent {when(p.contacted_at)}</div>
+                    {p.outreach_text}
+                  </div>
+                ) : (
+                  <DraftEditor prospectId={p.id} text={p.outreach_text} />
+                ))}
               <div className="flex flex-wrap gap-2">
                 {p.approval_id && !p.contacted_at && (
                   <>

@@ -18,6 +18,9 @@ async function logSkip(clientId, reason) {
 // clear message if no whatsapp-web number is set as the automation
 // default, caught below like any other failure.
 export async function triggerLeadWelcome(clientId) {
+  const { resolveOrgIdFromClient } = await import('./permissions.service.js');
+  const { isAutomationOn } = await import('./automationSwitches.service.js');
+  if (!(await isAutomationOn(await resolveOrgIdFromClient(clientId).catch(() => null), 'lead_welcome'))) return; // switched off in Settings
   try {
     await generateLeadInsights(clientId, null);
   } catch (err) {

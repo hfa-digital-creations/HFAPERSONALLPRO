@@ -115,7 +115,10 @@ async function deliverBrief(ctx, title, brief) {
 async function dailyCycle(_input, ctx) {
   const state = await gatherState(ctx.organizationId);
   const weekday = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', weekday: 'short' }).format(new Date());
-  const plan = basePlan(state, ctx.limits, weekday);
+  // Only jobs switched on in Settings → Automations.
+  const { isAgentTaskOn } = await import('../../automationSwitches.service.js');
+  const plan = [];
+  for (const t of basePlan(state, ctx.limits, weekday)) if (await isAgentTaskOn(ctx.organizationId, t.agent, t.type)) plan.push(t);
   const company = await orgName(ctx.organizationId);
 
   const out = await ai(

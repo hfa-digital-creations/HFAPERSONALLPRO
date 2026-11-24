@@ -53,6 +53,11 @@ export async function runTask(task) {
   const agent = all[task.agent];
   const handler = agent?.tasks?.[task.type];
   if (!handler) return finish(task, { status: 'failed', error: `No agent handles ${task.agent}/${task.type}` });
+  // Settings → Automations: this agent job is switched off.
+  const { isAgentTaskOn } = await import('../automationSwitches.service.js');
+  if (!(await isAgentTaskOn(task.organization_id, task.agent, task.type))) {
+    return finish(task, { status: 'skipped', summary: 'Switched off in Settings → Automations.', error: null });
+  }
   const settings = await getSettings(task.organization_id);
   const ctx = { task, organizationId: task.organization_id, settings, limits: settings.limits, dryRun: task.dry_run || settings.dryRun };
   try {
@@ -117,13 +122,14 @@ async function ceoClock() {
   const { hhmm, weekday } = istNow();
   for (const orgId of await activeOrganizations()) {
     const { limits } = await getSettings(orgId);
-    if (hhmm >= limits.ceoDailyTime && !(await taskExistsToday(orgId, 'ceo', 'daily_cycle'))) {
+    const { isAgentTaskOn } = await import('../automationSwitches.service.js');
+    if (hhmm >= limits.ceoDailyTime && (await isAgentTaskOn(orgId, 'ceo', 'daily_cycle')) && !(await taskExistsToday(orgId, 'ceo', 'daily_cycle'))) {
       await createTask({ organizationId: orgId, agent: 'ceo', type: 'daily_cycle', title: 'Morning planning: review the business and assign today’s work', priority: 1, createdBy: 'schedule' });
     }
-    if (hhmm >= limits.ceoReviewTime && !(await taskExistsToday(orgId, 'ceo', 'evening_review'))) {
+    if (hhmm >= limits.ceoReviewTime && (await isAgentTaskOn(orgId, 'ceo', 'evening_review')) && !(await taskExistsToday(orgId, 'ceo', 'evening_review'))) {
       await createTask({ organizationId: orgId, agent: 'ceo', type: 'evening_review', title: 'Evening review: check today’s results', priority: 2, createdBy: 'schedule' });
     }
-    if (weekday === 'Mon' && hhmm >= limits.ceoDailyTime && !(await taskExistsToday(orgId, 'ceo', 'weekly_review'))) {
+    if (weekday === 'Mon' && hhmm >= limits.ceoDailyTime && (await isAgentTaskOn(orgId, 'ceo', 'weekly_review')) && !(await taskExistsToday(orgId, 'ceo', 'weekly_review'))) {
       await createTask({ organizationId: orgId, agent: 'ceo', type: 'weekly_review', title: 'Weekly business review', priority: 2, createdBy: 'schedule' });
     }
     // Lead qualification runs all day, every 15 minutes (only when there's something to look at).
@@ -132,7 +138,7 @@ async function ceoClock() {
          AND (status IN ('queued', 'running') OR created_at > now() - interval '15 minutes') LIMIT 1`,
       [orgId]
     );
-    if (!q.length) {
+    if (!q.length && (await isAgentTaskOn(orgId, 'qualifier', 'qualify_leads'))) {
       const { rows: due } = await query(
         `SELECT 1 FROM clients c WHERE c.organization_id = $1 AND c.deleted_at IS NULL AND c.status = 'lead' AND NOT c.qualification_override
            AND (c.qualified_at IS NULL OR c.requalify_after <= current_date OR c.updated_at > c.qualified_at + interval '1 minute'

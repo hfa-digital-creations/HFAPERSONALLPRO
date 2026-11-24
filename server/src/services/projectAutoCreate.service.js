@@ -225,6 +225,8 @@ export async function createEpicsAndDailyPlan({ projectId, items, deliverables, 
 
 export async function createProjectFromPaidInvoice(invoice) {
   if (invoice.project_id) return null; // already linked to a project — never create a second one
+  const { isAutomationOn } = await import('./automationSwitches.service.js');
+  if (!(await isAutomationOn(invoice.organization_id, 'project_auto_create'))) return null; // switched off in Settings
 
   const { rows: clientRows } = await query('SELECT name FROM clients WHERE id = $1', [invoice.client_id]);
   const clientName = clientRows[0]?.name || null;

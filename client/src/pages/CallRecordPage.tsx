@@ -92,6 +92,15 @@ export function CallRecordPage() {
         <Card className="p-6 text-sm text-slate-400">Loading…</Card>
       ) : (
         <>
+          {!call.recording_key && (
+            <Card className="p-4 text-sm text-amber-200 print:hidden">
+              No audio recording for this call.{' '}
+              <span className="text-slate-400">
+                Calls from 24 Nov 2026 (evening) onwards are recorded in full — both the client and the AI agent. This call was made before that, or was cut off
+                by a server restart before the recording safety net existed; its transcript and document below were saved.
+              </span>
+            </Card>
+          )}
           {call.recording_key && (
             <Card className="space-y-2 p-4 print:hidden">
               <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">

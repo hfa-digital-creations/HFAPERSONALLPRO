@@ -23,6 +23,9 @@ export function registerJob(name, cronExpression, handler) {
     cronExpression,
     async () => {
       try {
+        // Settings → Automations: a switchable job is skipped when it's off everywhere.
+        const { JOB_SWITCHES, isOnForAnyOrg } = await import('../services/automationSwitches.service.js');
+        if (JOB_SWITCHES[name] && !(await isOnForAnyOrg(JOB_SWITCHES[name]))) return;
         const result = await handler();
         if (result) console.log(`[scheduler] "${name}" ran:`, result);
       } catch (err) {

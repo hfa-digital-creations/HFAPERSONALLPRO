@@ -33,13 +33,27 @@ export const DEFAULT_LIMITS = {
   leadGenMinScore: 55, // prospects at/above this become CRM leads
   outreachPerDay: 10,
   leadGenAutoOutreach: false, // false = every first message waits in Approvals
+  // The owner's own first-message wording. Placeholders: {business} {category} {city} {company}
+  // {observation} (one honest AI-written line about what we noticed). The first message never contains a link.
+  // Empty = AI writes it all.
+  leadGenMessageTemplate: [
+    'Vanakkam! We are {company}, a digital marketing agency here in Salem.',
+    '',
+    '{observation}',
+    '',
+    'We help local businesses like {business} get more customers from Instagram, Google and WhatsApp.',
+    '',
+    'Would you be interested in a free 10-minute chat about it? Just reply here.',
+  ].join('\n'),
   // Sales qualification
   qualMinBudget: 8000, // ₹/month a lead must be able to spend to be "hot"
-  qualAutoCallLink: true, // send hot leads the AI sales-call link automatically
+  qualAutoCallLink: true, // suggest the AI sales-call link for hot leads — it waits for the owner's approval, never sent automatically
   qualMaxAttempts: 3, // qualifying questions the AI may send to a quiet lead
   qualLearnings: '', // written by the weekly calibration
   // Marketing
   marketingLearnings: '', // written by the weekly marketing review; the content creator follows them
+  // Settings → Automations: keys of automations switched off (everything else is on)
+  disabledAutomations: [],
   // Owner
   ownerWhatsapp: '', // CEO brief also goes here on WhatsApp, if set
 };

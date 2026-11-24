@@ -374,7 +374,10 @@ export async function recoverInterruptedCalls() {
         const saved = await storeRecording(id, { wav: fs.readFileSync(wavPath), ...meta });
         seconds = saved?.seconds ?? null;
       }
-      await finishSalesCall(id, { durationSeconds: seconds });
+      // Real length: the recording if one was saved, else the span of the
+      // conversation (start → last transcript turn) — never "start → now",
+      // which turned a 3-minute call recovered a day later into 24 hours.
+      await finishSalesCall(id, { durationSeconds: seconds ?? (await conversationSeconds(id)) });
       await query(`UPDATE sales_calls SET summary = COALESCE(summary, '') || $2 WHERE id = $1`, [id, ' (The call was cut off by a server restart; everything up to that point was saved.)']);
       clearCheckpoint(id);
       console.log(`[sales-call] recovered interrupted call ${id}${seconds ? ` with ${seconds}s of recording` : ' (no recording captured)'}`);
@@ -512,4 +515,53 @@ export function callLinkBase() {
   if (base && built) return { base, isPublic: true };
   const local = env.clientUrl.replace(/\/$/, '');
   return { base: local, isPublic: !/localhost|127\.0\.0\.1/.test(local) };
+}
+
+/** Seconds from the call's start to its last transcript turn (0 if nobody spoke). */
+async function conversationSeconds(callId) {
+  const { rows } = await query(
+    `SELECT EXTRACT(EPOCH FROM (max((t->>'at')::timestamptz) - s.started_at))::int AS secs
+     FROM sales_calls s, jsonb_array_elements(COALESCE(s.transcript, '[]'::jsonb)) t WHERE s.id = $1 GROUP BY s.started_at`,
+    [callId]
+  );
+  return Math.max(0, rows[0]?.secs || 0);
+}
+
+// ---------- Call links: only ever sent with the owner's approval ----------
+
+/** Creates an AI sales-call link for a client and sends it from the CRM's connected WhatsApp. */
+export async function sendCallLinkToClient(organizationId, clientId, { objective = null, createdBy = null } = {}) {
+  const call = await createSalesCall({ organizationId, clientId, createdBy, mode: 'web_link', objective });
+  const link = callLinkFor(call.link_token);
+  const settings = await getSalesCallerSettings(organizationId);
+  const { rows } = await query('SELECT name FROM clients WHERE id = $1', [clientId]);
+  const first = String(rows[0]?.name || '').split(' ')[0];
+  const text = `Vanakkam${first ? ` ${first}` : ''}! ${settings.agent_name || 'Our team'} from our team would love to understand your requirement. Tap this link to talk now — free, right from your phone's browser, no app needed:\n${link}`;
+  try {
+    const wa = await import('./whatsappWeb.service.js');
+    const { chat, account } = await wa.getOrCreateChatForClient(clientId);
+    await wa.sendMessage({ accountId: account.id, chatId: chat.id, body: text, senderType: 'ai' });
+    await query(`INSERT INTO client_activities (client_id, type, content) VALUES ($1, 'note', $2)`, [clientId, `AI sales-call link sent on WhatsApp:\n${link}`]).catch(() => {});
+    return { call, link, sent: true, to: account.phone_number || null };
+  } catch (err) {
+    return { call, link, sent: false, error: err.message };
+  }
+}
+
+/**
+ * The AI wants to offer a client the sales-call link: put it in the owner's
+ * Approval Inbox instead of sending it. One pending request per client.
+ */
+export async function requestCallLinkApproval({ organizationId, clientId, reason, agent = 'sales', taskId = null }) {
+  const pending = await query(`SELECT id FROM ai_approvals WHERE status = 'pending' AND kind = 'call_link' AND payload->>'clientId' = $1`, [clientId]);
+  if (pending.rows.length) return { requested: false, alreadyPending: true };
+  const { rows } = await query('SELECT name, company FROM clients WHERE id = $1', [clientId]);
+  const who = rows[0] ? `${rows[0].name}${rows[0].company && rows[0].company !== rows[0].name ? ` (${rows[0].company})` : ''}` : 'this lead';
+  await query(
+    `INSERT INTO ai_approvals (organization_id, task_id, agent, kind, summary, payload) VALUES ($1, $2, $3, 'call_link', $4, $5)`,
+    [organizationId, taskId, agent, `Send the AI sales-call link to ${who}? ${reason}`.slice(0, 500), JSON.stringify({ clientId, objective: reason })]
+  );
+  const { notifyOwners } = await import('./aiCompany/helpers.js');
+  await notifyOwners(organizationId, 'Send a call link?', `${who}: ${reason}`, '/ai-company?tab=approvals');
+  return { requested: true };
 }

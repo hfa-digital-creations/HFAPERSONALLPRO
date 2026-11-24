@@ -134,6 +134,10 @@ export async function handleInboundTurn(chat, clientId) {
   // no reply at all, matching this app's existing "notify staff, never
   // just go silent" stance for every other not-configured/exhausted case.
   const organizationId = await resolveOrgIdFromClient(clientId);
+  {
+    const { isAutomationOn } = await import('./automationSwitches.service.js');
+    if (!(await isAutomationOn(organizationId, 'whatsapp_auto_reply'))) return; // switched off in Settings — the team replies by hand
+  }
   if (!(await hasCredits(organizationId))) {
     const handedOff = await requestHumanHandoff(chat, clientId, 'this organization has run out of chatbot credits');
     if (handedOff) {

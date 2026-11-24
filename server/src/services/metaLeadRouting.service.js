@@ -68,6 +68,11 @@ async function leastLoadedUser(pool) {
 // error is caught and logged as an 'unassigned' row, leaving owner_id
 // NULL exactly like this app's behavior before Phase 49 existed.
 export async function routeLead(client, metaLead) {
+  {
+    const { resolveOrgIdFromClient } = await import('./permissions.service.js');
+    const { isAutomationOn } = await import('./automationSwitches.service.js');
+    if (!(await isAutomationOn(await resolveOrgIdFromClient(client.id).catch(() => null), 'meta_lead_routing'))) return; // switched off in Settings
+  }
   try {
     const rule = await findMatchingRule(metaLead);
     if (!rule) {

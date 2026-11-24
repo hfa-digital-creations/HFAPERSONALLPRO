@@ -33,26 +33,24 @@ async function nurtureLeads(_input, ctx) {
 
   for (const lead of leads) {
     const daysQuiet = Math.floor((Date.now() - new Date(lead.last_touch).getTime()) / 86400e3);
-    // A call link only works for the lead if the app is on a public address.
-    const publicApp = (await import('../../salesCaller.service.js')).callLinkBase().isPublic;
-    const offerCall = publicApp && daysQuiet >= limits.callLinkAfterDays && !lead.had_call;
-    let callLink = null;
+    // Follow-ups are plain text — no links. A lead quiet for a week can be
+    // offered the AI sales call, but only after the owner approves it.
+    const offerCall = daysQuiet >= limits.callLinkAfterDays && !lead.had_call;
     if (offerCall && !ctx.dryRun) {
-      const { createSalesCall } = await import('../../salesCaller.service.js');
-      const call = await createSalesCall({ organizationId, clientId: lead.id, createdBy: null, mode: 'web_link', objective: 'Follow up a quiet lead and book a meeting' });
-      callLink = (await import('../../salesCaller.service.js')).callLinkFor(call.link_token);
-    } else if (offerCall) callLink = '[call link]';
+      const { requestCallLinkApproval } = await import('../../salesCaller.service.js');
+      await requestCallLinkApproval({ organizationId, clientId: lead.id, reason: `Quiet for ${daysQuiet} days — a call may restart the conversation.`, agent: 'sales', taskId: ctx.task?.id || null });
+    }
 
     const text = await ai(
       `You are the sales executive at ${company}, a digital marketing agency in Salem, Tamil Nadu. Write ONE short, warm WhatsApp follow-up to a lead who has been quiet for ${daysQuiet} days.
 LEAD: ${JSON.stringify({ name: lead.name, company: lead.company, city: lead.city, needs: lead.requirement_details || lead.ai_services_interested, budget: lead.budget })}
 Language: ${lead.preferred_language === 'en' ? 'simple English' : 'Tanglish (Tamil in English letters) mixed with simple English'}.
-Rules: 2-4 lines, friendly, no pressure, no fake offers or discounts, no invented facts. Ask one easy question that moves them forward.${callLink ? ` Invite them to a quick call with our AI assistant any time at this link: ${callLink}` : ''}
+Rules: 2-4 lines, friendly, no pressure, no fake offers or discounts, no invented facts. Ask one easy question that moves them forward. Never include any link or URL.
 Return only the message text.`
     );
     const sent = await whatsappClient(ctx, lead.id, text);
-    if (sent.sent) await logClientActivity(lead.id, `AI sales follow-up (WhatsApp)${callLink ? ' with call link' : ''}:\n${text}`);
-    results.push({ lead: lead.name, daysQuiet, callLink: !!callLink, ...sent, text });
+    if (sent.sent) await logClientActivity(lead.id, `AI sales follow-up (WhatsApp):\n${text}`);
+    results.push({ lead: lead.name, daysQuiet, callLinkRequested: offerCall, ...sent, text });
   }
   const sentCount = results.filter((r) => r.sent).length;
   const simulated = results.filter((r) => r.simulated).length;

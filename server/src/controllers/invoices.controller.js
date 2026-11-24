@@ -210,7 +210,8 @@ export async function markInvoicePaidRecord(invoiceId, { gateway, gatewayPayment
   // manually-marked one, like the direct UPI QR path). Best-effort: a
   // client with no WhatsApp-linkable phone, or the send itself failing,
   // never blocks the payment from actually being recorded as paid.
-  if (invoice.client_id) {
+  const { isAutomationOn } = await import('../services/automationSwitches.service.js');
+  if (invoice.client_id && (await isAutomationOn(invoice.organization_id, 'payment_confirmation'))) {
     const messageBody = `Payment received — thank you! 🎉 Invoice ${invoice.invoice_number} (₹${Number(invoice.total_amount).toLocaleString('en-IN')}) is marked paid, and we're getting started on your project right away. Your receipt is attached.`;
 
     // Renders a real PDF receipt (documents.service.js#generateReceiptFiles
