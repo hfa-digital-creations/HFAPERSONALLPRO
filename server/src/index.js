@@ -99,15 +99,13 @@ async function main() {
   import('./services/codeFix.service.js').then(({ startFixAnnouncer }) => startFixAnnouncer()).catch((err) => console.error('[code-fix] announcer failed to start:', err.message));
   await startScheduler();
 
-  // Ensure WhatsApp automation & autonomous reply/quotation delivery are always active on startup.
+  // Ensure WhatsApp auto-reply autonomy is always active on startup while preserving quotation_send_mode.
   await pool
     .query(
       `UPDATE workspace_settings
        SET whatsapp_autonomy_mode = 'fully_autonomous',
-           quotation_send_mode = 'auto_send',
            updated_at = now()
-       WHERE whatsapp_autonomy_mode <> 'fully_autonomous'
-          OR quotation_send_mode <> 'auto_send'`
+       WHERE whatsapp_autonomy_mode <> 'fully_autonomous'`
     )
     .catch((err) => console.warn('[whatsapp-web] workspace settings sync skipped:', err.message));
 

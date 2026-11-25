@@ -3,6 +3,7 @@ import { query } from '../config/db.js';
 import { env } from '../config/env.js';
 import { sendMessage as sendMessageService, sendMediaMessage, setAutomationDefaultAccount } from '../services/whatsappWeb.service.js';
 import { resumeAiForChat } from '../services/humanHandoff.service.js';
+import { streamObjectToResponse } from '../services/storage.service.js';
 import { getIo } from '../sockets/index.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
@@ -187,15 +188,49 @@ export const createQuickReply = asyncHandler(async (req, res) => {
 // the deleted whatsappMessages.controller.js#listPendingDrafts.
 export const listPendingDrafts = asyncHandler(async (req, res) => {
   const { rows } = await query(
-    `SELECT pa.*, cl.name AS client_name, ct.phone AS contact_phone
+    `SELECT pa.*,
+            cl.name AS client_name,
+            ct.phone AS contact_phone,
+            p.title AS proposal_title,
+            p.items AS proposal_items,
+            p.subtotal AS proposal_subtotal,
+            p.tax_rate AS proposal_tax_rate,
+            p.tax_amount AS proposal_tax_amount,
+            p.total_amount AS proposal_total_amount,
+            p.discount_percent AS proposal_discount_percent,
+            p.notes AS proposal_notes,
+            p.project_timeline AS proposal_timeline,
+            p.deliverables AS proposal_deliverables
      FROM whatsapp_web_pending_actions pa
      JOIN whatsapp_web_chats wc ON wc.id = pa.chat_id
      LEFT JOIN whatsapp_web_contacts ct ON ct.id = wc.contact_id
      LEFT JOIN clients cl ON cl.id = ct.client_id
+     LEFT JOIN proposals p ON p.id = pa.proposal_id
      WHERE pa.status = 'pending'
      ORDER BY pa.created_at DESC`
   );
   res.json({ drafts: rows });
+});
+
+export const previewDraftMedia = asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    `SELECT pa.media_path, pa.media_filename, p.pdf_path AS proposal_pdf_path
+     FROM whatsapp_web_pending_actions pa
+     LEFT JOIN proposals p ON p.id = pa.proposal_id
+     WHERE pa.id = $1`,
+    [req.params.id]
+  );
+  const draft = rows[0];
+  if (!draft) throw new ApiError(404, 'Draft not found.');
+
+  const objectKey = draft.media_path || draft.proposal_pdf_path;
+  if (!objectKey) throw new ApiError(404, 'No quotation PDF attached to this draft.');
+
+  const isDownload = req.query.download === '1' || req.query.download === 'true';
+  await streamObjectToResponse(objectKey, res, {
+    contentType: 'application/pdf',
+    filename: isDownload ? (draft.media_filename || 'quotation.pdf') : undefined,
+  });
 });
 
 // WHERE status = 'pending' is the same concurrency guard the deleted

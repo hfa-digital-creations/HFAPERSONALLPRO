@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Smartphone, Plus, LogOut, Trash2, Send, Tag, Zap, Users, Star, Check, Ban, FileText, Bot } from 'lucide-react';
+import { Smartphone, Plus, LogOut, Trash2, Send, Tag, Zap, Users, Star, Check, Ban, FileText, Bot, Eye, Download, X } from 'lucide-react';
 import { api } from '@/lib/api';
+import { downloadFile } from '@/lib/download';
 import { getSocket } from '@/lib/socket';
 import { confirmAction } from '@/store/confirm.store';
 import { Card } from '@/components/ui/Card';
@@ -52,6 +53,12 @@ interface WhatsAppWebMessage {
   created_at: string;
 }
 
+interface ProposalLineItem {
+  description: string;
+  quantity: number;
+  unitPrice: number;
+}
+
 interface WhatsAppWebDraft {
   id: string;
   chat_id: string;
@@ -61,7 +68,32 @@ interface WhatsAppWebDraft {
   proposal_id: string | null;
   client_name: string | null;
   contact_phone: string | null;
+  proposal_title?: string | null;
+  proposal_items?: ProposalLineItem[] | string | null;
+  proposal_subtotal?: string | number | null;
+  proposal_tax_rate?: string | number | null;
+  proposal_tax_amount?: string | number | null;
+  proposal_total_amount?: string | number | null;
+  proposal_discount_percent?: string | number | null;
+  proposal_notes?: string | null;
+  proposal_timeline?: string | null;
   created_at: string;
+}
+
+function parseProposalItems(raw: WhatsAppWebDraft['proposal_items']): ProposalLineItem[] {
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function formatMoney(value: string | number | null | undefined) {
+  const num = Number(value);
+  return Number.isFinite(num) ? `₹${num.toLocaleString('en-IN')}` : null;
 }
 
 const CHAT_STATUS_LABEL: Record<WhatsAppWebChat['status'], string> = {
@@ -97,6 +129,10 @@ export function WhatsAppWebTab() {
   const [showAddAccount, setShowAddAccount] = useState(false);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
+  const [previewDraft, setPreviewDraft] = useState<WhatsAppWebDraft | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const threadEndRef = useRef<HTMLDivElement>(null);
 
   const { data: accountsData } = useQuery<{ accounts: WhatsAppWebAccount[] }>({
@@ -149,6 +185,41 @@ export function WhatsAppWebTab() {
     threadEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [threadData]);
 
+  useEffect(() => {
+    if (!previewDraft) {
+      setPreviewUrl(null);
+      setPreviewError(null);
+      setPreviewLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    setPreviewLoading(true);
+    setPreviewError(null);
+    setPreviewUrl(null);
+
+    api
+      .get(`/whatsapp-web/drafts/${previewDraft.id}/preview`, { responseType: 'blob' })
+      .then((res) => {
+        if (cancelled) return;
+        objectUrl = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
+        setPreviewUrl(objectUrl);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setPreviewError(err?.response?.data?.error || 'Could not load quotation PDF preview.');
+      })
+      .finally(() => {
+        if (!cancelled) setPreviewLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+      if (objectUrl) window.URL.revokeObjectURL(objectUrl);
+    };
+  }, [previewDraft]);
+
   const createAccount = useMutation({
     mutationFn: async () =>
       (
@@ -197,15 +268,19 @@ export function WhatsAppWebTab() {
 
   const approveDraft = useMutation({
     mutationFn: async (id: string) => api.post(`/whatsapp-web/drafts/${id}/approve`),
-    onSuccess: () => {
+    onSuccess: (_data, id) => {
       queryClient.invalidateQueries({ queryKey: ['whatsapp-web-drafts'] });
       queryClient.invalidateQueries({ queryKey: ['whatsapp-web-chats'] });
+      if (previewDraft?.id === id) setPreviewDraft(null);
     },
   });
 
   const declineDraft = useMutation({
     mutationFn: async (id: string) => api.post(`/whatsapp-web/drafts/${id}/decline`),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['whatsapp-web-drafts'] }),
+    onSuccess: (_data, id) => {
+      queryClient.invalidateQueries({ queryKey: ['whatsapp-web-drafts'] });
+      if (previewDraft?.id === id) setPreviewDraft(null);
+    },
   });
 
   // A chat handed off to a human (a keyword match, or the AI's own
@@ -510,29 +585,173 @@ export function WhatsAppWebTab() {
             <h3 className="text-sm font-semibold text-slate-200">AI Drafts Awaiting Approval ({draftsData.drafts.length})</h3>
           </div>
           <div className="space-y-3">
-            {draftsData.drafts.map((d) => (
-              <div key={d.id} className="rounded-lg border border-surface-border p-3">
-                <p className="text-xs text-slate-500">
-                  To <span className="text-slate-300">{d.client_name || d.contact_phone}</span> — {timeAgo(d.created_at)}
-                </p>
-                {d.media_path && (
-                  <p className="mt-1 flex items-center gap-1.5 text-xs text-accent-hover">
-                    <FileText size={12} /> Quotation PDF — {d.media_filename || 'quotation.pdf'}
-                  </p>
-                )}
-                <p className="mt-1 text-sm text-slate-200">{d.drafted_body}</p>
-                <div className="mt-2 flex gap-2">
-                  <Button onClick={() => approveDraft.mutate(d.id)} disabled={approveDraft.isPending}>
-                    <Check size={13} /> Approve &amp; Send
-                  </Button>
-                  <Button variant="outline" onClick={() => declineDraft.mutate(d.id)} disabled={declineDraft.isPending}>
-                    <Ban size={13} /> Decline
-                  </Button>
+            {draftsData.drafts.map((d) => {
+              const hasQuotationPdf = Boolean(d.media_path || d.proposal_id);
+              const totalFormatted = formatMoney(d.proposal_total_amount);
+              return (
+                <div key={d.id} className="rounded-lg border border-surface-border p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-slate-500">
+                      To <span className="text-slate-300">{d.client_name || d.contact_phone}</span> — {timeAgo(d.created_at)}
+                    </p>
+                    {totalFormatted && (
+                      <span className="rounded-full bg-accent/15 px-2 py-0.5 text-xs font-medium text-accent-hover">
+                        Total: {totalFormatted}
+                      </span>
+                    )}
+                  </div>
+                  {hasQuotationPdf && (
+                    <button
+                      type="button"
+                      onClick={() => setPreviewDraft(d)}
+                      className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-accent-hover hover:underline"
+                    >
+                      <FileText size={12} /> Quotation PDF — {d.media_filename || 'quotation.pdf'}
+                    </button>
+                  )}
+                  <p className="mt-1 text-sm text-slate-200">{d.drafted_body}</p>
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    {hasQuotationPdf && (
+                      <Button variant="outline" onClick={() => setPreviewDraft(d)}>
+                        <Eye size={13} /> Preview Quotation
+                      </Button>
+                    )}
+                    <Button onClick={() => approveDraft.mutate(d.id)} disabled={approveDraft.isPending}>
+                      <Check size={13} /> Approve &amp; Send
+                    </Button>
+                    <Button variant="outline" onClick={() => declineDraft.mutate(d.id)} disabled={declineDraft.isPending}>
+                      <Ban size={13} /> Decline
+                    </Button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </Card>
+      )}
+
+      {previewDraft && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          onClick={() => setPreviewDraft(null)}
+        >
+          <div
+            className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-surface-border bg-surface-raised shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-surface-border px-5 py-4">
+              <div>
+                <h3 className="text-base font-semibold text-slate-100">
+                  {previewDraft.proposal_title || previewDraft.media_filename || 'Quotation Preview'}
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  To <span className="text-slate-200">{previewDraft.client_name || previewDraft.contact_phone}</span>
+                  {previewDraft.proposal_timeline ? ` · Timeline: ${previewDraft.proposal_timeline}` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewDraft(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-surface hover:text-slate-100"
+                aria-label="Close preview"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto p-5">
+              {(() => {
+                const items = parseProposalItems(previewDraft.proposal_items);
+                const totalFormatted = formatMoney(previewDraft.proposal_total_amount);
+                const subtotalFormatted = formatMoney(previewDraft.proposal_subtotal);
+                const taxFormatted = formatMoney(previewDraft.proposal_tax_amount);
+                if (!items.length && !totalFormatted) return null;
+                return (
+                  <div className="rounded-lg border border-surface-border bg-surface p-3.5 text-xs">
+                    {items.length > 0 && (
+                      <div className="mb-2 space-y-1">
+                        {items.map((item, idx) => (
+                          <div key={idx} className="flex items-center justify-between gap-4 text-slate-300">
+                            <span>
+                              {item.description} <span className="text-slate-500">× {item.quantity}</span>
+                            </span>
+                            <span className="font-medium text-slate-200">
+                              {formatMoney(Number(item.quantity) * Number(item.unitPrice))}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-center justify-end gap-4 border-t border-surface-border pt-2 text-slate-400">
+                      {subtotalFormatted && <span>Subtotal: {subtotalFormatted}</span>}
+                      {Number(previewDraft.proposal_tax_rate) > 0 && taxFormatted && (
+                        <span>
+                          GST ({previewDraft.proposal_tax_rate}%): {taxFormatted}
+                        </span>
+                      )}
+                      {Number(previewDraft.proposal_discount_percent) > 0 && (
+                        <span className="text-emerald-400">Discount: {previewDraft.proposal_discount_percent}%</span>
+                      )}
+                      {totalFormatted && <span className="text-sm font-semibold text-accent-hover">Total: {totalFormatted}</span>}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              <div className="rounded-lg border border-surface-border bg-surface px-3.5 py-2.5 text-xs text-slate-300">
+                <span className="font-medium text-slate-400">WhatsApp message: </span>
+                {previewDraft.drafted_body}
+              </div>
+
+              <div className="overflow-hidden rounded-lg border border-surface-border bg-surface">
+                {previewLoading ? (
+                  <div className="flex h-[58vh] items-center justify-center text-sm text-slate-400">
+                    Loading quotation PDF preview…
+                  </div>
+                ) : previewError ? (
+                  <div className="flex h-[58vh] flex-col items-center justify-center gap-2 p-6 text-center text-sm text-red-400">
+                    <p>{previewError}</p>
+                  </div>
+                ) : previewUrl ? (
+                  <iframe
+                    src={previewUrl}
+                    title={previewDraft.media_filename || 'Quotation PDF preview'}
+                    className="h-[58vh] w-full bg-white"
+                  />
+                ) : null}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-surface-border px-5 py-3.5">
+              <Button
+                variant="outline"
+                onClick={() =>
+                  downloadFile(
+                    `/whatsapp-web/drafts/${previewDraft.id}/preview?download=1`,
+                    previewDraft.media_filename || 'quotation.pdf'
+                  )
+                }
+              >
+                <Download size={14} /> Download PDF
+              </Button>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  onClick={() => declineDraft.mutate(previewDraft.id)}
+                  disabled={declineDraft.isPending}
+                >
+                  <Ban size={14} /> Decline
+                </Button>
+                <Button
+                  onClick={() => approveDraft.mutate(previewDraft.id)}
+                  disabled={approveDraft.isPending}
+                >
+                  <Check size={14} /> Approve &amp; Send
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

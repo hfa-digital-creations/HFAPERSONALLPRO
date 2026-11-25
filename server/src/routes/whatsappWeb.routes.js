@@ -16,6 +16,7 @@ import {
   listQuickReplies,
   createQuickReply,
   listPendingDrafts,
+  previewDraftMedia,
   approveDraft,
   declineDraft,
   listMessagesForClient,
@@ -45,6 +46,7 @@ whatsappWebRouter.get('/quick-replies', listQuickReplies);
 whatsappWebRouter.post('/quick-replies', createQuickReply);
 
 whatsappWebRouter.get('/drafts', listPendingDrafts);
+whatsappWebRouter.get('/drafts/:id/preview', previewDraftMedia);
 whatsappWebRouter.post('/drafts/:id/approve', approveDraft);
 whatsappWebRouter.post('/drafts/:id/decline', declineDraft);
 
