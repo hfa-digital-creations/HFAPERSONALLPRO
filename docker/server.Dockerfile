@@ -1,27 +1,27 @@
-# Production image for the HFA OS API.
+# Production image for the HFA OS API. Build context: the repo root.
 #
-# Voice (whisper.cpp/Piper) ships as Windows binaries under server/vendor/
-# for local dev on Windows — those won't run in this Linux container.
-# voice.service.js checks for the binaries before use and returns 503 on
-# /api/voice/* instead of crashing, so the rest of the app is unaffected.
-# To enable voice in production, vendor Linux builds of whisper.cpp/Piper
-# into server/vendor/ before building this image (same directory layout:
-# whisper/bin/.../whisper-server, whisper/models/*.bin, piper/bin/piper/piper,
-# piper/voices/*.onnx) and update the exe names in voice.service.js, which
-# currently hardcodes the .exe suffix.
-FROM node:20-alpine AS deps
+# Voice is Gemini Live over Socket.IO (no local binaries), so nothing
+# platform-specific needs vendoring. The repo is an npm workspace with one
+# lockfile at the root, so dependencies are installed through it for the
+# server workspace only, giving the exact versions used in development.
+FROM node:22-alpine AS deps
 WORKDIR /app
-COPY server/package*.json ./
-RUN npm ci --omit=dev
+COPY package.json package-lock.json ./
+COPY server/package.json server/
+COPY client/package.json client/
+RUN npm ci --omit=dev --workspace=server --include-workspace-root=false
 
-FROM node:20-alpine
+FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=deps /app/node_modules ./node_modules
-COPY server/package*.json ./
-COPY server/src ./src
+COPY package.json ./
+COPY server/package.json server/
+COPY server/src server/src
+COPY server/scripts server/scripts
 # automation.controller.js reads the n8n templates from <repo>/docs.
-COPY docs/n8n-templates /docs/n8n-templates
+COPY docs/n8n-templates docs/n8n-templates
 
+WORKDIR /app/server
 EXPOSE 4000
 CMD ["node", "src/index.js"]
