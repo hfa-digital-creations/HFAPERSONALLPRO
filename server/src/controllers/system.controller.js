@@ -14,6 +14,7 @@ async function checkPostgres() {
 }
 
 async function checkRedis() {
+  if (process.env.REDIS_DISABLED === 'true') return { name: 'Redis', healthy: null, note: 'Disabled on this deployment' };
   const start = Date.now();
   try {
     await redis.ping();

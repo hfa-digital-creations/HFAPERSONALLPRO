@@ -80,8 +80,13 @@ async function main() {
   await pool.query('SELECT 1');
   console.log('[db] connected');
 
-  await connectRedis();
-  console.log('[redis] connected');
+  // Redis is only a health-check extra; hosted test deploys run without it.
+  if (process.env.REDIS_DISABLED === 'true') {
+    console.log('[redis] disabled (REDIS_DISABLED=true)');
+  } else {
+    await connectRedis();
+    console.log('[redis] connected');
+  }
 
   await ensureBucket();
 

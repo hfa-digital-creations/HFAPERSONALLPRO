@@ -20,6 +20,8 @@ ENV NODE_ENV=production
 COPY --from=deps /app/node_modules ./node_modules
 COPY server/package*.json ./
 COPY server/src ./src
+# automation.controller.js reads the n8n templates from <repo>/docs.
+COPY docs/n8n-templates /docs/n8n-templates
 
 EXPOSE 4000
 CMD ["node", "src/index.js"]

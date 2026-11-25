@@ -4,15 +4,26 @@ import { currentDbOrg, TOUCHES_ISOLATED } from './dbContext.js';
 
 const { Pool } = pg;
 
-export const pool = new Pool({
-  host: env.db.host,
-  port: env.db.port,
-  user: env.db.user,
-  password: env.db.password,
-  database: env.db.name,
-  max: 20,
-  idleTimeoutMillis: 30000,
-});
+// Hosted databases (Render, Supabase, Neon) hand out one DATABASE_URL;
+// the local Docker Postgres uses the separate DB_* settings.
+export const pool = new Pool(
+  process.env.DATABASE_URL
+    ? {
+        connectionString: process.env.DATABASE_URL,
+        ssl: process.env.DB_SSL === 'false' ? false : { rejectUnauthorized: false },
+        max: 10,
+        idleTimeoutMillis: 30000,
+      }
+    : {
+        host: env.db.host,
+        port: env.db.port,
+        user: env.db.user,
+        password: env.db.password,
+        database: env.db.name,
+        max: 20,
+        idleTimeoutMillis: 30000,
+      }
+);
 
 pool.on('error', (err) => {
   console.error('[db] unexpected error on idle client', err);
