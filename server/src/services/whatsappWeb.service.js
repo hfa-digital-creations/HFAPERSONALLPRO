@@ -413,39 +413,30 @@ export async function setAutomationDefaultAccount(accountId) {
 // phone, then reuses the exact same getOrCreateContact/getOrCreateChat
 // this module already uses for inbound messages, so a client-initiated
 // automation chat is indistinguishable in the UI from one a lead started.
-export async function getOrCreateChatForClient(clientId) {
+export async function getOrCreateChatForClient(clientId, { phoneOverride } = {}) {
   const { rows } = await query('SELECT phone, name FROM clients WHERE id = $1', [clientId]);
   const client = rows[0];
-  if (!client?.phone) throw new Error('This client has no phone number on file.');
+  const phone = phoneOverride || client?.phone;
+  if (!phone) throw new Error('This client has no phone number on file.');
 
   const account = await getAutomationDefaultAccount();
 
-  // Confirmed live: constructing a fresh phone@c.us JID and sending to it
-  // can fail outright ("No LID for user") for a contact whose real,
-  // already-established WhatsApp identity is only reachable through a
-  // different address — most commonly their privacy-routed @lid, from
-  // an earlier inbound conversation (see phone_confirmed's own
-  // reasoning in whatsappTools.js#save_lead_details for why a client's
-  // phone number and their actual reachable WhatsApp address aren't
-  // always the same thing). If this client already has a linked
-  // contact with real chat activity, reuse that exact address instead
-  // of gambling on a newly-constructed one WhatsApp may not be able to
-  // resolve. Only falls through to constructing fresh @c.us when no
-  // prior contact exists at all — the genuinely-new-lead case, where
-  // there's nothing to reuse yet.
-  const { rows: existingContactRows } = await query(
-    `SELECT c.id, c.wa_id FROM whatsapp_web_contacts c
-     LEFT JOIN whatsapp_web_chats ch ON ch.contact_id = c.id
-     WHERE c.client_id = $1 AND c.whatsapp_web_account_id = $2
-     ORDER BY ch.last_message_at DESC NULLS LAST LIMIT 1`,
-    [clientId, account.id]
-  );
-  const existing = existingContactRows[0];
+  const existing = phoneOverride
+    ? null
+    : (
+        await query(
+          `SELECT c.id, c.wa_id FROM whatsapp_web_contacts c
+           LEFT JOIN whatsapp_web_chats ch ON ch.contact_id = c.id
+           WHERE c.client_id = $1 AND c.whatsapp_web_account_id = $2
+           ORDER BY ch.last_message_at DESC NULLS LAST LIMIT 1`,
+          [clientId, account.id]
+        )
+      ).rows[0];
 
-  const waId = existing?.wa_id || `${client.phone.replace(/\D/g, '')}@c.us`;
+  const waId = existing?.wa_id || `${phone.replace(/\D/g, '')}@c.us`;
   const contact = existing
     ? { id: existing.id, client_id: clientId }
-    : await getOrCreateContact(account.id, waId, { name: client.name, phone: client.phone });
+    : await getOrCreateContact(account.id, waId, { name: client?.name, phone });
 
   // A fresh contact from getOrCreateContact() above may already have
   // client_id filled in via findClientIdByPhone's fuzzy match, but that's

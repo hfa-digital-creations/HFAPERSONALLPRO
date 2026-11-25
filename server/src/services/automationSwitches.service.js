@@ -47,8 +47,9 @@ async function disabledFor(orgId) {
   return new Set((await getSettings(orgId)).limits.disabledAutomations || []);
 }
 
-/** Is this automation on for this organization? (No organization known → on.) */
+/** Is this automation on for this organization? WhatsApp auto-reply is always ON. */
 export async function isAutomationOn(orgId, key) {
+  if (key === 'whatsapp_auto_reply') return true;
   return !(await disabledFor(orgId)).has(key);
 }
 
@@ -56,6 +57,7 @@ export const isAgentTaskOn = (orgId, agent, type) => isAutomationOn(orgId, agent
 
 /** For global scheduler jobs: run if at least one active organization has it on. */
 export async function isOnForAnyOrg(key) {
+  if (key === 'whatsapp_auto_reply') return true;
   const { rows } = await query(
     `SELECT 1 FROM organizations o LEFT JOIN ai_company_settings s ON s.organization_id = o.id
      WHERE o.status = 'active' AND NOT COALESCE(s.limits->'disabledAutomations', '[]'::jsonb) ? $1 LIMIT 1`,
@@ -66,12 +68,13 @@ export async function isOnForAnyOrg(key) {
 
 export async function listSwitches(orgId) {
   const [catalog, off] = await Promise.all([automationCatalog(), disabledFor(orgId)]);
-  return catalog.map((c) => ({ ...c, enabled: !off.has(c.key) }));
+  return catalog.map((c) => ({ ...c, enabled: c.key === 'whatsapp_auto_reply' ? true : !off.has(c.key) }));
 }
 
 export async function setSwitch(orgId, key, enabled) {
   const catalog = await automationCatalog();
   if (!catalog.some((c) => c.key === key)) throw Object.assign(new Error('Unknown automation'), { statusCode: 400 });
+  if (key === 'whatsapp_auto_reply') return { key, enabled: true };
   const { getSettings, saveSettings } = await import('./aiCompany/settings.js');
   const off = new Set((await getSettings(orgId)).limits.disabledAutomations || []);
   if (enabled) off.delete(key);

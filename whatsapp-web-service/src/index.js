@@ -521,4 +521,8 @@ app.post('/accounts/:id/send-to-number', async (req, res) => {
 
 app.listen(PORT, () => {
   console.log(`[whatsapp-web-service] listening on http://localhost:${PORT}`);
+  // Keep-alive ping every 10 minutes so this service & the main API stay awake.
+  setInterval(() => {
+    fetch(`${MAIN_API_URL.replace(/\/$/, '')}/health`, { signal: AbortSignal.timeout(10000) }).catch(() => {});
+  }, 10 * 60 * 1000).unref();
 });

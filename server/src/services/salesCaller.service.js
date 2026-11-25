@@ -111,13 +111,22 @@ export async function appendCallTranscript(callId, { userText, assistantText }) 
   await query(`UPDATE sales_calls SET transcript = transcript || $2::jsonb WHERE id = $1`, [callId, JSON.stringify(entries)]);
 }
 
-async function findClientWhatsAppChat(clientId) {
-  const { rows } = await query(
-    `SELECT ch.id FROM whatsapp_web_chats ch JOIN whatsapp_web_contacts ct ON ct.id = ch.contact_id
-     WHERE ct.client_id = $1 ORDER BY ch.last_message_at DESC NULLS LAST LIMIT 1`,
-    [clientId]
-  ).catch(() => ({ rows: [] }));
-  return rows[0]?.id || null;
+async function findClientWhatsAppChat(clientId, phoneOverride = null) {
+  if (!phoneOverride) {
+    const { rows } = await query(
+      `SELECT ch.id FROM whatsapp_web_chats ch JOIN whatsapp_web_contacts ct ON ct.id = ch.contact_id
+       WHERE ct.client_id = $1 ORDER BY ch.last_message_at DESC NULLS LAST LIMIT 1`,
+      [clientId]
+    ).catch(() => ({ rows: [] }));
+    if (rows[0]?.id) return rows[0].id;
+  }
+  try {
+    const wa = await import('./whatsappWeb.service.js');
+    const { chat } = await wa.getOrCreateChatForClient(clientId, phoneOverride ? { phoneOverride } : undefined);
+    return chat?.id || null;
+  } catch {
+    return null;
+  }
 }
 
 const LANGUAGE_RULES = {
@@ -170,6 +179,8 @@ HOW YOU SELL — consultative and persistent, aiming to convert on this call:
 4. Handle objections with empathy, then facts about what we deliver (shoot, content writing, editing — everything is included), then a question: price → hold firm on the fixed price and explain everything included (never discount or change the quotation price yourself; if they still insist on custom pricing, call request_human_handoff); "let me think" → find the real concern and address it; "no time" → offer to keep it short or a specific callback time; trust → explain process, support and what they get.
 5. Always ask for a concrete next step before ending: confirming the quotation, a payment to start, or a fixed callback time. Ask for the commitment clearly at least twice during the call.
 6. If they clearly decline two times, respect it graciously, leave the door open, and end politely. Never pressure, guilt or argue.
+- When the client asks for a quotation or agrees to receive a quote, call send_quotation IMMEDIATELY with their chosen plan/requirement so the quotation PDF is generated and sent to their WhatsApp right away during the call.
+- If the given phone number is NOT a WhatsApp number (or send_quotation / WhatsApp delivery says it could not send to that number), politely ask the client again for their active WhatsApp number, save it with save_lead_details (phone), and call send_quotation again with that WhatsApp number.
 - When they confirm they want to proceed, call confirm_quotation_and_request_payment. If they want a human, or something needs custom pricing/contract/legal, call request_human_handoff.
 ${hasWhatsApp ? '- Quotation PDFs and payment links go to the client on WhatsApp automatically — tell them to check WhatsApp.' : '- This client has no WhatsApp chat connected, so quotations and payment links are shared by the team after the call — say "our team will send it to you shortly", never "I sent it on WhatsApp".'}
 ${practice ? '- PRACTICE CALL: the person on the line is a team member role-playing a client. Tools are simulated. Play it exactly as a real call.' : ''}
@@ -191,6 +202,29 @@ export function buildOpeningInstruction({ settings, organizationName, clientName
   return `(The call just connected${practice ? ' — practice call' : ''}. ${name ? `The client is ${name}.` : 'You do not know the client\'s name yet.'}) Open the call in ${lang}: greet ${name ? 'them by name' : 'them'}, say you're ${settings.agent_name} from ${company}, mention in a few words that the call is recorded for quality, and ask if it's a good time to talk for two minutes. Two short sentences, warm and natural.`;
 }
 
+const SEND_QUOTATION_TOOL = {
+  name: 'send_quotation',
+  description:
+    'Generate (or resend if already created) the official quotation PDF and send it directly to the client on WhatsApp right now. Call this immediately whenever the client asks you to send the quotation/quote during the call. If delivery fails because the number is not on WhatsApp, ask the client for their active WhatsApp number and call this again with whatsappNumber.',
+  parameters: {
+    type: 'object',
+    properties: {
+      planOrRequirement: {
+        type: 'string',
+        description: 'The chosen plan or requirement summary (e.g. "15-reel plan — ₹25,000/month, shoot, content writing, and everything included").',
+      },
+      budget: {
+        type: 'string',
+        description: 'The discussed budget or plan price if known.',
+      },
+      whatsappNumber: {
+        type: 'string',
+        description: 'A newly provided WhatsApp phone number if the previous number was not on WhatsApp.',
+      },
+    },
+  },
+};
+
 /**
  * The tools the call agent can use. Real calls reuse the WhatsApp agent's
  * handlers (ctx = {clientId, conversationId: the client's WhatsApp chat, if
@@ -202,9 +236,11 @@ export async function buildSalesToolset({ call, organizationId, onEvent }) {
   const practice = call.mode === 'practice';
   const chatId = practice || !call.client_id ? null : await findClientWhatsAppChat(call.client_id);
 
-  const declarations = whatsappTools
-    .filter((t) => t.name !== 'negotiate_quotation_price')
-    .map((t) => ({ name: t.name, description: t.description, parametersJsonSchema: t.parameters }));
+  const declarations = [...whatsappTools.filter((t) => t.name !== 'negotiate_quotation_price'), SEND_QUOTATION_TOOL].map((t) => ({
+    name: t.name,
+    description: t.description,
+    parametersJsonSchema: t.parameters,
+  }));
 
   async function searchOrgKnowledge(q) {
     const results = await searchKnowledge(q, organizationId, 3);
@@ -217,17 +253,86 @@ export async function buildSalesToolset({ call, organizationId, onEvent }) {
   const PRACTICE_RESULTS = {
     save_lead_details: 'Saved (practice — nothing written to the CRM).',
     flag_buying_intent: 'Noted the buying intent (practice).',
+    send_quotation: 'Practice: act as if the quotation PDF was sent to the client on WhatsApp.',
     negotiate_quotation_price:
       'Practice: act as if a one-time 2% discount was applied and the updated quotation was sent. Any further pushback: hold on value, then offer a team callback.',
     confirm_quotation_and_request_payment: 'Practice: act as if the payment link was sent to the client on WhatsApp.',
     request_human_handoff: 'Practice: act as if a team member was notified and will call back.',
   };
 
+  async function handleSendQuotation(args = {}) {
+    if (!call.client_id) return { content: 'No client record linked to this call. Ask the client for their WhatsApp number and save it first.' };
+
+    if (args.whatsappNumber) {
+      const digits = String(args.whatsappNumber).replace(/\D/g, '');
+      if (digits.length < 7 || digits.length > 15) {
+        return { content: `"${args.whatsappNumber}" does not look like a valid WhatsApp number. Ask the client again for their active WhatsApp number with country/area digits.` };
+      }
+      await query(
+        `UPDATE clients SET phone = $2, phone_confirmed = true, updated_at = now() WHERE id = $1`,
+        [call.client_id, args.whatsappNumber]
+      );
+    }
+
+    const resolvedChatId = args.whatsappNumber
+      ? await findClientWhatsAppChat(call.client_id, args.whatsappNumber)
+      : chatId || (await findClientWhatsAppChat(call.client_id));
+    if (!resolvedChatId) {
+      return {
+        content:
+          'Could not reach this number on WhatsApp (it may not be a WhatsApp number or WhatsApp is not connected). Ask the client again for their active WhatsApp number so we can send the quotation there.',
+      };
+    }
+
+    if (args.planOrRequirement || args.budget) {
+      await query(
+        `UPDATE clients
+         SET requirement_details = COALESCE(NULLIF($2, ''), requirement_details),
+             budget = COALESCE(NULLIF($3, ''), NULLIF(budget, ''), 'Confirmed on sales call'),
+             updated_at = now()
+         WHERE id = $1`,
+        [call.client_id, args.planOrRequirement || '', args.budget || '']
+      );
+    } else {
+      await query(
+        `UPDATE clients SET budget = COALESCE(NULLIF(budget, ''), 'Confirmed on sales call'), updated_at = now() WHERE id = $1`,
+        [call.client_id]
+      );
+    }
+
+    try {
+      const { rows: existingRows } = await query(
+        `SELECT * FROM proposals WHERE client_id = $1 AND source = 'whatsapp_ai' AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1`,
+        [call.client_id]
+      );
+
+      if (existingRows[0]) {
+        const { deliverQuotation } = await import('./whatsappWebConversation.service.js');
+        await deliverQuotation(resolvedChatId, existingRows[0]);
+        return { content: 'The existing quotation PDF has been sent to the client on WhatsApp right now. Tell them to check WhatsApp.' };
+      }
+
+      const { generateQuotationForClient } = await import('./quotationGenerator.service.js');
+      const proposal = await generateQuotationForClient(call.client_id, resolvedChatId);
+      if (!proposal) {
+        return { content: 'Could not auto-generate a quotation because the requirement details were incomplete or did not match a priced service. Tell the client our team will share the quotation shortly.' };
+      }
+      return { content: 'Quotation PDF has been generated and sent to the client on WhatsApp right now. Tell them to check WhatsApp.' };
+    } catch (err) {
+      console.error('[sales-call] send_quotation failed:', err.message);
+      return {
+        content:
+          `Sending to that number on WhatsApp failed (${err.message}). The given number may not be a WhatsApp number. Politely ask the client again for their active WhatsApp number, then call send_quotation with whatsappNumber.`,
+      };
+    }
+  }
+
   async function handle(name, args) {
     onEvent?.(name, args);
     if (name === 'search_business_knowledge') return { content: await searchOrgKnowledge(args.query || '') };
     if (practice) return { content: PRACTICE_RESULTS[name] || 'Done (practice).' };
 
+    if (name === 'send_quotation') return await handleSendQuotation(args);
     if (name === 'request_human_handoff') {
       await requestCallHandoff(call, args.reason || 'client asked for a team member');
       return { content: 'A team member has been notified and will call the client back. Tell them that warmly — do not keep negotiating.' };

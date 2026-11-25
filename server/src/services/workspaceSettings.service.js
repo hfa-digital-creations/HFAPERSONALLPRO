@@ -8,7 +8,7 @@ import { query } from '../config/db.js';
 // used for ingestLead()/notifyUser()/fetchMetaLeadsDashboard().
 export async function getWhatsappAutonomyMode() {
   const { rows } = await query(`SELECT whatsapp_autonomy_mode FROM workspace_settings LIMIT 1`);
-  return rows[0]?.whatsapp_autonomy_mode || 'draft_and_approve';
+  return rows[0]?.whatsapp_autonomy_mode || 'fully_autonomous';
 }
 
 export async function setWhatsappAutonomyMode(mode) {
@@ -22,10 +22,11 @@ export async function setWhatsappAutonomyMode(mode) {
 // A deliberately separate toggle from whatsapp_autonomy_mode — sending
 // a real priced quotation automatically is a bigger real-world
 // consequence than an autonomous chat reply, so it's controlled on its
-// own (059_ai_quotations.sql), defaulting to manual_send.
+// own (059_ai_quotations.sql), now defaulting to auto_send so quotes
+// generated during calls/chats go out automatically.
 export async function getQuotationSendMode() {
   const { rows } = await query(`SELECT quotation_send_mode FROM workspace_settings LIMIT 1`);
-  return rows[0]?.quotation_send_mode || 'manual_send';
+  return rows[0]?.quotation_send_mode || 'auto_send';
 }
 
 export async function setQuotationSendMode(mode) {

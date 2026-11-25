@@ -99,6 +99,18 @@ async function main() {
   import('./services/codeFix.service.js').then(({ startFixAnnouncer }) => startFixAnnouncer()).catch((err) => console.error('[code-fix] announcer failed to start:', err.message));
   await startScheduler();
 
+  // Ensure WhatsApp automation & autonomous reply/quotation delivery are always active on startup.
+  await pool
+    .query(
+      `UPDATE workspace_settings
+       SET whatsapp_autonomy_mode = 'fully_autonomous',
+           quotation_send_mode = 'auto_send',
+           updated_at = now()
+       WHERE whatsapp_autonomy_mode <> 'fully_autonomous'
+          OR quotation_send_mode <> 'auto_send'`
+    )
+    .catch((err) => console.warn('[whatsapp-web] workspace settings sync skipped:', err.message));
+
   // Not awaited — the whatsapp-web-service network round-trip shouldn't
   // delay the API coming up, and the recurring job (whatsappSessionWatchdog
   // .job.js) is the real safety net regardless. This just closes the gap
@@ -108,6 +120,16 @@ async function main() {
   reconcileWhatsappWebSessions().catch((err) =>
     console.error('[whatsapp-web] startup session reconciliation failed:', err.message)
   );
+
+  // Keep-alive ping every 10 minutes so neither the API server nor whatsapp-web-service spins down.
+  const KEEPALIVE_MS = 10 * 60 * 1000;
+  setInterval(() => {
+    const selfUrl = process.env.RENDER_EXTERNAL_URL || process.env.PUBLIC_API_URL || `http://127.0.0.1:${env.port}`;
+    fetch(`${selfUrl.replace(/\/$/, '')}/api/health`, { signal: AbortSignal.timeout(10000) }).catch(() => {});
+    if (env.whatsappWeb?.serviceUrl) {
+      fetch(`${env.whatsappWeb.serviceUrl.replace(/\/$/, '')}/health`, { signal: AbortSignal.timeout(10000) }).catch(() => {});
+    }
+  }, KEEPALIVE_MS).unref();
 
   httpServer.listen(env.port, () => {
     console.log(`[server] HFA OS API listening on http://localhost:${env.port}`);
