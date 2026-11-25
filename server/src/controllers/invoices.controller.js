@@ -50,12 +50,7 @@ async function nextInvoiceNumber(client) {
   return `INV-${year}-${serial}`;
 }
 
-/**
- * Shared by the direct "create invoice" endpoint and proposal-to-invoice
- * conversion — both need the same numbering/PDF/payment-record/indexing
- * steps, just sourced from different inputs (a form body vs. an existing
- * proposal's fields).
- */
+
 export async function createInvoiceRecord({ clientId, projectId, proposalId, items, taxRate, dueDate, createdBy }) {
   const { subtotal, taxAmount, total } = computeTotals(items, taxRate);
 
