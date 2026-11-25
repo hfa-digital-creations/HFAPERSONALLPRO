@@ -9,15 +9,36 @@ import { env } from '../config/env.js';
  */
 const sign = (data) => crypto.createHmac('sha256', env.jwt.accessSecret).update(data).digest('base64url');
 
+// The app's public address is Cloudflare: PUBLIC_BASE_URL (a fixed domain
+// on a named Cloudflare Tunnel), or else the running cloudflared quick
+// tunnel's *.trycloudflare.com address, read from its local metrics
+// endpoint (start it with `--metrics 127.0.0.1:20241`). The quick-tunnel
+// address changes when cloudflared restarts, so it is re-read every 20s —
+// new call links, media links and CORS always use the current one.
+// ngrok is no longer used for any of these.
+const QUICK_TUNNEL_METRICS = process.env.CLOUDFLARED_METRICS || '127.0.0.1:20241';
+let quickTunnelUrl = null;
+
+async function refreshQuickTunnel() {
+  try {
+    const res = await fetch(`http://${QUICK_TUNNEL_METRICS}/quicktunnel`, { signal: AbortSignal.timeout(3000) });
+    const { hostname } = await res.json();
+    const next = hostname ? `https://${hostname}` : null;
+    if (next !== quickTunnelUrl) console.log(`[public-url] Cloudflare tunnel address: ${next || '(none)'}`);
+    quickTunnelUrl = next;
+  } catch {
+    if (quickTunnelUrl) console.log('[public-url] Cloudflare tunnel is not running');
+    quickTunnelUrl = null;
+  }
+}
+if (!process.env.PUBLIC_BASE_URL) {
+  await refreshQuickTunnel();
+  setInterval(refreshQuickTunnel, 20_000).unref();
+}
+
 export function publicBaseUrl() {
   if (process.env.PUBLIC_BASE_URL) return process.env.PUBLIC_BASE_URL.replace(/\/$/, '');
-  try {
-    const u = new URL(env.meta.redirectUri || '');
-    if (u.protocol === 'https:' && !/localhost|127\.0\.0\.1/.test(u.hostname)) return u.origin;
-  } catch {
-    /* not set */
-  }
-  return null;
+  return quickTunnelUrl;
 }
 
 export function makePublicMediaUrl(objectKey, ttlSeconds = 2 * 3600) {
