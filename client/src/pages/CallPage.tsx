@@ -372,11 +372,9 @@ function RealisticPhoneCall({
   callToken: string;
   call: PublicCall;
 }) {
-  const tamil = call.language !== 'en';
   const socketRef = useRef<Socket | null>(null);
   const [seconds, setSeconds] = useState(0);
   const [ended, setEnded] = useState(false);
-  const [declined, setDeclined] = useState(false);
   const [showCaptions, setShowCaptions] = useState(true);
   const [connectError, setConnectError] = useState<string | null>(null);
   const [clockLabel, setClockLabel] = useState(getLocalTimeLabel);
@@ -407,7 +405,6 @@ function RealisticPhoneCall({
   }, []);
 
   function answerCall() {
-    setDeclined(false);
     setEnded(false);
     setSeconds(0);
     setConnectError(null);
@@ -425,25 +422,23 @@ function RealisticPhoneCall({
   }
 
   const active = voice.isActive;
-  const mode: 'incoming' | 'active' | 'ended' = active ? 'active' : ended || declined ? 'ended' : 'incoming';
+  const mode: 'incoming' | 'active' | 'ended' = active ? 'active' : ended ? 'ended' : 'incoming';
 
   const liveStatusText = active
     ? voice.status === 'connecting'
-      ? tamil ? 'இணைக்கப்படுகிறது…' : 'Connecting HD audio…'
+      ? 'Connecting HD audio…'
       : voice.muted
-      ? tamil ? 'Mic mute செய்யப்பட்டுள்ளது' : 'Microphone muted'
+      ? 'Microphone muted'
       : voice.status === 'listening'
-      ? tamil ? 'உங்களைக் கேட்கிறேன்…' : 'Listening to you…'
+      ? 'Listening to you…'
       : voice.status === 'thinking'
-      ? tamil ? 'சிறிது நேரம்…' : 'One moment…'
+      ? 'One moment…'
       : voice.status === 'speaking'
-      ? tamil ? 'பேசுகிறேன்…' : 'Speaking…'
+      ? 'Speaking…'
       : ''
     : ended
-    ? tamil ? 'அழைப்பு முடிந்தது' : 'Call ended'
-    : declined
-    ? tamil ? 'அழைப்பு தவிர்க்கப்பட்டது' : 'Call declined'
-    : tamil ? 'அழைப்பு வருகிறது…' : 'Incoming HD voice call…';
+    ? 'Call ended'
+    : 'Incoming HD voice call…';
 
   return (
     <div className="flex min-h-[100dvh] w-full flex-col justify-between px-6 pb-8 pt-4 sm:min-h-[680px] sm:px-8 sm:pb-9 sm:pt-5">
@@ -473,10 +468,8 @@ function RealisticPhoneCall({
             {active
               ? formatClock(seconds)
               : ended
-              ? `${tamil ? 'முடிந்தது' : 'Ended'} · ${formatClock(seconds)}`
-              : declined
-              ? tamil ? 'தவிர்க்கப்பட்டது' : 'Declined'
-              : tamil ? 'உள்வரும் அழைப்பு' : 'Incoming Call'}
+              ? `Ended · ${formatClock(seconds)}`
+              : 'Incoming Call'}
           </span>
         </div>
 
@@ -495,11 +488,7 @@ function RealisticPhoneCall({
         {/* Client Greeting */}
         <p className="mt-1.5 text-xs text-orange-200/65">
           {call.clientName
-            ? tamil
-              ? `${call.clientName} அவர்களுக்கு AI அழைப்பு`
-              : `Calling ${call.clientName} · AI Sales Assistant`
-            : tamil
-            ? 'AI விற்பனை உதவியாளர்'
+            ? `Calling ${call.clientName} · AI Sales Assistant`
             : 'AI Sales Assistant'}
         </p>
 
@@ -567,7 +556,7 @@ function RealisticPhoneCall({
                 {voice.muted ? <MicOff size={22} /> : <Mic size={22} />}
               </span>
               <span className="text-[11px] text-orange-200/70">
-                {voice.muted ? (tamil ? 'Unmute' : 'Unmute') : (tamil ? 'Mute' : 'Mute')}
+                {voice.muted ? 'Unmute' : 'Mute'}
               </span>
             </button>
 
@@ -580,7 +569,7 @@ function RealisticPhoneCall({
               <span className="flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-red-500 to-rose-700 text-white shadow-[0_0_28px_rgba(239,68,68,0.55)] transition-transform hover:scale-105 active:scale-95">
                 <PhoneOff size={26} />
               </span>
-              <span className="text-[11px] text-orange-200/70">{tamil ? 'முடி' : 'End'}</span>
+              <span className="text-[11px] text-orange-200/70">End</span>
             </button>
 
             <button
@@ -598,20 +587,14 @@ function RealisticPhoneCall({
               >
                 {showCaptions ? <Volume2 size={22} /> : <VolumeX size={22} />}
               </span>
-              <span className="text-[11px] text-orange-200/70">{tamil ? 'எழுத்து' : 'Captions'}</span>
+              <span className="text-[11px] text-orange-200/70">Captions</span>
             </button>
           </div>
-        ) : ended || declined ? (
-          /* Call Ended / Declined Dock */
+        ) : ended ? (
+          /* Call Ended Dock */
           <div className="flex flex-col items-center gap-3">
             <p className="text-center text-xs text-orange-200/70">
-              {ended
-                ? tamil
-                  ? 'பேசியதற்கு நன்றி! எங்க team விரைவில் தொடர்பு கொள்ளும்.'
-                  : 'Thanks for talking with us. Our team will follow up shortly.'
-                : tamil
-                ? 'நீங்க எப்போது வேண்டுமானாலும் மீண்டும் அழைப்பை ஏற்கலாம்.'
-                : 'Changed your mind? You can still answer the call below.'}
+              Thanks for talking with us. Our team will follow up shortly.
             </p>
             <button
               type="button"
@@ -619,51 +602,33 @@ function RealisticPhoneCall({
               className="inline-flex items-center gap-2 rounded-full border border-orange-400/50 bg-gradient-to-r from-orange-600 to-amber-600 px-6 py-3 text-sm font-semibold text-white shadow-[0_0_24px_rgba(255,115,0,0.45)] transition-transform hover:scale-105 active:scale-95"
             >
               <PhoneCall size={16} />
-              <span>{tamil ? 'மீண்டும் பேசுங்க' : 'Call Again'}</span>
+              <span>Call Again</span>
             </button>
           </div>
         ) : (
-          /* Realistic Incoming Call Answer / Decline Dock */
+          /* Realistic Incoming Call Answer Dock */
           <div className="flex w-full max-w-xs flex-col items-center gap-4">
             <p className="slide-hint text-xs font-medium text-orange-200/80">
-              {tamil ? 'பேச Answer button-ஐ அழுத்துங்க' : 'Tap Answer to connect with voice'}
+              Tap Answer to connect with voice
             </p>
-            <div className="flex w-full items-center justify-around">
-              <button
-                type="button"
-                onClick={() => setDeclined(true)}
-                aria-label="Decline call"
-                className="flex flex-col items-center gap-2"
-              >
-                <span className="flex h-16 w-16 items-center justify-center rounded-full border border-red-400/35 bg-gradient-to-br from-red-600/90 to-rose-800/95 text-white shadow-[0_0_22px_rgba(220,38,38,0.4)] transition-transform hover:scale-105 active:scale-95">
-                  <PhoneOff size={25} />
-                </span>
-                <span className="text-xs font-medium text-orange-200/75">{tamil ? 'வேண்டாம்' : 'Decline'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={answerCall}
-                aria-label="Answer call"
-                className="flex flex-col items-center gap-2"
-              >
-                <span className="answer-btn-glow flex h-[72px] w-[72px] items-center justify-center rounded-full border border-amber-300/60 bg-gradient-to-br from-orange-500 via-orange-600 to-amber-600 text-white transition-transform hover:scale-105 active:scale-95">
-                  <Phone size={28} className="phone-ring-icon" />
-                </span>
-                <span className="text-xs font-semibold text-orange-200">{tamil ? 'பேசுங்க' : 'Answer'}</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={answerCall}
+              aria-label="Answer call"
+              className="flex flex-col items-center gap-2"
+            >
+              <span className="answer-btn-glow flex h-[74px] w-[74px] items-center justify-center rounded-full border border-amber-300/60 bg-gradient-to-br from-orange-500 via-orange-600 to-amber-600 text-white transition-transform hover:scale-105 active:scale-95">
+                <Phone size={28} className="phone-ring-icon" />
+              </span>
+              <span className="text-xs font-semibold text-orange-200">Answer</span>
+            </button>
           </div>
         )}
 
         {/* Privacy / Recording Footer */}
         <div className="flex items-center justify-center gap-1.5 text-center text-[10px] leading-relaxed text-orange-200/40">
           <ShieldCheck size={12} className="shrink-0 text-orange-400/50" />
-          <span>
-            {tamil
-              ? 'Mic அனுமதி தேவை · தரத்துக்காக call பதிவு செய்யப்படும்'
-              : 'Mic required · Recorded for quality & shared only with our team'}
-          </span>
+          <span>Mic required · Recorded for quality &amp; shared only with our team</span>
         </div>
       </div>
     </div>
