@@ -2,7 +2,14 @@ name = "hfa-os"
 pages_build_output_dir = "dist-public"
 compatibility_date = "2026-11-01"
 
+# The HFA OS server's current Cloudflare Tunnel address, key "origin".
+# The server writes it here whenever the tunnel address changes.
+[[kv_namespaces]]
+binding = "HFA_OS_TUNNEL"
+id = "67f14dbbf5d540ec89d2e53e43d8ae4e"
+
 [vars]
-# Where /api and /socket.io are forwarded. Switch to "https://api.hfadigitalcreations.com"
-# once the domain uses Cloudflare nameservers and the Cloudflare Tunnel is set up.
-API_ORIGIN = "https://unstiffened-alverta-unpurposely.ngrok-free.dev"
+# Fallback only, used if the KV entry is missing. Set it to the fixed
+# tunnel hostname (e.g. https://api.hfadigitalcreations.com) once the
+# domain is on Cloudflare and a named tunnel is set up.
+API_ORIGIN = ""

@@ -9,7 +9,7 @@ import { notFoundHandler, errorHandler } from './middleware/errorHandler.js';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { publicBaseUrl } from './services/publicMedia.service.js';
+import { buildAllowedOrigins, isOriginAllowed } from './utils/corsOrigins.js';
 
 // The app build the server itself serves on its public address (ngrok / a
 // real domain), so links sent to clients — e.g. AI sales-call links — open on
@@ -62,22 +62,12 @@ export function createApp(n8nProxyMiddleware) {
     })
   );
 
-  const allowedOrigins = [env.clientUrl];
-  // The app served on the public address calls the API from that origin.
-  const publicOrigin = publicBaseUrl();
-  if (publicOrigin) allowedOrigins.push(publicOrigin);
-  // Extra hosted front ends (e.g. the Cloudflare Pages site), comma-separated.
-  for (const o of (process.env.CORS_ORIGINS || '').split(',')) {
-    if (o.trim()) allowedOrigins.push(o.trim().replace(/\/$/, ''));
-  }
-  if (env.nodeEnv === 'development') {
-    allowedOrigins.push('http://localhost:5173', 'http://localhost:5174', 'http://localhost:5175');
-  }
+  const allowedOrigins = buildAllowedOrigins();
 
   app.use(
     cors({
       origin: (origin, callback) => {
-        if (!origin || allowedOrigins.includes(origin)) {
+        if (isOriginAllowed(origin, allowedOrigins)) {
           callback(null, true);
         } else {
           callback(new Error('Not allowed by CORS'));

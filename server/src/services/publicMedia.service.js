@@ -1,11 +1,12 @@
 import crypto from 'node:crypto';
 import { env } from '../config/env.js';
+import { syncPagesOrigin } from './pagesOrigin.service.js';
 
 /**
  * Short-lived, signed public links to a stored file — Instagram's
  * publishing API fetches the image/video from a public URL, so posts made
  * by the AI content agent are served through these. The base is
- * PUBLIC_BASE_URL, or the public (ngrok) origin of META_REDIRECT_URI.
+ * PUBLIC_BASE_URL (the hosted Cloudflare Pages site), else the Cloudflare tunnel.
  */
 const sign = (data) => crypto.createHmac('sha256', env.jwt.accessSecret).update(data).digest('base64url');
 
@@ -24,17 +25,20 @@ async function refreshQuickTunnel() {
     const res = await fetch(`http://${QUICK_TUNNEL_METRICS}/quicktunnel`, { signal: AbortSignal.timeout(3000) });
     const { hostname } = await res.json();
     const next = hostname ? `https://${hostname}` : null;
-    if (next !== quickTunnelUrl) console.log(`[public-url] Cloudflare tunnel address: ${next || '(none)'}`);
+    if (next !== quickTunnelUrl) {
+      console.log(`[public-url] Cloudflare tunnel address: ${next || '(none)'}`);
+      if (next) syncPagesOrigin(next);
+    }
     quickTunnelUrl = next;
   } catch {
     if (quickTunnelUrl) console.log('[public-url] Cloudflare tunnel is not running');
     quickTunnelUrl = null;
   }
 }
-if (!process.env.PUBLIC_BASE_URL) {
-  await refreshQuickTunnel();
-  setInterval(refreshQuickTunnel, 20_000).unref();
-}
+// Always watched: even when PUBLIC_BASE_URL is the hosted Pages site, Pages
+// reaches this server through the tunnel, so it needs the current address.
+await refreshQuickTunnel();
+setInterval(refreshQuickTunnel, 20_000).unref();
 
 export function publicBaseUrl() {
   if (process.env.PUBLIC_BASE_URL) return process.env.PUBLIC_BASE_URL.replace(/\/$/, '');

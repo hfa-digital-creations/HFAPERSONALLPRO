@@ -1,7 +1,6 @@
 import { Server } from 'socket.io';
 import { verifyAccessToken } from '../services/token.service.js';
-import { env } from '../config/env.js';
-import { publicBaseUrl } from '../services/publicMedia.service.js';
+import { buildAllowedOrigins, isOriginAllowed } from '../utils/corsOrigins.js';
 import { CEO_AGENT_SYSTEM_PROMPT, buildSystemPrompt } from '../ai-engine/index.js';
 import { createLiveVoiceSession, buildLiveSystemPrompt } from '../ai-engine/liveVoice.service.js';
 import { query } from '../config/db.js';
@@ -55,24 +54,12 @@ export function getIo() {
 }
 
 export function initSockets(httpServer) {
-  const allowedOrigins = [env.clientUrl];
-  // The app served on the public address (call links opened on clients'
-  // phones) connects from that origin — without it every live call from a
-  // phone was refused at the WebSocket handshake.
-  const publicOrigin = publicBaseUrl();
-  if (publicOrigin) allowedOrigins.push(publicOrigin);
-  // Extra hosted front ends (e.g. the Cloudflare Pages site), comma-separated.
-  for (const o of (process.env.CORS_ORIGINS || '').split(',')) {
-    if (o.trim()) allowedOrigins.push(o.trim().replace(/\/$/, ''));
-  }
-  if (env.nodeEnv === 'development') {
-    allowedOrigins.push('http://localhost:5173', 'http://localhost:5174', 'http://localhost:5175');
-  }
+  const allowedOrigins = buildAllowedOrigins();
 
   const io = new Server(httpServer, {
     cors: {
       origin: (origin, callback) => {
-        if (!origin || allowedOrigins.includes(origin)) {
+        if (isOriginAllowed(origin, allowedOrigins)) {
           callback(null, true);
         } else {
           callback(new Error('Not allowed by CORS'));

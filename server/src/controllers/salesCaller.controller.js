@@ -21,7 +21,7 @@ function requireOrg(req) {
   return organizationId;
 }
 
-// Public address (ngrok / domain) when available, so the link opens on the client's phone.
+// Public address (the Cloudflare Pages site) when available, so the link opens on the client's phone.
 const callLink = (token) => callLinkFor(token);
 
 export const getSettings = asyncHandler(async (req, res) => {

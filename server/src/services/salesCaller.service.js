@@ -502,7 +502,7 @@ ${transcript || '_No transcript._'}
 
 /**
  * The link a client opens to talk to the AI sales caller. Uses the public
- * address (ngrok / real domain) whenever the server is serving the app there,
+ * address (the Cloudflare Pages site) whenever the server is serving the app there,
  * so it opens on the client's phone; otherwise the local app URL.
  */
 export function callLinkFor(token) {

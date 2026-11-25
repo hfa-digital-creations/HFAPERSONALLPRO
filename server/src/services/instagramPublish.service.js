@@ -39,7 +39,7 @@ export async function publishToInstagram({ mediaKey, caption, isVideo = false, p
   const target = await instagramTarget();
   if (!target) throw new Error('No Facebook page with a linked Instagram business account is connected.');
   const url = makePublicMediaUrl(mediaKey);
-  if (!url) throw new Error('Instagram needs a public link to the media — run the ngrok tunnel (npm run tunnel) or set PUBLIC_BASE_URL.');
+  if (!url) throw new Error('Instagram needs a public link to the media — start the Cloudflare tunnel or set PUBLIC_BASE_URL.');
   const container = await graph(`/${target.igId}/media`, {
     method: 'POST',
     token: target.token,
