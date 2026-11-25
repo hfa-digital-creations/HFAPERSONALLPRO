@@ -41,7 +41,7 @@ export const DEFAULT_LIMITS = {
     '',
     '{observation}',
     '',
-    'We help local businesses like {business} get more customers from Instagram, Google and WhatsApp.',
+    'We help local businesses like {business} with Instagram reels, Google and WhatsApp marketing.',
     '',
     'Would you be interested in a free 10-minute chat about it? Just reply here.',
   ].join('\n'),
