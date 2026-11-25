@@ -1,9 +1,9 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 import { useUrlTab } from '@/lib/useUrlTab';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Download, FileText, Receipt, Trash2 } from 'lucide-react';
+import { Plus, Download, FileText, Receipt, Trash2, Eye, ExternalLink, X } from 'lucide-react';
 import { api } from '@/lib/api';
-import { downloadFile } from '@/lib/download';
+import { downloadFile, fetchPdfBlobUrl } from '@/lib/download';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -55,6 +55,133 @@ function money(value: string | number) {
   return `₹${Number(value).toLocaleString('en-IN')}`;
 }
 
+interface PreviewTarget {
+  title: string;
+  pdfUrl: string;
+  pdfFilename: string;
+  docxUrl?: string;
+  docxFilename?: string;
+}
+
+function DocumentPreviewModal({
+  target,
+  onClose,
+  onDownloadError,
+}: {
+  target: PreviewTarget | null;
+  onClose: () => void;
+  onDownloadError: (msg: string) => void;
+}) {
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!target) {
+      setBlobUrl(null);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    let createdUrl: string | null = null;
+    setLoading(true);
+    setError(null);
+    setBlobUrl(null);
+
+    fetchPdfBlobUrl(target.pdfUrl)
+      .then((url) => {
+        if (cancelled) {
+          window.URL.revokeObjectURL(url);
+          return;
+        }
+        createdUrl = url;
+        setBlobUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setError('Could not load PDF preview. The file may not exist in storage.');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+      if (createdUrl) window.URL.revokeObjectURL(createdUrl);
+    };
+  }, [target]);
+
+  if (!target) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" onClick={onClose}>
+      <div
+        className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-surface-border bg-surface-raised shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-4 border-b border-surface-border px-5 py-4">
+          <h3 className="truncate text-base font-semibold text-slate-100">{target.title}</h3>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-surface hover:text-slate-100"
+            aria-label="Close document preview"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-hidden bg-surface p-4">
+          {loading ? (
+            <div className="flex h-[65vh] items-center justify-center text-sm text-slate-400">
+              Loading PDF preview…
+            </div>
+          ) : error ? (
+            <div className="flex h-[65vh] items-center justify-center text-sm text-red-400">{error}</div>
+          ) : blobUrl ? (
+            <iframe src={blobUrl} title={target.title} className="h-[65vh] w-full rounded border border-surface-border bg-white" />
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-surface-border px-5 py-3.5">
+          <div className="flex flex-wrap items-center gap-2">
+            {blobUrl && (
+              <Button variant="outline" onClick={() => window.open(blobUrl, '_blank', 'noopener,noreferrer')}>
+                <ExternalLink size={14} /> Open in New Tab
+              </Button>
+            )}
+            <Button
+              onClick={() =>
+                downloadFile(target.pdfUrl, target.pdfFilename).catch(() =>
+                  onDownloadError(`Failed to download ${target.pdfFilename}.`)
+                )
+              }
+            >
+              <Download size={14} /> Download PDF
+            </Button>
+            {target.docxUrl && target.docxFilename && (
+              <Button
+                variant="outline"
+                onClick={() =>
+                  downloadFile(target.docxUrl!, target.docxFilename!).catch(() =>
+                    onDownloadError(`Failed to download ${target.docxFilename}.`)
+                  )
+                }
+              >
+                <Download size={14} /> Download DOCX
+              </Button>
+            )}
+          </div>
+          <Button variant="outline" onClick={onClose}>
+            Close
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function useClients() {
   return useQuery<{ clients: Client[] }>({
     queryKey: ['clients'],
@@ -71,6 +198,8 @@ function ProposalsTab() {
   const [taxRate, setTaxRate] = useState(18);
   const [items, setItems] = useState<LineItem[]>([{ description: '', quantity: 1, unitPrice: 0 }]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
 
   const { data, isLoading } = useQuery<{ proposals: Proposal[] }>({
     queryKey: ['proposals'],
@@ -285,10 +414,32 @@ function ProposalsTab() {
                   </span>
                 </td>
                 <td className="px-4 py-3">
-                  <div className="flex gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
                     {p.pdf_path && (
                       <button
-                        onClick={() => downloadFile(`/proposals/${p.id}/download/pdf`, `${p.title}.pdf`)}
+                        onClick={() => {
+                          setDownloadError(null);
+                          setPreviewTarget({
+                            title: p.title,
+                            pdfUrl: `/proposals/${p.id}/download/pdf`,
+                            pdfFilename: `${p.title}.pdf`,
+                            docxUrl: p.docx_path ? `/proposals/${p.id}/download/docx` : undefined,
+                            docxFilename: p.docx_path ? `${p.title}.docx` : undefined,
+                          });
+                        }}
+                        className="flex items-center gap-1 text-xs text-slate-200 hover:text-accent-hover hover:underline"
+                      >
+                        <Eye size={12} /> View
+                      </button>
+                    )}
+                    {p.pdf_path && (
+                      <button
+                        onClick={() => {
+                          setDownloadError(null);
+                          downloadFile(`/proposals/${p.id}/download/pdf`, `${p.title}.pdf`).catch(() =>
+                            setDownloadError(`Failed to download "${p.title}.pdf".`)
+                          );
+                        }}
                         className="flex items-center gap-1 text-xs text-accent-hover hover:underline"
                       >
                         <Download size={12} /> PDF
@@ -296,7 +447,12 @@ function ProposalsTab() {
                     )}
                     {p.docx_path && (
                       <button
-                        onClick={() => downloadFile(`/proposals/${p.id}/download/docx`, `${p.title}.docx`)}
+                        onClick={() => {
+                          setDownloadError(null);
+                          downloadFile(`/proposals/${p.id}/download/docx`, `${p.title}.docx`).catch(() =>
+                            setDownloadError(`Failed to download "${p.title}.docx".`)
+                          );
+                        }}
                         className="flex items-center gap-1 text-xs text-accent-hover hover:underline"
                       >
                         <Download size={12} /> DOCX
@@ -328,6 +484,18 @@ function ProposalsTab() {
           </tbody>
         </table>
       </Card>
+
+      {downloadError && (
+        <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-300">
+          {downloadError}
+        </div>
+      )}
+
+      <DocumentPreviewModal
+        target={previewTarget}
+        onClose={() => setPreviewTarget(null)}
+        onDownloadError={setDownloadError}
+      />
     </div>
   );
 }
@@ -341,6 +509,8 @@ function InvoicesTab() {
   const [taxRate, setTaxRate] = useState(18);
   const [items, setItems] = useState<LineItem[]>([{ description: '', quantity: 1, unitPrice: 0 }]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
 
   const { data, isLoading } = useQuery<{ invoices: Invoice[] }>({
     queryKey: ['invoices'],
@@ -558,10 +728,30 @@ function InvoicesTab() {
                   </select>
                 </td>
                 <td className="px-4 py-3">
-                  <div className="flex gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
                     {inv.pdf_path && (
                       <button
-                        onClick={() => downloadFile(`/invoices/${inv.id}/download`, `${inv.invoice_number}.pdf`)}
+                        onClick={() => {
+                          setDownloadError(null);
+                          setPreviewTarget({
+                            title: inv.invoice_number,
+                            pdfUrl: `/invoices/${inv.id}/download`,
+                            pdfFilename: `${inv.invoice_number}.pdf`,
+                          });
+                        }}
+                        className="flex items-center gap-1 text-xs text-slate-200 hover:text-accent-hover hover:underline"
+                      >
+                        <Eye size={12} /> View
+                      </button>
+                    )}
+                    {inv.pdf_path && (
+                      <button
+                        onClick={() => {
+                          setDownloadError(null);
+                          downloadFile(`/invoices/${inv.id}/download`, `${inv.invoice_number}.pdf`).catch(() =>
+                            setDownloadError(`Failed to download "${inv.invoice_number}.pdf".`)
+                          );
+                        }}
                         className="flex items-center gap-1 text-xs text-accent-hover hover:underline"
                       >
                         <Download size={12} /> PDF
@@ -581,6 +771,18 @@ function InvoicesTab() {
           </tbody>
         </table>
       </Card>
+
+      {downloadError && (
+        <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-300">
+          {downloadError}
+        </div>
+      )}
+
+      <DocumentPreviewModal
+        target={previewTarget}
+        onClose={() => setPreviewTarget(null)}
+        onDownloadError={setDownloadError}
+      />
     </div>
   );
 }

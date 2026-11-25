@@ -130,7 +130,10 @@ export async function streamObjectToResponse(objectKey, res, { filename, content
   const stream = await openObjectStream(objectKey);
 
   if (contentType) res.set('Content-Type', contentType);
-  if (filename) res.set('Content-Disposition', `attachment; filename="${filename}"`);
+  if (filename) {
+    const safeName = String(filename).replace(/[^a-zA-Z0-9._ -]+/g, '-').replace(/-+/g, '-').trim() || 'document';
+    res.set('Content-Disposition', `attachment; filename="${safeName}"`);
+  }
 
   await new Promise((resolve, reject) => {
     stream.on('error', reject);
