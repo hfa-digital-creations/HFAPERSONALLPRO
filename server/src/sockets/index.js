@@ -61,6 +61,10 @@ export function initSockets(httpServer) {
   // phone was refused at the WebSocket handshake.
   const publicOrigin = publicBaseUrl();
   if (publicOrigin) allowedOrigins.push(publicOrigin);
+  // Extra hosted front ends (e.g. the Cloudflare Pages site), comma-separated.
+  for (const o of (process.env.CORS_ORIGINS || '').split(',')) {
+    if (o.trim()) allowedOrigins.push(o.trim().replace(/\/$/, ''));
+  }
   if (env.nodeEnv === 'development') {
     allowedOrigins.push('http://localhost:5173', 'http://localhost:5174', 'http://localhost:5175');
   }

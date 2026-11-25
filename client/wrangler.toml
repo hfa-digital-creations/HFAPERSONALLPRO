@@ -1,0 +1,8 @@
+name = "hfa-os"
+pages_build_output_dir = "dist-public"
+compatibility_date = "2026-11-01"
+
+[vars]
+# Where /api and /socket.io are forwarded. Switch to "https://api.hfadigitalcreations.com"
+# once the domain uses Cloudflare nameservers and the Cloudflare Tunnel is set up.
+API_ORIGIN = "https://unstiffened-alverta-unpurposely.ngrok-free.dev"

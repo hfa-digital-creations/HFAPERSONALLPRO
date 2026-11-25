@@ -66,6 +66,10 @@ export function createApp(n8nProxyMiddleware) {
   // The app served on the public address calls the API from that origin.
   const publicOrigin = publicBaseUrl();
   if (publicOrigin) allowedOrigins.push(publicOrigin);
+  // Extra hosted front ends (e.g. the Cloudflare Pages site), comma-separated.
+  for (const o of (process.env.CORS_ORIGINS || '').split(',')) {
+    if (o.trim()) allowedOrigins.push(o.trim().replace(/\/$/, ''));
+  }
   if (env.nodeEnv === 'development') {
     allowedOrigins.push('http://localhost:5173', 'http://localhost:5174', 'http://localhost:5175');
   }
