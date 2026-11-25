@@ -23,7 +23,7 @@ registerProcessor('pcm-capture-processor', PcmCaptureProcessor);
 `;
 
 const TARGET_SAMPLE_RATE = 16000;
-const CHUNK_MS = 200;
+const CHUNK_MS = 80;
 
 function floatTo16BitPCM(samples: Float32Array): Int16Array {
   const out = new Int16Array(samples.length);

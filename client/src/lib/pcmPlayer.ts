@@ -32,6 +32,7 @@ export function createPcmPlayer(onSpeakingChange: (speaking: boolean) => void): 
   let activeSources: AudioBufferSourceNode[] = [];
 
   function enqueue(base64Pcm16: string) {
+    if (context.state === 'suspended') void context.resume();
     const int16 = base64ToInt16(base64Pcm16);
     if (int16.length === 0) return;
     const buffer = int16ToAudioBuffer(context, int16);

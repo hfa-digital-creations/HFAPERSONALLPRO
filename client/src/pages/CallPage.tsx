@@ -3,7 +3,13 @@ import { useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { io, type Socket } from 'socket.io-client';
 import {
+  Activity,
+  Bell,
+  BellOff,
+  CheckCircle2,
+  Cpu,
   Lock,
+  MessageSquareText,
   Mic,
   MicOff,
   Phone,
@@ -11,6 +17,7 @@ import {
   PhoneOff,
   Radio,
   ShieldCheck,
+  Sparkles,
   Volume2,
   VolumeX,
   Wifi,
@@ -364,13 +371,406 @@ function CallerAvatar({
   );
 }
 
+/* ─── Minimal Soft Web-Audio Ringtone for Incoming Call ─── */
+function useIncomingRingtone(enabled: boolean) {
+  useEffect(() => {
+    if (!enabled) return;
+
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+
+    let ctx: AudioContext | null = null;
+    let intervalId: number | null = null;
+    let disposed = false;
+
+    const playPulse = (startDelay: number, freq: number, duration: number) => {
+      if (!ctx || ctx.state !== 'running') return;
+      const now = ctx.currentTime + startDelay;
+      const osc = ctx.createOscillator();
+      const harmonic = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now);
+
+      harmonic.type = 'sine';
+      harmonic.frequency.setValueAtTime(freq * 1.5, now);
+
+      // Gentle minimal envelope — never harsh
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.045, now + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+      osc.connect(gain);
+      harmonic.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc.start(now);
+      harmonic.start(now);
+      osc.stop(now + duration + 0.02);
+      harmonic.stop(now + duration + 0.02);
+    };
+
+    const ringOnce = () => {
+      if (disposed || !ctx || ctx.state !== 'running') return;
+      // Soft two-note minimal chime (F5 -> A5)
+      playPulse(0, 698.46, 0.32);
+      playPulse(0.24, 880, 0.48);
+    };
+
+    const startRing = async () => {
+      if (disposed) return;
+      if (!ctx) ctx = new AudioCtx();
+      if (ctx.state === 'suspended') {
+        try {
+          await ctx.resume();
+        } catch {
+          return;
+        }
+      }
+      if (disposed || ctx.state !== 'running') return;
+      ringOnce();
+      if (intervalId === null) {
+        intervalId = window.setInterval(ringOnce, 2600);
+      }
+    };
+
+    void startRing();
+
+    const unlock = () => {
+      void startRing();
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+
+    return () => {
+      disposed = true;
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+      if (intervalId !== null) window.clearInterval(intervalId);
+      if (ctx) void ctx.close().catch(() => {});
+    };
+  }, [enabled]);
+}
+
+type LedPreset = 'amber' | 'solar' | 'ember';
+
+const LED_PRESETS: Record<
+  LedPreset,
+  { label: string; flareTop: string; flareBottom: string; dot: string; badge: string }
+> = {
+  amber: {
+    label: 'Amber Pulse',
+    flareTop: 'rgba(255,110,0,0.26)',
+    flareBottom: 'rgba(255,70,0,0.18)',
+    dot: '#ff8c00',
+    badge: 'border-orange-500/40 bg-orange-500/15 text-orange-200',
+  },
+  solar: {
+    label: 'Solar Flare',
+    flareTop: 'rgba(255,165,0,0.3)',
+    flareBottom: 'rgba(255,95,0,0.22)',
+    dot: '#ffb300',
+    badge: 'border-amber-400/45 bg-amber-500/15 text-amber-200',
+  },
+  ember: {
+    label: 'Ember Glow',
+    flareTop: 'rgba(255,69,0,0.28)',
+    flareBottom: 'rgba(200,40,0,0.2)',
+    dot: '#ff4d00',
+    badge: 'border-red-500/40 bg-orange-600/15 text-orange-200',
+  },
+};
+
+const SUGGESTED_TOPICS = [
+  {
+    id: 'pricing',
+    title: 'Pricing & Plans',
+    prompt: '“What packages do you offer and what is the starting price?”',
+  },
+  {
+    id: 'timeline',
+    title: 'Delivery Timeline',
+    prompt: '“How many days does it take to launch our project?”',
+  },
+  {
+    id: 'demo',
+    title: 'Custom Solution',
+    prompt: '“Can you tailor a solution for our business requirements?”',
+  },
+  {
+    id: 'support',
+    title: 'Support & Care',
+    prompt: '“What kind of post-launch support and maintenance is included?”',
+  },
+];
+
+/* ─── Desktop Left Interactive Studio Panel ─── */
+function DesktopLeftPanel({
+  mode,
+  ringMuted,
+  onToggleRingMute,
+  ledPreset,
+  onChangePreset,
+}: {
+  mode: 'incoming' | 'active' | 'ended';
+  ringMuted: boolean;
+  onToggleRingMute: () => void;
+  ledPreset: LedPreset;
+  onChangePreset: (p: LedPreset) => void;
+}) {
+  const steps = [
+    { num: '01', title: 'Tap Answer', desc: 'Allow microphone access when prompted' },
+    { num: '02', title: 'Speak Naturally', desc: 'Real-time HD voice conversation with AI' },
+    { num: '03', title: 'Instant Follow-Up', desc: 'Our team receives your summary right away' },
+  ];
+  const activeStep = mode === 'incoming' ? 0 : mode === 'active' ? 1 : 2;
+
+  return (
+    <aside className="hidden flex-col gap-4 lg:flex" aria-label="Call studio controls">
+      {/* Audio & Signal Telemetry */}
+      <div className="rounded-3xl border border-orange-500/25 bg-[#120804]/85 p-5 shadow-[0_0_40px_rgba(255,100,0,0.08)] backdrop-blur-xl">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-orange-300/90">
+            <Activity size={14} className="text-orange-400" />
+            <span>Voice Channel</span>
+          </div>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-orange-500/30 bg-orange-500/10 px-2.5 py-0.5 text-[10px] font-medium text-orange-300">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-orange-400" />
+            {mode === 'active' ? 'LIVE' : mode === 'ended' ? 'CLOSED' : 'READY'}
+          </span>
+        </div>
+
+        <div className="mt-4 grid grid-cols-2 gap-2.5">
+          <div className="rounded-2xl border border-orange-500/15 bg-orange-950/25 p-3">
+            <p className="text-[10px] uppercase tracking-wider text-orange-200/45">Audio Codec</p>
+            <p className="mt-1 text-sm font-semibold text-orange-100">48 kHz · HD</p>
+          </div>
+          <div className="rounded-2xl border border-orange-500/15 bg-orange-950/25 p-3">
+            <p className="text-[10px] uppercase tracking-wider text-orange-200/45">Security</p>
+            <p className="mt-1 text-sm font-semibold text-orange-100">TLS Encrypted</p>
+          </div>
+        </div>
+
+        {mode === 'incoming' && (
+          <button
+            type="button"
+            onClick={onToggleRingMute}
+            className="mt-3 flex w-full items-center justify-between rounded-2xl border border-orange-500/25 bg-orange-500/10 px-4 py-2.5 text-xs font-medium text-orange-200 transition-colors hover:bg-orange-500/20"
+          >
+            <span className="flex items-center gap-2">
+              {ringMuted ? <BellOff size={14} className="text-orange-400" /> : <Bell size={14} className="text-orange-400" />}
+              <span>{ringMuted ? 'Ringtone Muted' : 'Ringtone Active'}</span>
+            </span>
+            <span className="rounded-full bg-orange-500/20 px-2 py-0.5 text-[10px] text-orange-300">
+              {ringMuted ? 'Unmute' : 'Mute'}
+            </span>
+          </button>
+        )}
+      </div>
+
+      {/* Interactive LED Ambience Switcher */}
+      <div className="rounded-3xl border border-orange-500/25 bg-[#120804]/85 p-5 shadow-[0_0_40px_rgba(255,100,0,0.08)] backdrop-blur-xl">
+        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-orange-300/90">
+          <Sparkles size={14} className="text-orange-400" />
+          <span>LED Ambience</span>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {(Object.keys(LED_PRESETS) as LedPreset[]).map((key) => {
+            const preset = LED_PRESETS[key];
+            const selected = ledPreset === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => onChangePreset(key)}
+                className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-all ${
+                  selected
+                    ? `${preset.badge} shadow-[0_0_16px_rgba(255,115,0,0.3)]`
+                    : 'border-orange-500/15 bg-white/[0.03] text-orange-200/60 hover:border-orange-500/30 hover:text-orange-200'
+                }`}
+              >
+                <span className="h-2 w-2 rounded-full" style={{ background: preset.dot }} />
+                <span>{preset.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Interactive Call Flow Steps */}
+      <div className="rounded-3xl border border-orange-500/25 bg-[#120804]/85 p-5 shadow-[0_0_40px_rgba(255,100,0,0.08)] backdrop-blur-xl">
+        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-orange-300/90">How This Call Works</p>
+        <div className="mt-3.5 space-y-2.5">
+          {steps.map((s, idx) => {
+            const isCurrent = idx === activeStep;
+            const isDone = idx < activeStep;
+            return (
+              <div
+                key={s.num}
+                className={`flex items-start gap-3 rounded-2xl border p-3 transition-all ${
+                  isCurrent
+                    ? 'border-orange-500/45 bg-orange-500/10 shadow-[0_0_18px_rgba(255,110,0,0.16)]'
+                    : 'border-orange-500/10 bg-white/[0.02] opacity-70'
+                }`}
+              >
+                <span
+                  className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                    isDone || isCurrent
+                      ? 'bg-orange-500 text-white shadow-[0_0_10px_rgba(255,115,0,0.5)]'
+                      : 'bg-orange-500/15 text-orange-300'
+                  }`}
+                >
+                  {isDone ? <CheckCircle2 size={13} /> : s.num}
+                </span>
+                <div>
+                  <p className="text-xs font-semibold text-orange-100">{s.title}</p>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-orange-200/55">{s.desc}</p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+/* ─── Desktop Right Interactive Topics & Live Feed Panel ─── */
+function DesktopRightPanel({
+  call,
+  mode,
+  seconds,
+  assistantCaption,
+  userCaption,
+}: {
+  call: PublicCall;
+  mode: 'incoming' | 'active' | 'ended';
+  seconds: number;
+  assistantCaption: string;
+  userCaption: string;
+}) {
+  const [selectedTopic, setSelectedTopic] = useState(SUGGESTED_TOPICS[0].id);
+  const currentTopic = SUGGESTED_TOPICS.find((t) => t.id === selectedTopic) || SUGGESTED_TOPICS[0];
+
+  return (
+    <aside className="hidden flex-col gap-4 lg:flex" aria-label="Call assistant context">
+      {/* Assistant Profile Card */}
+      <div className="rounded-3xl border border-orange-500/25 bg-[#120804]/85 p-5 shadow-[0_0_40px_rgba(255,100,0,0.08)] backdrop-blur-xl">
+        <div className="flex items-center gap-3">
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-orange-400/40 bg-gradient-to-br from-orange-500/30 to-amber-600/20 text-orange-300 shadow-[0_0_16px_rgba(255,110,0,0.25)]">
+            <Cpu size={20} />
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold text-orange-100">{call.agentName}</p>
+            <p className="truncate text-xs text-orange-200/60">
+              {call.organizationName || 'AI Voice Concierge'}
+            </p>
+          </div>
+        </div>
+        <p className="mt-3 text-xs leading-relaxed text-orange-200/65">
+          {call.clientName ? `Prepared for ${call.clientName}. ` : ''}
+          Ask about services, pricing, timelines, or next steps directly in natural voice.
+        </p>
+      </div>
+
+      {/* Interactive Quick Topics */}
+      <div className="rounded-3xl border border-orange-500/25 bg-[#120804]/85 p-5 shadow-[0_0_40px_rgba(255,100,0,0.08)] backdrop-blur-xl">
+        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-orange-300/90">
+          <MessageSquareText size={14} className="text-orange-400" />
+          <span>Things You Can Ask</span>
+        </div>
+
+        <div className="mt-3 flex flex-wrap gap-2">
+          {SUGGESTED_TOPICS.map((topic) => {
+            const activeTopic = topic.id === selectedTopic;
+            return (
+              <button
+                key={topic.id}
+                type="button"
+                onClick={() => setSelectedTopic(topic.id)}
+                className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-all ${
+                  activeTopic
+                    ? 'border-orange-400/60 bg-orange-500/20 text-orange-100 shadow-[0_0_14px_rgba(255,115,0,0.28)]'
+                    : 'border-orange-500/15 bg-white/[0.03] text-orange-200/65 hover:border-orange-500/35 hover:text-orange-100'
+                }`}
+              >
+                {topic.title}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-3.5 rounded-2xl border border-orange-500/20 bg-orange-950/30 p-3.5">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-orange-400/80">
+            Sample Question
+          </p>
+          <p className="mt-1 text-xs italic leading-relaxed text-orange-100/90">{currentTopic.prompt}</p>
+        </div>
+      </div>
+
+      {/* Live Session Feed */}
+      <div className="rounded-3xl border border-orange-500/25 bg-[#120804]/85 p-5 shadow-[0_0_40px_rgba(255,100,0,0.08)] backdrop-blur-xl">
+        <div className="flex items-center justify-between">
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-orange-300/90">Live Session</p>
+          <span className="font-mono text-xs tabular-nums text-orange-300/75">{formatClock(seconds)}</span>
+        </div>
+
+        <div className="mt-3 space-y-2 text-xs">
+          {mode === 'active' && (assistantCaption || userCaption) ? (
+            <>
+              {assistantCaption && (
+                <div className="rounded-xl border border-orange-500/20 bg-orange-500/10 p-2.5 text-orange-100">
+                  <span className="mr-1.5 font-semibold text-orange-300">{call.agentName}:</span>
+                  {assistantCaption}
+                </div>
+              )}
+              {userCaption && (
+                <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5 text-orange-200/80">
+                  <span className="mr-1.5 font-semibold text-orange-200/60">You:</span>
+                  {userCaption}
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="space-y-1.5 text-orange-200/65">
+              <p className="flex items-center gap-2">
+                <span className="h-1.5 w-1.5 rounded-full bg-orange-400" />
+                <span>Secure call link verified</span>
+              </p>
+              <p className="flex items-center gap-2">
+                <span className="h-1.5 w-1.5 rounded-full bg-orange-400" />
+                <span>
+                  {mode === 'incoming'
+                    ? 'Waiting for you to tap Answer…'
+                    : mode === 'active'
+                    ? 'Voice stream connected'
+                    : 'Call session completed'}
+                </span>
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+    </aside>
+  );
+}
+
 /* ─── Realistic Phone Call Screen ─── */
 function RealisticPhoneCall({
   callToken,
   call,
+  ringMuted,
+  onToggleRingMute,
+  onModeChange,
+  onStatsChange,
 }: {
   callToken: string;
   call: PublicCall;
+  ringMuted: boolean;
+  onToggleRingMute: () => void;
+  onModeChange: (mode: 'incoming' | 'active' | 'ended') => void;
+  onStatsChange: (stats: { seconds: number; assistantCaption: string; userCaption: string }) => void;
 }) {
   const socketRef = useRef<Socket | null>(null);
   const [seconds, setSeconds] = useState(0);
@@ -388,6 +788,23 @@ function RealisticPhoneCall({
       setEnded(true);
     },
   });
+
+  const active = voice.isActive;
+  const mode: 'incoming' | 'active' | 'ended' = active ? 'active' : ended ? 'ended' : 'incoming';
+
+  useIncomingRingtone(mode === 'incoming' && !ringMuted);
+
+  useEffect(() => {
+    onModeChange(mode);
+  }, [mode, onModeChange]);
+
+  useEffect(() => {
+    onStatsChange({
+      seconds,
+      assistantCaption: voice.assistantCaption,
+      userCaption: voice.userCaption,
+    });
+  }, [seconds, voice.assistantCaption, voice.userCaption, onStatsChange]);
 
   useEffect(() => {
     const t = setInterval(() => setClockLabel(getLocalTimeLabel()), 30000);
@@ -421,9 +838,6 @@ function RealisticPhoneCall({
     socket.once('connect', () => void voice.start());
   }
 
-  const active = voice.isActive;
-  const mode: 'incoming' | 'active' | 'ended' = active ? 'active' : ended ? 'ended' : 'incoming';
-
   const liveStatusText = active
     ? voice.status === 'connecting'
       ? 'Connecting HD audio…'
@@ -453,7 +867,18 @@ function RealisticPhoneCall({
           />
           <span>HD VOICE</span>
         </div>
-        <div className="flex items-center gap-1.5 text-orange-200/60">
+        <div className="flex items-center gap-2 text-orange-200/60">
+          {mode === 'incoming' && (
+            <button
+              type="button"
+              onClick={onToggleRingMute}
+              aria-label={ringMuted ? 'Unmute ringtone' : 'Mute ringtone'}
+              title={ringMuted ? 'Unmute ringtone' : 'Mute ringtone'}
+              className="rounded-full border border-orange-500/25 bg-orange-500/10 p-1 text-orange-300 transition-colors hover:bg-orange-500/20"
+            >
+              {ringMuted ? <BellOff size={11} /> : <Bell size={11} />}
+            </button>
+          )}
           <Wifi size={12} />
           <Lock size={11} />
         </div>
@@ -635,22 +1060,37 @@ function RealisticPhoneCall({
   );
 }
 
+const PREVIEW_CALL: PublicCall = {
+  agentName: 'Priya',
+  organizationName: 'HFA Digital Creations',
+  clientName: 'Alex',
+  language: 'en',
+};
+
 /** The page a client opens from the call link — no login needed. */
 export function CallPage() {
   const { token = '' } = useParams();
+  const isPreview = token === 'preview';
+  const [ledPreset, setLedPreset] = useState<LedPreset>('amber');
+  const [ringMuted, setRingMuted] = useState(false);
+  const [callMode, setCallMode] = useState<'incoming' | 'active' | 'ended'>('incoming');
+  const [callStats, setCallStats] = useState({ seconds: 0, assistantCaption: '', userCaption: '' });
+
   const { data, isLoading, error } = useQuery<{ call: PublicCall }>({
     queryKey: ['public-call', token],
     queryFn: async () => (await api.get(`/sales-caller/public/${token}`)).data,
     retry: false,
+    enabled: !isPreview,
   });
-  const call = data?.call;
+  const call = isPreview ? PREVIEW_CALL : data?.call;
+  const preset = LED_PRESETS[ledPreset];
 
   return (
     <>
       <style>{LED_CALL_STYLES}</style>
 
       <div
-        className="relative flex min-h-[100dvh] w-full items-center justify-center overflow-hidden sm:px-4 sm:py-6"
+        className="relative flex min-h-[100dvh] w-full items-center justify-center overflow-hidden lg:px-8 lg:py-8"
         style={{
           background: 'radial-gradient(circle at 50% 18%, #261003 0%, #100602 48%, #060302 100%)',
           fontFamily: "'Inter', 'Segoe UI', system-ui, sans-serif",
@@ -668,62 +1108,95 @@ export function CallPage() {
 
         {/* Top & Bottom LED Glow Flares */}
         <div
-          className="pointer-events-none absolute -top-28 left-1/2 h-80 w-80 -translate-x-1/2 rounded-full blur-3xl"
-          style={{ background: 'radial-gradient(circle, rgba(255,110,0,0.24) 0%, transparent 70%)' }}
+          className="pointer-events-none absolute -top-28 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full blur-3xl transition-colors duration-500"
+          style={{ background: `radial-gradient(circle, ${preset.flareTop} 0%, transparent 70%)` }}
         />
         <div
-          className="pointer-events-none absolute -bottom-32 left-1/2 h-80 w-80 -translate-x-1/2 rounded-full blur-3xl"
-          style={{ background: 'radial-gradient(circle, rgba(255,70,0,0.18) 0%, transparent 70%)' }}
+          className="pointer-events-none absolute -bottom-32 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full blur-3xl transition-colors duration-500"
+          style={{ background: `radial-gradient(circle, ${preset.flareBottom} 0%, transparent 70%)` }}
         />
 
         <AmbientEmbers />
 
-        {/* Realistic Smartphone / Call Console Frame */}
-        <main
-          className="frame-led-glow relative z-10 flex min-h-[100dvh] w-full flex-col overflow-hidden bg-gradient-to-b from-[#170b04]/95 via-[#0d0603]/98 to-[#090402] sm:min-h-0 sm:max-w-[410px] sm:rounded-[2.5rem] sm:border sm:border-orange-500/35"
-        >
-          {/* Top LED Speaker Notch Strip (visible on tablet/desktop frame) */}
-          <div className="hidden justify-center pt-3 sm:flex" aria-hidden>
-            <div className="h-1.5 w-20 rounded-full bg-orange-500/25 shadow-[0_0_10px_rgba(255,115,0,0.35)]" />
-          </div>
-
-          {isLoading ? (
-            <div className="flex min-h-[100dvh] flex-col items-center justify-center gap-5 px-6 sm:min-h-[640px]">
-              <div className="relative flex h-28 w-28 items-center justify-center">
-                <div
-                  className="led-spin-fast absolute inset-0 rounded-full p-[3px]"
-                  style={{
-                    background: 'conic-gradient(from 0deg, transparent 20%, #ff6a00 50%, #ffbe3b 70%, transparent 90%)',
-                  }}
-                >
-                  <div className="h-full w-full rounded-full bg-[#0e0703]" />
-                </div>
-                <PhoneCall size={28} className="animate-pulse text-orange-400" />
-              </div>
-              <p className="text-sm font-medium tracking-wide text-orange-200/75">Connecting call…</p>
-            </div>
-          ) : error || !call ? (
-            <div className="flex min-h-[100dvh] flex-col items-center justify-center gap-4 px-8 text-center sm:min-h-[640px]">
-              <div className="flex h-16 w-16 items-center justify-center rounded-full border border-orange-500/40 bg-orange-500/10 text-orange-400 shadow-[0_0_24px_rgba(255,100,0,0.25)]">
-                <PhoneOff size={26} />
-              </div>
-              <h1 className="text-xl font-bold text-orange-200">Call Link Expired</h1>
-              <p className="max-w-xs text-sm leading-relaxed text-orange-200/60">
-                This call link is no longer valid. Please ask our team for a fresh link.
-              </p>
-            </div>
+        <div className="relative z-10 w-full max-w-7xl lg:grid lg:grid-cols-[minmax(0,1fr)_410px_minmax(0,1fr)] lg:items-center lg:gap-8 xl:gap-12">
+          {/* Left Interactive Panel (Desktop) */}
+          {call ? (
+            <DesktopLeftPanel
+              mode={callMode}
+              ringMuted={ringMuted}
+              onToggleRingMute={() => setRingMuted((m) => !m)}
+              ledPreset={ledPreset}
+              onChangePreset={setLedPreset}
+            />
           ) : (
-            <RealisticPhoneCall callToken={token} call={call} />
+            <div className="hidden lg:block" />
           )}
 
-          {/* Bottom Orange LED Accent Line */}
-          <div
-            className="h-[2px] w-full shrink-0"
-            style={{
-              background: 'linear-gradient(90deg, transparent, #ff5500 25%, #ffaa00 50%, #ff5500 75%, transparent)',
-            }}
-          />
-        </main>
+          {/* Center Realistic Smartphone / Call Console Frame */}
+          <main className="frame-led-glow relative mx-auto flex min-h-[100dvh] w-full flex-col overflow-hidden bg-gradient-to-b from-[#170b04]/95 via-[#0d0603]/98 to-[#090402] sm:min-h-0 sm:max-w-[410px] sm:rounded-[2.5rem] sm:border sm:border-orange-500/35">
+            {/* Top LED Speaker Notch Strip (visible on tablet/desktop frame) */}
+            <div className="hidden justify-center pt-3 sm:flex" aria-hidden>
+              <div className="h-1.5 w-20 rounded-full bg-orange-500/25 shadow-[0_0_10px_rgba(255,115,0,0.35)]" />
+            </div>
+
+            {isLoading && !isPreview ? (
+              <div className="flex min-h-[100dvh] flex-col items-center justify-center gap-5 px-6 sm:min-h-[640px]">
+                <div className="relative flex h-28 w-28 items-center justify-center">
+                  <div
+                    className="led-spin-fast absolute inset-0 rounded-full p-[3px]"
+                    style={{
+                      background: 'conic-gradient(from 0deg, transparent 20%, #ff6a00 50%, #ffbe3b 70%, transparent 90%)',
+                    }}
+                  >
+                    <div className="h-full w-full rounded-full bg-[#0e0703]" />
+                  </div>
+                  <PhoneCall size={28} className="animate-pulse text-orange-400" />
+                </div>
+                <p className="text-sm font-medium tracking-wide text-orange-200/75">Connecting call…</p>
+              </div>
+            ) : (!isPreview && error) || !call ? (
+              <div className="flex min-h-[100dvh] flex-col items-center justify-center gap-4 px-8 text-center sm:min-h-[640px]">
+                <div className="flex h-16 w-16 items-center justify-center rounded-full border border-orange-500/40 bg-orange-500/10 text-orange-400 shadow-[0_0_24px_rgba(255,100,0,0.25)]">
+                  <PhoneOff size={26} />
+                </div>
+                <h1 className="text-xl font-bold text-orange-200">Call Link Expired</h1>
+                <p className="max-w-xs text-sm leading-relaxed text-orange-200/60">
+                  This call link is no longer valid. Please ask our team for a fresh link.
+                </p>
+              </div>
+            ) : (
+              <RealisticPhoneCall
+                callToken={token}
+                call={call}
+                ringMuted={ringMuted}
+                onToggleRingMute={() => setRingMuted((m) => !m)}
+                onModeChange={setCallMode}
+                onStatsChange={setCallStats}
+              />
+            )}
+
+            {/* Bottom Orange LED Accent Line */}
+            <div
+              className="h-[2px] w-full shrink-0"
+              style={{
+                background: 'linear-gradient(90deg, transparent, #ff5500 25%, #ffaa00 50%, #ff5500 75%, transparent)',
+              }}
+            />
+          </main>
+
+          {/* Right Interactive Panel (Desktop) */}
+          {call ? (
+            <DesktopRightPanel
+              call={call}
+              mode={callMode}
+              seconds={callStats.seconds}
+              assistantCaption={callStats.assistantCaption}
+              userCaption={callStats.userCaption}
+            />
+          ) : (
+            <div className="hidden lg:block" />
+          )}
+        </div>
       </div>
     </>
   );

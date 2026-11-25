@@ -258,7 +258,7 @@ export async function createLiveVoiceSession({
           automaticActivityDetection: {
             startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_HIGH,
             endOfSpeechSensitivity: EndSensitivity.END_SENSITIVITY_HIGH,
-            prefixPaddingMs: 100,
+            prefixPaddingMs: 60,
             silenceDurationMs: env.aiEngine.geminiLiveSilenceMs,
           },
         },

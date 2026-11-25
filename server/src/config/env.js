@@ -61,7 +61,7 @@ export const env = {
     // Puck, Charon, Leda, ...) and how long a pause ends your turn — lower
     // is snappier, higher interrupts you less mid-sentence.
     geminiLiveVoice: process.env.GEMINI_LIVE_VOICE || 'Kore',
-    geminiLiveSilenceMs: Number(process.env.GEMINI_LIVE_SILENCE_MS) || 500,
+    geminiLiveSilenceMs: Number(process.env.GEMINI_LIVE_SILENCE_MS) || 350,
   },
 
 
