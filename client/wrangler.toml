@@ -9,7 +9,6 @@ binding = "HFA_OS_TUNNEL"
 id = "67f14dbbf5d540ec89d2e53e43d8ae4e"
 
 [vars]
-# Fallback only, used if the KV entry is missing. Set it to the fixed
-# tunnel hostname (e.g. https://api.hfadigitalcreations.com) once the
-# domain is on Cloudflare and a named tunnel is set up.
-API_ORIGIN = ""
+# The always-on API server (Render, free plan). A KV "origin" entry, if
+# one is written (local server + tunnel), takes precedence over this.
+API_ORIGIN = "https://hfa-os-api.onrender.com"
