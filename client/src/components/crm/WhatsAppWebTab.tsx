@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Smartphone, Plus, LogOut, Trash2, Send, Tag, Zap, Users, Star, Check, Ban, FileText, Bot, Eye, Download, X } from 'lucide-react';
+import { Smartphone, Plus, LogOut, Trash2, Send, Tag, Zap, Users, Star, Check, Ban, FileText, Bot, Eye, Download, ExternalLink, X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { getSocket } from '@/lib/socket';
@@ -199,8 +199,18 @@ export function WhatsAppWebTab() {
     setPreviewError(null);
     setPreviewUrl(null);
 
-    api
-      .get(`/whatsapp-web/drafts/${previewDraft.id}/preview`, { responseType: 'blob' })
+    const loadPdf = async () => {
+      try {
+        return await api.get(`/whatsapp-web/drafts/${previewDraft.id}/preview`, { responseType: 'blob' });
+      } catch (err) {
+        if (previewDraft.proposal_id) {
+          return await api.get(`/proposals/${previewDraft.proposal_id}/download/pdf`, { responseType: 'blob' });
+        }
+        throw err;
+      }
+    };
+
+    loadPdf()
       .then((res) => {
         if (cancelled) return;
         objectUrl = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
@@ -613,7 +623,7 @@ export function WhatsAppWebTab() {
                   <div className="mt-2.5 flex flex-wrap gap-2">
                     {hasQuotationPdf && (
                       <Button variant="outline" onClick={() => setPreviewDraft(d)}>
-                        <Eye size={13} /> Preview Quotation
+                        <Eye size={13} /> Preview PDF
                       </Button>
                     )}
                     <Button onClick={() => approveDraft.mutate(d.id)} disabled={approveDraft.isPending}>
@@ -723,17 +733,27 @@ export function WhatsAppWebTab() {
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-surface-border px-5 py-3.5">
-              <Button
-                variant="outline"
-                onClick={() =>
-                  downloadFile(
-                    `/whatsapp-web/drafts/${previewDraft.id}/preview?download=1`,
-                    previewDraft.media_filename || 'quotation.pdf'
-                  )
-                }
-              >
-                <Download size={14} /> Download PDF
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                {previewUrl && (
+                  <Button
+                    variant="outline"
+                    onClick={() => window.open(previewUrl, '_blank', 'noopener,noreferrer')}
+                  >
+                    <ExternalLink size={14} /> Open in New Tab
+                  </Button>
+                )}
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    downloadFile(
+                      `/whatsapp-web/drafts/${previewDraft.id}/preview?download=1`,
+                      previewDraft.media_filename || 'quotation.pdf'
+                    )
+                  }
+                >
+                  <Download size={14} /> Download PDF
+                </Button>
+              </div>
               <div className="flex items-center gap-2">
                 <Button
                   variant="outline"
