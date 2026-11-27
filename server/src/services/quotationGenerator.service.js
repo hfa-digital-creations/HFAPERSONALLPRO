@@ -55,8 +55,14 @@ async function notifyAdmins(title, body, link) {
   await Promise.all(rows.map((u) => notifyUser(u.id, { title, body, link })));
 }
 
-export async function generateQuotationForClient(clientId, chatId) {
-  if (await hasExistingAiQuotation(clientId)) return null;
+/**
+ * replaceExisting: make a new quotation even though this client already has
+ * one — used when the client picks a different plan on a sales call. The
+ * older quotation is kept as history; the newest one is what negotiation and
+ * payment use (they always read the latest by created_at).
+ */
+export async function generateQuotationForClient(clientId, chatId, { replaceExisting = false } = {}) {
+  if (!replaceExisting && (await hasExistingAiQuotation(clientId))) return null;
 
   const { rows: clientRows } = await query('SELECT * FROM clients WHERE id = $1', [clientId]);
   const client = clientRows[0];

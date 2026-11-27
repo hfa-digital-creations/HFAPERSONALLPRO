@@ -211,7 +211,8 @@ const SEND_QUOTATION_TOOL = {
     properties: {
       planOrRequirement: {
         type: 'string',
-        description: 'The chosen plan or requirement summary (e.g. "15-reel plan — ₹25,000/month, shoot, content writing, and everything included").',
+        description:
+          'The plan or requirement the client chose on THIS call (e.g. "15-reel plan — ₹25,000/month, shoot, content writing, and everything included"). Giving it makes a fresh quotation for that plan. Leave it empty only when the client just wants the same earlier quotation sent again.',
       },
       budget: {
         type: 'string',
@@ -306,14 +307,20 @@ export async function buildSalesToolset({ call, organizationId, onEvent }) {
         [call.client_id]
       );
 
-      if (existingRows[0]) {
+      // Resend the existing quotation only when nothing about the plan or
+      // budget was given on this call ("please send it again"). A plan or
+      // budget chosen on the call always gets a fresh quotation priced from
+      // the current Service Pricing — resending the old one would send the
+      // client a different plan/price than the one they just agreed to.
+      const planGiven = Boolean(String(args.planOrRequirement || '').trim() || String(args.budget || '').trim());
+      if (existingRows[0] && !planGiven) {
         const { deliverQuotation } = await import('./whatsappWebConversation.service.js');
         await deliverQuotation(resolvedChatId, existingRows[0]);
         return { content: 'The existing quotation PDF has been sent to the client on WhatsApp right now. Tell them to check WhatsApp.' };
       }
 
       const { generateQuotationForClient } = await import('./quotationGenerator.service.js');
-      const proposal = await generateQuotationForClient(call.client_id, resolvedChatId);
+      const proposal = await generateQuotationForClient(call.client_id, resolvedChatId, { replaceExisting: Boolean(existingRows[0]) });
       if (!proposal) {
         return { content: 'Could not auto-generate a quotation because the requirement details were incomplete or did not match a priced service. Tell the client our team will share the quotation shortly.' };
       }
